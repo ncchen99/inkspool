@@ -74,6 +74,7 @@ const OptionsSchema = z.object({
   useSlides: z.boolean().default(true),
   language: z.enum(["zh-TW", "en", "auto"]).default("zh-TW"),
   host: z.boolean().default(false),
+  enhanceAudio: z.boolean().default(true),
 });
 const ContextSchema = z.object({
   title: z.string().max(400).default(""),

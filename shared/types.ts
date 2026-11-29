@@ -23,6 +23,8 @@ export interface JobOptions {
   useSlides: boolean;
   language: OutputLanguage;
   host: boolean;
+  /** client-side speech conditioning before upload (docs/AUDIO_ENHANCEMENT_SPEC.md) */
+  enhanceAudio: boolean;
 }
 
 export const DEFAULT_JOB_OPTIONS: JobOptions = {
@@ -32,6 +34,7 @@ export const DEFAULT_JOB_OPTIONS: JobOptions = {
   useSlides: true,
   language: "zh-TW",
   host: false,
+  enhanceAudio: true,
 };
 
 export interface JobContext {

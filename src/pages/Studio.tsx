@@ -6,6 +6,7 @@ import { Badge, Button, CropMarks, Segmented, TextArea, TextInput, useToast } fr
 import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage, IconPackage, IconShield, IconSlides, IconUpload } from "../components/icons";
 import { api, ApiError, errorMessage } from "../lib/api";
 import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob } from "../lib/upload";
+import { enhanceAudioFile } from "../lib/audioEnhance";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { formatBytes, formatDuration, KIND_RULES } from "../../shared/files";
@@ -26,6 +27,8 @@ interface Item {
   uploadId: string | null;
   file?: File;
   error?: string;
+  /** Audio Health badge text */
+  health?: { tone: "sage" | "amber" | "ink"; text: string };
 }
 
 const MODES: { value: Mode; title: string; body: string; recommended?: boolean }[] = [
@@ -56,6 +59,10 @@ export function Studio() {
   const [starting, setStarting] = useState(false);
   const [paymentChoice, setPayment] = useState<"wallet" | "checkout" | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const enhanceRef = useRef(true);
+  useEffect(() => {
+    enhanceRef.current = options.enhanceAudio;
+  }, [options.enhanceAudio]);
   const aborters = useRef(new Map<string, AbortController>());
 
   const patch = (key: string, p: Partial<Item>) => setItems((all) => all.map((i) => (i.key === key ? { ...i, ...p } : i)));
@@ -105,8 +112,22 @@ export function Studio() {
         const kind = c.kind;
         setItems((all) => [...all, { key, name: file.name, kind, size: file.size, state: "preparing", progress: 0, durationMs: null, detail: null, uploadId: null, file }]);
         if (kind === "audio") {
-          void previewDuration(file).then((d) => d && patch(key, { durationMs: d }));
-          void uploadOne(key, kind, file.name, file);
+          const preview = await previewDuration(file);
+          if (preview) patch(key, { durationMs: preview });
+          if (!enhanceRef.current) {
+            void uploadOne(key, kind, file.name, file);
+          } else {
+            patch(key, { detail: "分析音訊中…" });
+            void enhanceAudioFile(file, preview).then((r) => {
+              if (r.kind === "enhanced") {
+                patch(key, { name: r.filename, size: r.blob.size, durationMs: r.durationMs, detail: null, health: { tone: r.before.health === "ok" ? "sage" : "amber", text: r.note } });
+                void uploadOne(key, kind, r.filename, r.blob);
+              } else {
+                patch(key, { detail: null, health: { tone: "ink", text: r.reason } });
+                void uploadOne(key, kind, file.name, file);
+              }
+            });
+          }
         } else if (kind === "photo") {
           patch(key, { detail: "壓縮中…" });
           try {
@@ -258,6 +279,11 @@ export function Studio() {
                               {i.detail && <span>{i.detail}</span>}
                               {i.error && <span className="file-error">{i.error}</span>}
                             </span>
+                            {i.health && (
+                              <span className={`health health-${i.health.tone}`} data-testid="audio-health">
+                                {i.health.text}
+                              </span>
+                            )}
                             {(i.state === "uploading" || i.state === "preparing") && (
                               <span className="file-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(i.progress * 100)} aria-label={`${i.name} 上傳進度`}>
                                 <span style={{ transform: `scaleX(${i.progress})` }} />
@@ -330,6 +356,7 @@ export function Studio() {
                   <Segmented label="附上完整逐字稿" value={options.attachTranscript ? "on" : "off"} onChange={(v) => setOptions({ ...options, attachTranscript: v === "on" })} options={[{ value: "on", label: "開" }, { value: "off", label: "關" }]} />
                   <Segmented label="引用簡報與照片" value={options.useSlides ? "on" : "off"} onChange={(v) => setOptions({ ...options, useSlides: v === "on" })} options={[{ value: "on", label: "開" }, { value: "off", label: "關" }]} />
                   <Segmented label="輸出語言" value={options.language} onChange={(v) => setOptions({ ...options, language: v })} options={[{ value: "zh-TW", label: "台灣繁體中文" }, { value: "en", label: "English" }, { value: "auto", label: "自動" }]} />
+                  <Segmented label="人聲增強與降噪" value={options.enhanceAudio ? "on" : "off"} onChange={(v) => setOptions({ ...options, enhanceAudio: v === "on" })} options={[{ value: "on", label: "開（建議）" }, { value: "off", label: "關（已處理過的錄音）" }]} />
                   <Segmented label="完成後產生分享網址" value={options.host ? "on" : "off"} onChange={(v) => setOptions({ ...options, host: v === "on" })} options={[{ value: "off", label: "不用" }, { value: "on", label: "要（US$0.01）" }]} />
                   <label className={`byoai${byoai ? " is-on" : ""}`}>
                     <input type="checkbox" checked={byoai} onChange={(e) => setByoai(e.target.checked)} />

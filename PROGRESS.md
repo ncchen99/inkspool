@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 4.6 (Client-Side Audio Enhancement) — next up
+- **Current Phase**: Phase 5 (Security Audit & Full Test Suite) — next up
 - **Overall Status**: In Progress
 
 ## Milestones
@@ -12,7 +12,7 @@
 - [x] **Phase 3**: Backend APIs, Auth & Guest Claiming, Folders, Fresh Cloudflare R2/KV Hosting & Short Links, Stripe Billing & Wallet Ledger
 - [x] **Phase 4**: High-Craft Frontend UI (Creation Studio, Moku Animations, Progress View, Record Viewer/Export/Share, HackMD-style Library, Wallet)
 - [x] **Phase 4.5**: Inline Document Editor (Word/Claude-Artifact style, free manual editing) & Iterative AI Revision Studio (`docs/EDITOR_AND_AI_REVISION_SPEC.md`, version history, republish)
-- [ ] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
+- [x] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
 - [ ] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
 - [ ] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 
@@ -79,6 +79,17 @@
 | UI | `src/pages/RecordEditor.tsx`, `src/styles/editor.css` — 檢視/編輯 pill, inline title + save status + version tag, TOC / TT / width / insert (table, image, checklist, list, callout) / undo-redo bar, floating bubble menu (請 AI 修改, B I U S code, highlight & ink swatches, lists, align, link), docked AI drawer (chips, scope chip, estimate, per-turn cost + 還原此修改), version history drawer, 更新線上版 |
 | Tests | `tests/unit/editor.test.ts`, `tests/integration/editor.test.ts`, `tests/e2e/editor.spec.ts`, `playwright.config.ts` |
 
+## Phase 4.6 deliverables (done) — 15 DSP unit tests; real recording verified in Chromium and via CLI
+| Area | Files |
+|---|---|
+| DSP (shared, pure Float32) | `shared/audioDsp.ts` — diagnostics (peak/RMS/noise floor/SNR/clipping → health + zh label), RBJ biquads, 4th-order 85 Hz high-pass, 7.6 kHz anti-alias low-pass, 2.8 kHz +2.5 dB presence, speech-gated leveler, peak compressor, adaptive noise-floor attenuation (after dynamics), −16 dBFS loudness normalisation, −1 dBFS lookahead limiter, downmix, cubic resample to 16 kHz, WAV encoder |
+| Browser | `src/lib/audioEnhance.ts` + `src/lib/audioEnhance.worker.ts` — Web Audio decode, DSP in a Web Worker, fallbacks (unsupported codec / > 90 min / huge decode / silent) to the original file with a clear note |
+| UI | Audio Health badge on file rows; 「人聲增強與降噪」 toggle in 更多選項 (`JobOptions.enhanceAudio`, default on) |
+| Tools | `scripts/enhance-audio.mjs <in> [out.wav]` — runs the same DSP via ffmpeg decode and prints before/after metrics |
+| Tests | `tests/unit/audioDsp.test.ts`, `tests/e2e/real-audio.spec.ts` |
+
+Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speech −34.1 → −16.2 dBFS RMS, SNR 14.6 → 19.7 dB, peak −1.0 dBFS, 0 % clipping, health `quiet_noisy` → `ok`; 0.9 s CPU for 19 min. Browser badge: 「音量偏低（-34 dBFS）・已自動增益並降噪」.
+
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
 - **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
@@ -89,6 +100,7 @@
 - **Stage order deviation**: raw audio is deleted right after transcription (status `deleting_audio` sits between `transcribing` and `cross_checking`), honouring the brief's "strictly deleted immediately after transcription" promise.
 - **`/api/me` creates the guest** so the identity-bound CSRF token is stable from the first request.
 - **Quote is a cap**: wallet holds the cap → release + exact debit; Checkout charges max(cap, $0.50) → partial refund of the difference (never below Stripe's floor).
+- **Audio**: 4th-order (not 2nd) high-pass because the spec's own test needs > 15 dB at 50 Hz; noise attenuation runs after the leveler/compressor and the leveler returns to unity in pauses, otherwise SNR drops on real meeting audio (measured). 16 kHz WAV can be larger than a compressed phone m4a (≈ 1.9 MB/min) — accepted for accuracy, bounded by the 90-min in-browser limit.
 - **Editor authz**: non-owners get 404 on every editor route (no id probing); missing CSRF → 403.
 - **AI revision accrual** is gated on the estimate (not the cap) so whole-document turns are possible for guests; one overshoot is bounded by max_tokens and blocks further accrual until settled.
 - **Anthropic SDK 1.x** sends API keys as `Authorization: Bearer` (verified in tests).
@@ -103,6 +115,7 @@
 - `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: Needed for live Stripe Checkout & webhooks
 
 ## Session Log
+- `2026-11-29 23:10`: Phase 4.6 complete — client-side speech conditioning, verified on the real recording.
 - `2026-11-29 22:30`: Phase 4.5 complete — inline editor + AI revision studio, versions, republish.
 - `2026-11-29 14:12`: PM initialized `/Users/ncchen/Documents/Inkspool` and created `PM_BRIEF.md`. Handing off execution to Claude Code.
 - `2026-11-29 18:30`: Phase 4 complete — full frontend, visually verified desktop + 375px.

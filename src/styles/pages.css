@@ -1265,3 +1265,33 @@
     font-size: 2.4rem;
   }
 }
+.health {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: var(--r-1);
+}
+.health::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.health-sage {
+  color: var(--sage-ink);
+  background: var(--sage-wash);
+}
+.health-amber {
+  color: var(--amber-ink);
+  background: var(--amber-wash);
+}
+.health-ink {
+  color: var(--ink-muted);
+  background: var(--surface);
+}
