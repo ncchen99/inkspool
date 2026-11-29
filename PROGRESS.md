@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 5 (Security Audit & Full Test Suite) — next up
+- **Current Phase**: Phase 6 (Cloudflare Provisioning & Ship Readiness) — next up
 - **Overall Status**: In Progress
 
 ## Milestones
@@ -13,7 +13,7 @@
 - [x] **Phase 4**: High-Craft Frontend UI (Creation Studio, Moku Animations, Progress View, Record Viewer/Export/Share, HackMD-style Library, Wallet)
 - [x] **Phase 4.5**: Inline Document Editor (Word/Claude-Artifact style, free manual editing) & Iterative AI Revision Studio (`docs/EDITOR_AND_AI_REVISION_SPEC.md`, version history, republish)
 - [x] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
-- [ ] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
+- [x] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
 - [ ] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 
 ## Phase 1 deliverables (done)
@@ -90,6 +90,13 @@
 
 Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speech −34.1 → −16.2 dBFS RMS, SNR 14.6 → 19.7 dB, peak −1.0 dBFS, 0 % clipping, health `quiet_noisy` → `ok`; 0.9 s CPU for 19 min. Browser badge: 「音量偏低（-34 dBFS）・已自動增益並降噪」.
 
+## Phase 5 deliverables (done) — 145 Vitest (unit + integration) · 7 Playwright E2E (desktop + 375px mobile) · typecheck ×3 · lint · production build · npm audit 0
+| Area | Result |
+|---|---|
+| Audit report | `docs/SECURITY.md` — 6 findings fixed (static-asset CSP via `public/_headers`, mock-mode guard on public URLs, tighter connect-src, layered per-identity + per-IP rate limits, 404 for anonymous `/r/:id/edit`, script-safe origin escaping) + controls inventory |
+| E2E | `tests/e2e/{core,editor,mobile,real-audio}.spec.ts` — guest journey + download + share; browser-proven isolation of `/s/<slug>` (no cookies, no fetch, no storage, origin "null"); folders/search/export; OTP login + guest claim + wallet top-up + wallet-paid job; inline editor + AI revision + undo; real m4a through speech conditioning; zero horizontal overflow at 375px |
+| Live provider check | `scripts/live-stt-smoke.mjs` — real Soniox on a 2-min clip of the enhanced recording: 2 speakers diarized, Taiwan Traditional output, provider-side cleanup verified |
+
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
 - **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
@@ -115,6 +122,7 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 - `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: Needed for live Stripe Checkout & webhooks
 
 ## Session Log
+- `2026-11-29 23:45`: Phase 5 complete — audit fixes, full suite green, live Soniox smoke test.
 - `2026-11-29 23:10`: Phase 4.6 complete — client-side speech conditioning, verified on the real recording.
 - `2026-11-29 22:30`: Phase 4.5 complete — inline editor + AI revision studio, versions, republish.
 - `2026-11-29 14:12`: PM initialized `/Users/ncchen/Documents/Inkspool` and created `PM_BRIEF.md`. Handing off execution to Claude Code.

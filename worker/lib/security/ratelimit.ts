@@ -2,9 +2,10 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../../app";
 import { tooMany } from "../http";
 
-export type Bucket = "api" | "auth" | "upload";
+export type Bucket = "api" | "ip" | "auth" | "upload";
 const FALLBACK: Record<Bucket, { limit: number; windowMs: number }> = {
   api: { limit: 240, windowMs: 60_000 },
+  ip: { limit: 1200, windowMs: 60_000 },
   auth: { limit: 8, windowMs: 60_000 },
   upload: { limit: 600, windowMs: 60_000 },
 };
@@ -25,7 +26,7 @@ export async function d1Limit(db: D1Database, key: string, limit: number, window
 }
 
 export async function checkLimit(c: Context<AppEnv>, bucket: Bucket, subject: string): Promise<boolean> {
-  const binding = bucket === "auth" ? c.env.RL_AUTH : bucket === "upload" ? c.env.RL_UPLOAD : c.env.RL_API;
+  const binding = bucket === "auth" ? c.env.RL_AUTH : bucket === "upload" ? c.env.RL_UPLOAD : bucket === "ip" ? c.env.RL_IP : c.env.RL_API;
   const key = `${bucket}:${subject}`;
   if (binding) {
     try {
@@ -38,11 +39,18 @@ export async function checkLimit(c: Context<AppEnv>, bucket: Bucket, subject: st
   return d1Limit(c.env.DB, key, f.limit, f.windowMs);
 }
 
+/**
+ * Two layers: a per-identity budget (signed-in user or signed guest cookie), so people sharing one
+ * office/campus IP don't throttle each other, plus a looser per-IP ceiling that stops a single
+ * machine from minting guests to get around the identity limit.
+ */
 export function rateLimit(bucket: Bucket): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const id = c.get("identity");
-    const subject = id.user?.id ?? id.ipHash ?? id.guestId ?? "anon";
-    if (!(await checkLimit(c, bucket, subject))) throw tooMany();
+    const identity = id.user?.id ?? id.guestId;
+    if (identity && !(await checkLimit(c, bucket, identity))) throw tooMany();
+    if (id.ipHash && !(await checkLimit(c, "ip", id.ipHash))) throw tooMany();
+    if (!identity && !id.ipHash && !(await checkLimit(c, bucket, "anon"))) throw tooMany();
     await next();
   };
 }

@@ -68,3 +68,24 @@ describe("redaction", () => {
     expect(out.apiKey).toBe("[redacted]");
   });
 });
+
+describe("config guards", () => {
+  it("refuses mock mode on a public https URL and requires a strong session secret", async () => {
+    const { config, ConfigError } = await import("../../worker/env");
+    const base = { DB: {}, STORAGE: {}, SHORTLINKS: {} } as never;
+    expect(() => config({ ...(base as object), APP_URL: "https://inkspool.example", INKSPOOL_MOCK_EXTERNAL: "1", SESSION_SECRET: "x".repeat(40) } as never)).toThrow(ConfigError);
+    expect(config({ ...(base as object), APP_URL: "https://preview.example", INKSPOOL_MOCK_EXTERNAL: "1", INKSPOOL_ALLOW_MOCK_ON_PUBLIC: "1", SESSION_SECRET: "x".repeat(40) } as never).mock).toBe(true);
+    expect(() => config({ ...(base as object), APP_URL: "https://inkspool.example", SESSION_SECRET: "short" } as never)).toThrow("SESSION_SECRET");
+    expect(() => config({ ...(base as object), APP_URL: "http://inkspool.example", SESSION_SECRET: "x".repeat(40) } as never)).toThrow("https");
+    const prod = config({ ...(base as object), APP_URL: "https://inkspool.example", SESSION_SECRET: "x".repeat(40), SECONDARY_STT: "gemini" } as never);
+    expect(prod.mock).toBe(false);
+    expect(prod.secondary).toBe("none"); // no Gemini/Deepgram key → Soniox-only, never priced
+  });
+  it("static assets ship a strict CSP without inline scripts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const headers = readFileSync("public/_headers", "utf8");
+    expect(headers).toMatch(/script-src 'self';/);
+    expect(headers).toContain("frame-ancestors 'none'");
+    expect(readFileSync("index.html", "utf8")).not.toMatch(/<script>(?!\s*<\/script>)/);
+  });
+});

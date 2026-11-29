@@ -32,7 +32,7 @@ export function userHtmlCsp({ frameable, modals = true }: UserHtmlCspOptions): s
 }
 
 export function appCsp(opts: { dev: boolean; stripe: boolean }): string {
-  const connect = ["'self'"];
+  const connect = ["'self'", "https://*.r2.cloudflarestorage.com"];
   if (opts.dev) connect.push("ws:", "wss:");
   return [
     "default-src 'self'",
@@ -40,7 +40,7 @@ export function appCsp(opts: { dev: boolean; stripe: boolean }): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    `connect-src ${connect.join(" ")} https:`,
+    `connect-src ${connect.join(" ")}`,
     "frame-src 'self'",
     "worker-src 'self' blob:",
     "object-src 'none'",

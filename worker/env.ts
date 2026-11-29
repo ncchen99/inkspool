@@ -9,12 +9,15 @@ export interface Env {
   ASSETS?: Fetcher;
   JOB_WORKFLOW?: Workflow;
   RL_API?: RateLimit;
+  RL_IP?: RateLimit;
   RL_AUTH?: RateLimit;
   RL_UPLOAD?: RateLimit;
   EMAIL?: { send(message: unknown): Promise<unknown> };
 
   APP_URL: string;
   INKSPOOL_MOCK_EXTERNAL?: string;
+  /** must be "1" to allow mock mode on a non-localhost https APP_URL (preview deployments only) */
+  INKSPOOL_ALLOW_MOCK_ON_PUBLIC?: string;
   SECONDARY_STT?: string;
   CLAUDE_MODEL?: string;
   GEMINI_MODEL?: string;
@@ -82,6 +85,8 @@ export function config(env: Env): Config {
   }
   const insecureLocal = appUrl.protocol === "http:" && (appUrl.hostname === "localhost" || appUrl.hostname === "127.0.0.1");
   if (appUrl.protocol !== "https:" && !insecureLocal) throw new ConfigError("APP_URL must be https outside localhost");
+  // Mock mode fakes payments (/dev/checkout). Never let it run on a public URL by accident.
+  if (mock && !insecureLocal && env.INKSPOOL_ALLOW_MOCK_ON_PUBLIC !== "1") throw new ConfigError("INKSPOOL_MOCK_EXTERNAL=1 is refused on a public APP_URL");
   let sessionSecret = env.SESSION_SECRET ?? "";
   if (sessionSecret.length < 32) {
     if (mock || insecureLocal) sessionSecret = DEV_SECRET;
