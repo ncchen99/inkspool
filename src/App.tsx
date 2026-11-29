@@ -6,6 +6,7 @@ import { Moku } from "./components/mascot/Moku";
 import { Studio } from "./pages/Studio";
 import { JobPage } from "./pages/Job";
 import { RecordPage } from "./pages/Record";
+import { RecordEditor } from "./pages/RecordEditor";
 import { Library } from "./pages/Library";
 import { Wallet } from "./pages/Wallet";
 import { Login } from "./pages/Login";
@@ -16,7 +17,7 @@ function Routes() {
   let m = match("/jobs/:id", path);
   if (m) return <JobPage key={m.id} id={m.id!} />;
   m = match("/records/:id", path);
-  if (m) return <RecordPage key={m.id} id={m.id!} />;
+  if (m) return <RecordPage key={m.id} id={m.id!} editor={(r, set, slots) => <RecordEditor record={r} onRecordChange={set} slots={slots} />} />;
   if (path === "/library") return <Library />;
   if (path === "/wallet") return <Wallet />;
   if (path === "/login") return <Login />;

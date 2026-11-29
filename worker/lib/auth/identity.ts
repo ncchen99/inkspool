@@ -6,6 +6,7 @@ import { all, auditStmt, first, now } from "../db";
 import { unauthorized } from "../http";
 import { hashIp, hmacB64, randomId, randomToken, sha256Hex, signValue, timingSafeEqual, verifySignedValue } from "../security/crypto";
 import { clearCookie, readCookie, writeCookie } from "./cookies";
+import { mergeOwedStatements } from "../editor/billing";
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const GUEST_TTL_S = 400 * 24 * 60 * 60;
@@ -128,6 +129,7 @@ export async function claimGuest(env: Env, guestId: string, userId: string, ipHa
   if (!guest || (guest.claimed_by_user_id && guest.claimed_by_user_id !== userId)) return 0;
   const t = now();
   const stmts = OWNED_TABLES.map((table) => env.DB.prepare(`UPDATE ${table} SET owner_type = 'user', owner_id = ? WHERE owner_type = 'guest' AND owner_id = ?`).bind(userId, guestId));
+  stmts.push(...mergeOwedStatements(env.DB, guestId, userId));
   stmts.push(env.DB.prepare("UPDATE guests SET claimed_by_user_id = ?, claimed_at = ? WHERE id = ?").bind(userId, t, guestId));
   stmts.push(auditStmt(env.DB, { actorType: "user", actorId: userId, action: "guest.claimed", targetType: "guest", targetId: guestId, ipHash }));
   const results = await env.DB.batch(stmts);

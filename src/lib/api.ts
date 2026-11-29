@@ -16,6 +16,10 @@ export function setCsrf(token: string) {
   csrf = token;
 }
 
+export function getCsrf(): string {
+  return csrf;
+}
+
 async function parse<T>(res: Response): Promise<T> {
   const text = await res.text();
   let body: unknown = null;

@@ -17,6 +17,7 @@ import { GenerationError, type GenerationImage, type GenerationInput, type Model
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
+import { ensureInitialRevision } from "../editor/revisions";
 import { buildPackEntries, type PackMedia } from "../pack/byoai";
 import { zipStream } from "../pack/zip";
 import { keys, saveSource, writeStandalone, getRecordRow, type RecordSource } from "../records/store";
@@ -513,6 +514,7 @@ async function generateRecord(
   await saveSource(env, a.recordId, source);
   const size = await writeStandalone(env, a.recordId, source);
   await insertRecord(env, a, { kind: "html", title: meta.title, summary: meta.summary, tags: meta.tags, size, lang, eventDate: source.eventDate });
+  await ensureInitialRevision(env, a.recordId);
   return usage;
 }
 

@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 4.5 (Inline Editor & AI Revision Studio) — next up
+- **Current Phase**: Phase 4.6 (Client-Side Audio Enhancement) — next up
 - **Overall Status**: In Progress
 
 ## Milestones
@@ -11,9 +11,10 @@
 - [x] **Phase 2**: Project Scaffold & Core Domain Engines (Dual-STT Soniox+Gemini, Cross-Reference, Slide/Photo Extraction, Claude HTML Generator, Pricing Engine, BYOAI ZIP Packager)
 - [x] **Phase 3**: Backend APIs, Auth & Guest Claiming, Folders, Fresh Cloudflare R2/KV Hosting & Short Links, Stripe Billing & Wallet Ledger
 - [x] **Phase 4**: High-Craft Frontend UI (Creation Studio, Moku Animations, Progress View, Record Viewer/Export/Share, HackMD-style Library, Wallet)
-- [ ] **Phase 4.5**: Inline Document Editor (Word/Claude-Artifact style, free manual editing) & Iterative AI Revision Studio (`docs/EDITOR_AND_AI_REVISION_SPEC.md`, version history, republish)
-- [ ] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Typecheck + Build)
-- [ ] **Phase 6**: Fresh Cloudflare Provisioning Verification & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
+- [x] **Phase 4.5**: Inline Document Editor (Word/Claude-Artifact style, free manual editing) & Iterative AI Revision Studio (`docs/EDITOR_AND_AI_REVISION_SPEC.md`, version history, republish)
+- [ ] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
+- [ ] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
+- [ ] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 
 ## Phase 1 deliverables (done)
 | File | What |
@@ -64,6 +65,20 @@
 | Styles | `src/styles/{tokens,base,app,pages}.css` — themed selection/caret/scrollbars/focus, light/dark/system, responsive |
 | Visual QA | `scripts/screens.mjs` (drives the mock app, captures screenshots, reports overflow) |
 
+## Phase 4.5 deliverables (done) — 128 Vitest tests (99 unit + 29 integration) + editor Playwright E2E passing
+| Area | Files |
+|---|---|
+| Schema | `migrations/0002_editor_revisions.sql` — `record_revisions`, `record_chat_messages`, `owner_balances`, records `current_version/published_version/published_at/content_rev/dirty`, `cost_events` rebuilt to allow record-level `claude_revision` costs |
+| Block model | `worker/lib/editor/blocks.ts` — stable `data-block-id`s, atomic SVG/diagram/deck blocks, `applyBlockOps` (replace/insert/delete/move; all-or-nothing) |
+| Content | `worker/lib/editor/content.ts` — strips editor attrs (tags only), restores `{{asset:id}}`, sanitises, enforces one `<article class="ink-record">` root |
+| Versions | `worker/lib/editor/revisions.ts` — snapshots in R2 `records/<id>/revisions/<v>.json`; v1 created at generation; restore = new version |
+| AI reviser | `worker/lib/editor/reviser.ts` — Claude (streaming, adaptive thinking, structured JSON ops, transcript block prompt-cached, refusal fallbacks), scope enforcement, cache-aware estimate, deterministic `MockReviser` |
+| Billing | `worker/lib/editor/billing.ts` — exact pass-through cost, no tip; wallet debit or accrual ≤ $0.50 (gated on estimate), auto-settled on top-up, merged on guest claim |
+| Bridge | `worker/lib/editor/bridge.ts` — injected into sandboxed `/r/:id/edit`; contenteditable text, atomic hover bar (請 AI 調整圖表 / 上移 / 下移 / 刪除), selection + format state, plain-text paste, origin-pinned postMessage |
+| Routes | `worker/routes/editor.ts` — `GET /api/records/:id/editor`, `GET /r/:id/edit`, `PUT /content` (optimistic `baseRev`), `POST /checkpoint`, `POST /assets`, `GET /revisions`, `POST /revisions/:v/restore`, `GET/POST /chat`, `GET /chat/estimate`, `POST /republish` |
+| UI | `src/pages/RecordEditor.tsx`, `src/styles/editor.css` — 檢視/編輯 pill, inline title + save status + version tag, TOC / TT / width / insert (table, image, checklist, list, callout) / undo-redo bar, floating bubble menu (請 AI 修改, B I U S code, highlight & ink swatches, lists, align, link), docked AI drawer (chips, scope chip, estimate, per-turn cost + 還原此修改), version history drawer, 更新線上版 |
+| Tests | `tests/unit/editor.test.ts`, `tests/integration/editor.test.ts`, `tests/e2e/editor.spec.ts`, `playwright.config.ts` |
+
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
 - **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
@@ -74,6 +89,8 @@
 - **Stage order deviation**: raw audio is deleted right after transcription (status `deleting_audio` sits between `transcribing` and `cross_checking`), honouring the brief's "strictly deleted immediately after transcription" promise.
 - **`/api/me` creates the guest** so the identity-bound CSRF token is stable from the first request.
 - **Quote is a cap**: wallet holds the cap → release + exact debit; Checkout charges max(cap, $0.50) → partial refund of the difference (never below Stripe's floor).
+- **Editor authz**: non-owners get 404 on every editor route (no id probing); missing CSRF → 403.
+- **AI revision accrual** is gated on the estimate (not the cap) so whole-document turns are possible for guests; one overshoot is bounded by max_tokens and blocks further accrual until settled.
 - **Anthropic SDK 1.x** sends API keys as `Authorization: Bearer` (verified in tests).
 - **CJK fonts** load asynchronously (`src/styles/fonts-cjk.css`, ~400 KB of unicode-range @font-face) so critical CSS stays ~15 KB.
 - **Workers Paid plan required** in production (CPU + bundle size). Documented for the deploy checklist.
@@ -86,6 +103,7 @@
 - `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: Needed for live Stripe Checkout & webhooks
 
 ## Session Log
+- `2026-11-29 22:30`: Phase 4.5 complete — inline editor + AI revision studio, versions, republish.
 - `2026-11-29 14:12`: PM initialized `/Users/ncchen/Documents/Inkspool` and created `PM_BRIEF.md`. Handing off execution to Claude Code.
 - `2026-11-29 18:30`: Phase 4 complete — full frontend, visually verified desktop + 375px.
 - `2026-11-29 17:30`: Phase 3 complete — backend, auth, billing, hosting; 20 integration tests.

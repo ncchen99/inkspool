@@ -10,6 +10,7 @@ import { requireUser } from "../lib/auth/identity";
 import { verifyStripeSignature } from "../lib/billing/stripe";
 import { paymentGateway, refundJob, startCheckout, webhookSecret } from "../lib/billing/charges";
 import { credit } from "../lib/billing/wallet";
+import { settleOwed } from "../lib/editor/billing";
 import { transition } from "../lib/jobs/state";
 import { dispatchJob, type WaitUntil } from "../lib/jobs/runner";
 import { log } from "../lib/security/redact";
@@ -111,6 +112,7 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
   if (pay.kind === "topup") {
     if (pay.owner_type !== "user") return "ignored: guest topup";
     await credit(env.DB, { userId: pay.owner_id, type: "topup", amountMicros: pay.amount_cents * 10_000, description: `儲值 US$${(pay.amount_cents / 100).toFixed(2)}`, paymentId: pay.id, idempotencyKey: `topup:${pay.id}` });
+    await settleOwed(env, pay.owner_id);
     return "wallet credited";
   }
   if (pay.job_id) {

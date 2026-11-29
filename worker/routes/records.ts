@@ -193,6 +193,7 @@ records.post("/api/records/:id/host", async (c) => {
     if (og.length > 700 * 1024 || sniff(og.subarray(0, 16)) !== "image/jpeg") throw badRequest("分享縮圖必須是 700 KB 以內的 JPEG", "bad_og");
   }
   const result = await hostRecord(c.env, row, { slug: body.slug ?? null, visibility: body.visibility, ogJpeg: og, actor: owner });
+  await c.env.DB.prepare("UPDATE records SET published_version = current_version, published_at = ? WHERE id = ?").bind(Date.now(), row.id).run();
   return c.json({ ...result, record: await recordDto(c.env, await ownedRecord(c.env, row.id, owner)) });
 });
 

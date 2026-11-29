@@ -52,7 +52,14 @@ export function Menu({ label, icon, children, testId }: { label: string; icon?: 
 
 const dateFmt = new Intl.DateTimeFormat("zh-TW", { dateStyle: "medium", timeStyle: "short" });
 
-export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO, setRecord: (r: RecordDTO) => void) => ReactNode }) {
+export interface EditorSlots {
+  meta: ReactNode;
+  actions: ReactNode;
+  openShare: () => void;
+  openReport: () => void;
+}
+
+export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO, setRecord: (r: RecordDTO) => void, slots: EditorSlots) => ReactNode }) {
   const { me } = useSession();
   const { navigate } = useRouter();
   const toast = useToast();
@@ -187,7 +194,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   return (
     <Shell wide>
       {editor && r.kind === "html" ? (
-        editor(r, setRecord)
+        editor(r, setRecord, { meta, actions, openShare: () => setShare(true), openReport: () => setReport(true) })
       ) : (
         <div className="doc">
           <header className="doc-bar">
