@@ -21,12 +21,12 @@
     {
       "binding": "DB",
       "database_name": "inkspool-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "7c6d5761-90d9-49bc-b992-4391adcf8b78",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [{ "binding": "STORAGE", "bucket_name": "inkspool-storage" }],
-  "kv_namespaces": [{ "binding": "SHORTLINKS", "id": "00000000000000000000000000000000" }],
+  "kv_namespaces": [{ "binding": "SHORTLINKS", "id": "4e1a5f298e424a8e85ed8385790e2a56" }],
   "workflows": [
     { "name": "inkspool-job-workflow", "binding": "JOB_WORKFLOW", "class_name": "JobWorkflow" }
   ],

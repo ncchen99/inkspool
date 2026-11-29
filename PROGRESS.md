@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 6 (Cloudflare Provisioning & Ship Readiness) — next up
-- **Overall Status**: In Progress
+- **Current Phase**: All phases complete — awaiting production secrets to deploy (see `DEPLOY_CHECKLIST.md`)
+- **Overall Status**: Ship-ready. Resources provisioned + migrated; `deploy --dry-run` passes; live deploy blocked only on missing API keys
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -14,7 +14,7 @@
 - [x] **Phase 4.5**: Inline Document Editor (Word/Claude-Artifact style, free manual editing) & Iterative AI Revision Studio (`docs/EDITOR_AND_AI_REVISION_SPEC.md`, version history, republish)
 - [x] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
 - [x] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
-- [ ] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
+- [x] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 
 ## Phase 1 deliverables (done)
 | File | What |
@@ -97,6 +97,18 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | E2E | `tests/e2e/{core,editor,mobile,real-audio}.spec.ts` — guest journey + download + share; browser-proven isolation of `/s/<slug>` (no cookies, no fetch, no storage, origin "null"); folders/search/export; OTP login + guest claim + wallet top-up + wallet-paid job; inline editor + AI revision + undo; real m4a through speech conditioning; zero horizontal overflow at 375px |
 | Live provider check | `scripts/live-stt-smoke.mjs` — real Soniox on a 2-min clip of the enhanced recording: 2 speakers diarized, Taiwan Traditional output, provider-side cleanup verified |
 
+## Phase 6 deliverables (done)
+| Item | Result |
+|---|---|
+| D1 `inkspool-db` | created `7c6d5761-90d9-49bc-b992-4391adcf8b78` (APAC); 0001 + 0002 applied remotely; 22 tables verified |
+| R2 `inkspool-storage` | created |
+| KV `inkspool-shortlinks` | created `4e1a5f298e424a8e85ed8385790e2a56` |
+| `wrangler.jsonc` | real IDs; `RL_IP` limiter added; Workflow + limiters created on first deploy |
+| Dry run | `npm run deploy:dry` ✓ — 5.0 MB / 1.43 MB gzip, all bindings resolved |
+| Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
+| Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
+| Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
 - **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
@@ -115,13 +127,17 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 - **Workers Paid plan required** in production (CPU + bundle size). Documented for the deploy checklist.
 
 ## Missing API Keys / User Actions Needed
-- `SONIOX_API_KEY`: Already present at `~/.config/soniox/env`
-- `Cloudflare Wrangler`: Already authenticated (`be5f9e827161c443f2ec29b99bfae347`)
-- `ANTHROPIC_API_KEY`: Needed for live Claude generation (mock mode works for local tests)
-- `GEMINI_API_KEY` (or `DEEPGRAM_API_KEY`): Needed for live secondary STT cross-reference
-- `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: Needed for live Stripe Checkout & webhooks
+- `SONIOX_API_KEY`: ✅ present (`~/.config/soniox/env`); live adapter verified
+- `ANTHROPIC_API_KEY`: ❌ needed for Claude generation + AI revisions (BYOAI mode works without it)
+- `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: ❌ needed for payments (webhook endpoint `/api/webhooks/stripe`)
+- `GEMINI_API_KEY` or `DEEPGRAM_API_KEY`: ⚠️ recommended (otherwise Soniox-only, not billed for a secondary engine)
+- Email sender: ❌ Cloudflare Email Service domain or `RESEND_API_KEY` for sign-in emails
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: optional
+- Workers **Paid** plan and the production `APP_URL` (workers.dev subdomain or custom domain)
+- Then run `./scripts/deploy.sh` (see `DEPLOY_CHECKLIST.md`)
 
 ## Session Log
+- `2026-11-30 00:10`: Phase 6 complete — inkspool-* D1/R2/KV provisioned and migrated, dry-run deploy verified, README + DEPLOY_CHECKLIST + deploy script.
 - `2026-11-29 23:45`: Phase 5 complete — audit fixes, full suite green, live Soniox smoke test.
 - `2026-11-29 23:10`: Phase 4.6 complete — client-side speech conditioning, verified on the real recording.
 - `2026-11-29 22:30`: Phase 4.5 complete — inline editor + AI revision studio, versions, republish.
