@@ -1,0 +1,46 @@
+# Inkspool（墨軸）— Build Progress Tracker
+
+> Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
+
+## Status Summary
+- **Current Phase**: Phase 2 (Project Scaffold & Core Domain Engines) — next up
+- **Overall Status**: In Progress
+
+## Milestones
+- [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
+- [ ] **Phase 2**: Project Scaffold & Core Domain Engines (Dual-STT Soniox+Gemini, Cross-Reference, Slide/Photo Extraction, Claude HTML Generator, Pricing Engine, BYOAI ZIP Packager)
+- [ ] **Phase 3**: Backend APIs, Auth & Guest Claiming, Folders, Fresh Cloudflare R2/KV Hosting & Short Links, Stripe Billing & Wallet Ledger
+- [ ] **Phase 4**: High-Craft Frontend UI (Creation Studio, Moku Animations, Progress View, Record Viewer/Export/Share, HackMD-style Library, Wallet)
+- [ ] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Typecheck + Build)
+- [ ] **Phase 6**: Fresh Cloudflare Provisioning Verification & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
+
+## Phase 1 deliverables (done)
+| File | What |
+|---|---|
+| `PRODUCT.md` | product context for Impeccable (derived from brief; inferred lines marked) |
+| `docs/BRAND_AND_DESIGN.md` | printshop/riso world, palette with computed WCAG ratios, type, space, motion, Moku spec, voice |
+| `docs/ARCHITECTURE.md` | stack rationale, job state machine, Workflow steps, money model, identity, sandbox model, storage layout |
+| `src/styles/tokens.css` | light/dark/system tokens |
+| `src/components/mascot/Moku.tsx` + `moku.css` | 6 animated states, reduced-motion safe |
+| `public/favicon.svg`, `icon-32/192/512.png`, `apple-touch-icon.png`, `og-default.png`, `public/moku/*.svg` | brand rasters (regenerate: `node scripts/export-moku.mjs && node scripts/render-brand-assets.mjs`) |
+| `migrations/0001_init.sql` | users, guests, sessions, auth_challenges, folders, jobs, uploads, job_events, records (+FTS5 trigram), short_links, wallet_ledger, payments, cost_events, stripe_events, audit_logs, rate_limits, dev_outbox |
+
+## Key decisions (read before resuming)
+- **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
+- **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
+- **Money** is integer micro-USD. **Quote = estimate + cap**; charge/hold the cap, settle exact cost, refund the rest; failed jobs fully refunded.
+- **Pricing constants**: Soniox async $0.10/h; Gemini 2.5 Flash audio $1.00/M tokens (32 tok/s), output $2.50/M; Deepgram Nova-3 $0.0052/min; Claude Opus 5.5 $4/M in, $20/M out, cache read $0.20/M. Tip $0.10. Hosting $0.01 flat.
+- **Claude**: `claude-opus-5-5`, streaming + `finalMessage()`, adaptive thinking, effort `high`, `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`).
+- **Contrast**: brand vermilion `#D94B2B` fails AA for white button text (4.2:1) → buttons use `--action #C4401F` (5.1:1); amber text uses `--amber-ink`.
+- **Workers Paid plan required** in production (CPU + bundle size). Documented for the deploy checklist.
+
+## Missing API Keys / User Actions Needed
+- `SONIOX_API_KEY`: Already present at `~/.config/soniox/env`
+- `Cloudflare Wrangler`: Already authenticated (`be5f9e827161c443f2ec29b99bfae347`)
+- `ANTHROPIC_API_KEY`: Needed for live Claude generation (mock mode works for local tests)
+- `GEMINI_API_KEY` (or `DEEPGRAM_API_KEY`): Needed for live secondary STT cross-reference
+- `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: Needed for live Stripe Checkout & webhooks
+
+## Session Log
+- `2026-11-29 14:12`: PM initialized `/Users/ncchen/Documents/Inkspool` and created `PM_BRIEF.md`. Handing off execution to Claude Code.
+- `2026-11-29 14:35`: Phase 1 complete (brand system, Moku, icons, OG card, architecture, D1 schema validated incl. CJK trigram FTS). Git repo initialised.

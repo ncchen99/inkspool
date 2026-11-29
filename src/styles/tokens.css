@@ -1,0 +1,166 @@
+/* Inkspool（墨軸）design tokens. Documented in docs/BRAND_AND_DESIGN.md. */
+
+:root {
+  color-scheme: light;
+
+  /* Paper & ink */
+  --paper: #faf7f2;
+  --surface: #f2ece2;
+  --surface-2: #e9e1d4;
+  --ink: #171614;
+  --ink-muted: #5c574f;
+  --rule: #d9d0c2;
+  --rule-strong: #bfb4a3;
+
+  /* Spot inks */
+  --vermilion: #d94b2b;
+  --action: #c4401f;
+  --action-hover: #a8351a;
+  --on-action: #ffffff;
+  --vermilion-ink: #b23a1e;
+  --vermilion-wash: rgb(217 75 43 / 0.1);
+  --cobalt: #2554c7;
+  --cobalt-wash: rgb(37 84 199 / 0.1);
+  --sage: #2e7d5b;
+  --sage-ink: #256b4c;
+  --sage-wash: rgb(46 125 91 / 0.12);
+  --amber: #c47a1e;
+  --amber-ink: #8a5410;
+  --amber-wash: rgb(196 122 30 / 0.13);
+  --danger: #b3261e;
+  --danger-wash: rgb(179 38 30 / 0.09);
+  --brass: #b8893a;
+  --tape: #6b4a32;
+
+  /* Moku */
+  --moku-body: #2b2925;
+  --moku-outline: #171614;
+  --moku-cream: #faf7f2;
+
+  /* Type */
+  --font-display: "Newsreader Variable", "Newsreader", "Noto Serif TC", "Songti TC", serif;
+  --font-sans: "Inter Variable", "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --step--2: 0.72rem;
+  --step--1: 0.8rem;
+  --step-0: 1rem;
+  --step-1: 1.25rem;
+  --step-2: 1.563rem;
+  --step-3: 1.953rem;
+  --step-4: clamp(2rem, 1.4rem + 2.4vw, 2.75rem);
+  --step-5: clamp(2.4rem, 1.5rem + 3.8vw, 4.2rem);
+
+  --leading-tight: 1.18;
+  --leading-body: 1.65;
+
+  /* Space (4px base) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+  --s-9: 96px;
+  --s-10: 128px;
+
+  /* Shape */
+  --r-1: 4px;
+  --r-2: 8px;
+  --r-3: 14px;
+
+  /* Depth: paper on paper */
+  --shadow-1: 0 1px 2px rgb(23 22 20 / 0.06), 0 4px 12px -6px rgb(23 22 20 / 0.12);
+  --shadow-2: 0 1px 2px rgb(23 22 20 / 0.06), 0 12px 32px -14px rgb(23 22 20 / 0.24);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-1: 160ms;
+  --dur-2: 240ms;
+  --dur-3: 420ms;
+
+  /* Layout */
+  --measure: 68ch;
+  --page-max: 1180px;
+  --sidebar-w: 264px;
+
+  /* Paper grain (SVG turbulence, ~3.5% ink) */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .09 0 0 0 0 .086 0 0 0 0 .078 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.07'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #151412;
+  --surface: #1f1d1a;
+  --surface-2: #29261f;
+  --ink: #f4efe6;
+  --ink-muted: #b5ac9e;
+  --rule: #3a362f;
+  --rule-strong: #524c42;
+
+  --vermilion: #ec6847;
+  --action: #ec6847;
+  --action-hover: #f08a6e;
+  --on-action: #151412;
+  --vermilion-ink: #f08a6e;
+  --vermilion-wash: rgb(236 104 71 / 0.14);
+  --cobalt: #6c95f5;
+  --cobalt-wash: rgb(108 149 245 / 0.14);
+  --sage: #5fb48c;
+  --sage-ink: #5fb48c;
+  --sage-wash: rgb(95 180 140 / 0.14);
+  --amber: #e0a04a;
+  --amber-ink: #e0a04a;
+  --amber-wash: rgb(224 160 74 / 0.14);
+  --danger: #f2867d;
+  --danger-wash: rgb(242 134 125 / 0.12);
+  --brass: #d4a65a;
+  --tape: #8c6a4e;
+
+  --moku-body: #3a3631;
+  --moku-outline: #f4efe6;
+  --moku-cream: #f4efe6;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -6px rgb(0 0 0 / 0.5);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -14px rgb(0 0 0 / 0.65);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .96 0 0 0 0 .94 0 0 0 0 .9 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.05'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    color-scheme: dark;
+    --paper: #151412;
+    --surface: #1f1d1a;
+    --surface-2: #29261f;
+    --ink: #f4efe6;
+    --ink-muted: #b5ac9e;
+    --rule: #3a362f;
+    --rule-strong: #524c42;
+    --vermilion: #ec6847;
+    --action: #ec6847;
+    --action-hover: #f08a6e;
+    --on-action: #151412;
+    --vermilion-ink: #f08a6e;
+    --vermilion-wash: rgb(236 104 71 / 0.14);
+    --cobalt: #6c95f5;
+    --cobalt-wash: rgb(108 149 245 / 0.14);
+    --sage: #5fb48c;
+    --sage-ink: #5fb48c;
+    --sage-wash: rgb(95 180 140 / 0.14);
+    --amber: #e0a04a;
+    --amber-ink: #e0a04a;
+    --amber-wash: rgb(224 160 74 / 0.14);
+    --danger: #f2867d;
+    --danger-wash: rgb(242 134 125 / 0.12);
+    --brass: #d4a65a;
+    --tape: #8c6a4e;
+    --moku-body: #3a3631;
+    --moku-outline: #f4efe6;
+    --moku-cream: #f4efe6;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -6px rgb(0 0 0 / 0.5);
+    --shadow-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -14px rgb(0 0 0 / 0.65);
+  }
+}
