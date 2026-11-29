@@ -18,6 +18,7 @@ const VOID = new Set(["area", "br", "col", "embed", "hr", "img", "input", "link"
 const URL_ATTRS = new Set(["href", "src", "xlink:href", "poster", "background", "action", "formaction", "cite", "data", "srcset", "lowsrc", "dynsrc"]);
 const ASSET_RE = /^\{\{asset:[A-Za-z0-9_-]{1,40}\}\}$/;
 const DATA_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+// eslint-disable-next-line no-control-regex
 const ATTR_RE = /([^\s"'>/=\u0000-\u001f]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
 export function cleanCss(css: string): string {
@@ -30,6 +31,7 @@ export function cleanCss(css: string): string {
 }
 
 function safeUrl(name: string, value: string): string | null {
+  // eslint-disable-next-line no-control-regex
   const v = value.trim().replace(/[\u0000-\u001f\u007f]/g, "");
   if (name === "href" || name === "xlink:href") {
     if (v.startsWith("#")) return v;

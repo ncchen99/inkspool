@@ -1,0 +1,186 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../app";
+import type { Env } from "../env";
+import { TOPUP_OPTIONS_CENTS } from "../../shared/pricing";
+import type { LedgerEntryDTO } from "../../shared/types";
+import { all, auditStmt, first, now } from "../lib/db";
+import { HttpError, badRequest, readJson, unavailable } from "../lib/http";
+import { requireUser } from "../lib/auth/identity";
+import { verifyStripeSignature } from "../lib/billing/stripe";
+import { paymentGateway, refundJob, startCheckout, webhookSecret } from "../lib/billing/charges";
+import { credit } from "../lib/billing/wallet";
+import { transition } from "../lib/jobs/state";
+import { dispatchJob, type WaitUntil } from "../lib/jobs/runner";
+import { log } from "../lib/security/redact";
+
+export const billing = new Hono<AppEnv>();
+
+billing.get("/api/wallet", async (c) => {
+  const user = requireUser(c);
+  const rows = await all<{ id: string; type: LedgerEntryDTO["type"]; amount_micros: number; balance_after_micros: number; description: string; job_id: string | null; created_at: number }>(
+    c.env.DB,
+    "SELECT id, type, amount_micros, balance_after_micros, description, job_id, created_at FROM wallet_ledger WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 200",
+    user.id,
+  );
+  const fresh = await first<{ wallet_balance_micros: number }>(c.env.DB, "SELECT wallet_balance_micros FROM users WHERE id = ?", user.id);
+  return c.json({
+    balanceMicros: fresh?.wallet_balance_micros ?? 0,
+    topupOptionsCents: TOPUP_OPTIONS_CENTS,
+    ledger: rows.map((r): LedgerEntryDTO => ({ id: r.id, type: r.type, amountMicros: r.amount_micros, balanceAfterMicros: r.balance_after_micros, description: r.description, jobId: r.job_id, createdAt: r.created_at })),
+  });
+});
+
+/** CSV cell: quote everything and neutralise spreadsheet formula injection. */
+export function csvCell(v: unknown): string {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+billing.get("/api/wallet/ledger.csv", async (c) => {
+  const user = requireUser(c);
+  const rows = await all<{ created_at: number; type: string; amount_micros: number; balance_after_micros: number; description: string; job_id: string | null }>(
+    c.env.DB,
+    "SELECT created_at, type, amount_micros, balance_after_micros, description, job_id FROM wallet_ledger WHERE user_id = ? ORDER BY created_at, rowid",
+    user.id,
+  );
+  const lines = [["時間 (UTC)", "類型", "金額 USD", "餘額 USD", "說明", "工作"].map(csvCell).join(",")];
+  for (const r of rows) lines.push([new Date(r.created_at).toISOString(), r.type, (r.amount_micros / 1e6).toFixed(6), (r.balance_after_micros / 1e6).toFixed(6), r.description, r.job_id ?? ""].map(csvCell).join(","));
+  return new Response("\uFEFF" + lines.join("\r\n") + "\r\n", { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="inkspool-ledger.csv"`, "Cache-Control": "private, no-store" } });
+});
+
+const TopupBody = z.object({ cents: z.number().int(), returnTo: z.string().max(200).optional() });
+
+billing.post("/api/wallet/topup", async (c) => {
+  const user = requireUser(c);
+  const { cents, returnTo } = await readJson(c, TopupBody);
+  if (!(TOPUP_OPTIONS_CENTS as readonly number[]).includes(cents)) throw badRequest("儲值金額只能是 US$3、US$5 或 US$10", "bad_amount");
+  if (!paymentGateway(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
+  const back = returnTo && /^\/(?!\/)[A-Za-z0-9/_\-?=&]*$/.test(returnTo) ? returnTo : "/wallet";
+  const sep = back.includes("?") ? "&" : "?";
+  const checkout = await startCheckout(c.env, {
+    owner: { type: "user", id: user.id },
+    kind: "topup",
+    amountCents: cents,
+    email: user.email,
+    productName: `墨軸錢包儲值 US$${(cents / 100).toFixed(0)}`,
+    description: "永不過期、不自動續費，每次只扣實際金額",
+    successPath: `${back}${sep}topup=success`,
+    cancelPath: `${back}${sep}topup=cancelled`,
+  });
+  return c.json({ checkoutUrl: checkout.url });
+});
+
+interface StripeSession {
+  id: string;
+  object: string;
+  amount_total: number | null;
+  currency: string | null;
+  payment_status: string;
+  payment_intent: string | null;
+  metadata?: Record<string, string>;
+}
+
+interface PaymentRow {
+  id: string;
+  owner_type: "user" | "guest";
+  owner_id: string;
+  kind: "job" | "topup";
+  job_id: string | null;
+  amount_cents: number;
+  status: string;
+  stripe_checkout_session_id: string | null;
+}
+
+async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession): Promise<string> {
+  const paymentId = s.metadata?.paymentId;
+  if (!paymentId) return "ignored: no payment id";
+  const pay = await first<PaymentRow>(env.DB, "SELECT * FROM payments WHERE id = ?", paymentId);
+  if (!pay || pay.stripe_checkout_session_id !== s.id) return "ignored: unknown session";
+  if (pay.status !== "pending") return "duplicate";
+  // Never trust amounts from anywhere but our own record.
+  if (s.amount_total !== pay.amount_cents || (s.currency ?? "").toLowerCase() !== "usd") {
+    log("error", "stripe.amount_mismatch", { paymentId, expected: pay.amount_cents, got: s.amount_total });
+    await env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = ? WHERE id = ?").bind(now(), pay.id).run();
+    return "amount mismatch";
+  }
+  const marked = await env.DB.prepare("UPDATE payments SET status = 'paid', stripe_payment_intent_id = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(s.payment_intent, now(), pay.id).run();
+  if ((marked.meta.changes ?? 0) !== 1) return "duplicate";
+
+  if (pay.kind === "topup") {
+    if (pay.owner_type !== "user") return "ignored: guest topup";
+    await credit(env.DB, { userId: pay.owner_id, type: "topup", amountMicros: pay.amount_cents * 10_000, description: `儲值 US$${(pay.amount_cents / 100).toFixed(2)}`, paymentId: pay.id, idempotencyKey: `topup:${pay.id}` });
+    return "wallet credited";
+  }
+  if (pay.job_id) {
+    const job = await first<{ status: string }>(env.DB, "SELECT status FROM jobs WHERE id = ?", pay.job_id);
+    if (job?.status === "awaiting_payment") {
+      await env.DB.prepare("UPDATE jobs SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now(), pay.job_id).run();
+      await transition(env.DB, pay.job_id, "awaiting_payment", "queued", "付款完成，開始處理");
+      await dispatchJob(env, ctx, pay.job_id);
+      return "job queued";
+    }
+    // Paid for a cancelled/expired job: give the money back automatically.
+    await env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'paid' WHERE id = ?").bind(pay.job_id).run();
+    await refundJob(env, pay.job_id, "paid_after_cancel");
+    return "refunded late payment";
+  }
+  return "ignored";
+}
+
+/**
+ * Verified, idempotent Stripe webhook handling. Shared by the real webhook route and the mock
+ * checkout page (which signs its event with the same secret), so verification is always exercised.
+ */
+export async function handleStripeWebhook(env: Env, ctx: WaitUntil | null, raw: string, signature: string | null | undefined): Promise<{ status: number; body: Record<string, unknown> }> {
+  const secret = webhookSecret(env);
+  if (!secret) return { status: 503, body: { error: "webhook not configured" } };
+  const check = await verifyStripeSignature(raw, signature, secret);
+  if (!check.ok) return { status: 400, body: { error: check.reason } };
+  let event: { id: string; type: string; data: { object: StripeSession & { payment_intent?: string; amount_refunded?: number } } };
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return { status: 400, body: { error: "bad json" } };
+  }
+  if (!/^evt_[A-Za-z0-9_]+$/.test(event.id ?? "")) return { status: 400, body: { error: "bad event id" } };
+  const ins = await env.DB.prepare("INSERT OR IGNORE INTO stripe_events (id, type, received_at) VALUES (?, ?, ?)").bind(event.id, event.type, now()).run();
+  if ((ins.meta.changes ?? 0) === 0) {
+    const prev = await first<{ status: string }>(env.DB, "SELECT status FROM stripe_events WHERE id = ?", event.id);
+    if (prev?.status === "processed" || prev?.status === "ignored") return { status: 200, body: { received: true, duplicate: true } };
+  }
+  try {
+    let result = "ignored";
+    const obj = event.data?.object;
+    if ((event.type === "checkout.session.completed" && obj?.payment_status === "paid") || event.type === "checkout.session.async_payment_succeeded") {
+      result = await onCheckoutPaid(env, ctx, obj);
+    } else if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
+      const pay = await first<PaymentRow>(env.DB, "SELECT * FROM payments WHERE stripe_checkout_session_id = ?", obj.id);
+      if (pay && pay.status === "pending") {
+        await env.DB.prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ?").bind(now(), pay.id).run();
+        if (pay.job_id) await transition(env.DB, pay.job_id, "awaiting_payment", "draft", "付款未完成，可以重新選擇付款方式").catch(() => false);
+        result = "expired";
+      }
+    }
+    await env.DB.batch([
+      env.DB.prepare("UPDATE stripe_events SET status = ?, processed_at = ? WHERE id = ?").bind(result.startsWith("ignored") ? "ignored" : "processed", now(), event.id),
+      auditStmt(env.DB, { actorType: "stripe", action: `stripe.${event.type}`, targetType: "stripe_event", targetId: event.id, meta: { result } }),
+    ]);
+    return { status: 200, body: { received: true, result } };
+  } catch (err) {
+    log("error", "stripe.webhook_failed", { eventId: event.id, error: String(err) });
+    await env.DB.prepare("UPDATE stripe_events SET status = 'failed', error = ? WHERE id = ?").bind(String(err).slice(0, 300), event.id).run();
+    // 500 → Stripe retries; the event row lets the retry proceed.
+    return { status: 500, body: { error: "processing failed" } };
+  }
+}
+
+billing.post("/api/webhooks/stripe", async (c) => {
+  const len = Number(c.req.header("content-length") ?? "0");
+  if (len > 512 * 1024) throw new HttpError(413, "too_large", "payload too large");
+  const raw = await c.req.text();
+  const r = await handleStripeWebhook(c.env, c.executionCtx, raw, c.req.header("stripe-signature"));
+  return c.json(r.body, r.status as 200);
+});
+

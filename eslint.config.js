@@ -20,6 +20,10 @@ export default tseslint.config(
     },
   },
   {
+    files: ["**/*.{js,mjs}"],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
+  },
+  {
     files: ["scripts/**", "tests/**"],
     rules: { "no-console": "off" },
   },

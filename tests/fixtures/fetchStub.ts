@@ -33,7 +33,10 @@ export function fetchStub(routes: [RegExp | string, Handler][]) {
       }
       const all = new Uint8Array(bodyBytes);
       let o = 0;
-      for (const c of chunks) (all.set(c, o), (o += c.length));
+      for (const c of chunks) {
+        all.set(c, o);
+        o += c.length;
+      }
       body = new TextDecoder().decode(all);
     } else if (b instanceof Uint8Array || b instanceof ArrayBuffer) {
       bodyBytes = b.byteLength;

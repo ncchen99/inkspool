@@ -91,6 +91,7 @@ CREATE TABLE jobs (
   quote_micros                INTEGER NOT NULL DEFAULT 0,
   quote_json                  TEXT,
   final_cost_micros           INTEGER,
+  receipt_json                TEXT,
   payment_method              TEXT CHECK (payment_method IN ('wallet','checkout','free')),
   payment_status              TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN (
                                 'unpaid','pending','held','paid','settled','refunded','waived')),
