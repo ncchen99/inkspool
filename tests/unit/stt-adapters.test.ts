@@ -1,0 +1,172 @@
+import { describe, expect, it } from "vitest";
+import { SonioxProvider } from "../../worker/lib/stt/soniox";
+import { GeminiProvider, parseGeminiSegments, windowPrompt } from "../../worker/lib/stt/gemini";
+import { DeepgramProvider } from "../../worker/lib/stt/deepgram";
+import { MockSTTProvider } from "../../worker/lib/stt/mock";
+import { compactLines, mergeTranscripts, parseSpeakerMap, parseTerms, parseTimestamp, formatTimestamp } from "../../worker/lib/stt/segments";
+import { streamingMultipart } from "../../worker/lib/stt/multipart";
+import { ProviderError, type AudioSource } from "../../worker/lib/stt/types";
+import { fetchStub, json } from "../fixtures/fetchStub";
+import { streamOf, wav } from "../fixtures/builders";
+
+const audio = wav(1);
+const src = (over: Partial<AudioSource> = {}): AudioSource => ({
+  uploadId: "up1",
+  filename: "會議.wav",
+  mimeType: "audio/wav",
+  sizeBytes: audio.length,
+  durationMs: 1000,
+  open: async () => streamOf(audio, 1000),
+  ...over,
+});
+const opts = { languageHints: ["zh", "en"], terms: ["Cloudflare", "念誠"], speakers: ["方方", "念誠"], topic: "讀書會規劃" };
+const KEY = "sk-test-secret-value";
+
+describe("multipart body", () => {
+  it("streams with exact Content-Length", async () => {
+    const mp = streamingMultipart({ field: "file", filename: 'a"b.wav', mimeType: "audio/wav", size: 5, stream: streamOf(new Uint8Array([1, 2, 3, 4, 5])), boundary: "B" });
+    const text = await new Response(mp.body).text();
+    expect(text.length).toBe(mp.length);
+    expect(text).toContain('filename="a_b.wav"');
+    expect(mp.contentType).toBe("multipart/form-data; boundary=B");
+  });
+});
+
+describe("SonioxProvider", () => {
+  it("uploads, transcribes with context, polls, collects in Traditional Chinese and cleans up", async () => {
+    const stub = fetchStub([
+      [/POST https:\/\/api\.soniox\.com\/v1\/files$/, () => json({ id: "file_1" })],
+      [/POST .*\/v1\/transcriptions$/, () => json({ id: "tr_1" })],
+      [/GET .*\/transcriptions\/tr_1\/transcript$/, () => json({ tokens: [{ text: "软件", start_ms: 0, end_ms: 400, speaker: 1, language: "zh", confidence: 0.9 }, { text: "质量", start_ms: 400, end_ms: 800, speaker: 1 }, { text: "好", start_ms: 900, end_ms: 1000, speaker: 2 }] })],
+      [/GET .*\/transcriptions\/tr_1$/, () => json({ status: "completed", audio_duration_ms: 1000 })],
+      [/DELETE/, () => new Response(null, { status: 204 })],
+    ]);
+    const p = new SonioxProvider(KEY, "stt-async-v6", stub.fetch);
+    const h = await p.submit(src(), opts);
+    expect(h).toEqual({ engine: "soniox", id: "tr_1", data: { fileId: "file_1" } });
+    const upload = stub.calls[0]!;
+    expect(upload.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(upload.headers["content-length"]).toBe(String(upload.bodyBytes));
+    expect(upload.body).toContain('filename="會議.wav"');
+    const create = JSON.parse(stub.calls[1]!.body!);
+    expect(create).toMatchObject({ model: "stt-async-v6", file_id: "file_1", enable_speaker_diarization: true, enable_language_identification: true, language_hints: ["zh", "en"] });
+    expect(create.context.terms).toEqual(["Cloudflare", "念誠"]);
+    expect(create.context.general).toContainEqual({ key: "speakers", value: "方方、念誠" });
+    expect(await p.poll(h)).toEqual({ state: "ready" });
+    const t = await p.collect(h);
+    expect(t.segments).toEqual([
+      { startMs: 0, endMs: 800, speaker: "1", text: "軟體質量" },
+      { startMs: 900, endMs: 1000, speaker: "2", text: "好" },
+    ]);
+    expect(t.usage).toEqual({ kind: "audio_ms", durationMs: 1000 });
+    await p.cleanup(h);
+    expect(stub.calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["https://api.soniox.com/v1/transcriptions/tr_1", "https://api.soniox.com/v1/files/file_1"]);
+  });
+
+  it("uses audio_url when a signed URL is available and maps errors", async () => {
+    const stub = fetchStub([
+      [/POST .*\/transcriptions$/, () => json({ id: "tr_2" })],
+      [/GET .*\/transcriptions\/tr_2$/, () => json({ status: "error", error_message: "unsupported audio" })],
+    ]);
+    const p = new SonioxProvider(KEY, undefined, stub.fetch);
+    const h = await p.submit(src({ signedUrl: "https://inkspool.example/api/media/x?sig=y" }), opts);
+    expect(JSON.parse(stub.calls[0]!.body!).audio_url).toContain("/api/media/");
+    expect(await p.poll(h)).toEqual({ state: "error", message: "unsupported audio", retryable: false });
+
+    const failing = new SonioxProvider(KEY, undefined, fetchStub([[/./, () => new Response("busy", { status: 503 })]]).fetch);
+    const err = await failing.submit(src(), opts).catch((e) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect(err.retryable).toBe(true);
+    expect(String(err.message)).not.toContain(KEY);
+  });
+});
+
+describe("GeminiProvider", () => {
+  it("resumable-uploads, waits for ACTIVE, transcribes windows with JSON schema, deletes file", async () => {
+    const stub = fetchStub([
+      [/POST https:\/\/generativelanguage\.googleapis\.com\/upload\/v1beta\/files$/, () => new Response("{}", { headers: { "x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=abc" } })],
+      [/upload_id=abc/, () => json({ file: { name: "files/f1", uri: "https://generativelanguage.googleapis.com/v1beta/files/f1", mimeType: "audio/wav" } })],
+      [/GET .*\/v1beta\/files\/f1$/, () => json({ state: "ACTIVE" })],
+      [/:generateContent$/, () => json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ segments: [{ start: "0:00:00", speaker: "A", text: "网络视频" }, { start: "9:99:99", text: "bad" }] }) }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 932, candidatesTokenCount: 40, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 32 }, { modality: "TEXT", tokenCount: 900 }] } })],
+      [/DELETE .*files\/f1$/, () => json({})],
+    ]);
+    const p = new GeminiProvider(KEY, "gemini-2.5-flash", stub.fetch);
+    const h = await p.submit(src());
+    expect(stub.calls[0]!.headers["x-goog-api-key"]).toBe(KEY);
+    expect(stub.calls[0]!.headers["x-goog-upload-header-content-length"]).toBe(String(audio.length));
+    expect(stub.calls.every((c) => !c.url.includes(KEY))).toBe(true);
+    expect(stub.calls[1]!.bodyBytes).toBe(audio.length);
+    expect(await p.poll(h)).toEqual({ state: "ready" });
+    const t = await p.collect(h, src(), opts);
+    const gen = JSON.parse(stub.calls.find((c) => c.url.endsWith(":generateContent"))!.body!);
+    expect(gen.generationConfig).toMatchObject({ responseMimeType: "application/json", temperature: 0, thinkingConfig: { thinkingBudget: 0 } });
+    expect(gen.contents[0].parts[0].file_data.file_uri).toContain("files/f1");
+    expect(t.segments).toEqual([{ startMs: 0, endMs: 1000, speaker: "A", text: "網路影片" }]);
+    expect(t.usage).toMatchObject({ kind: "gemini", audioTokens: 32, textTokens: 900, outputTokens: 40 });
+    await p.cleanup(h);
+  });
+
+  it("splits long audio into 120-minute windows", async () => {
+    let calls = 0;
+    const stub = fetchStub([[/:generateContent$/, () => (calls++, json({ candidates: [{ content: { parts: [{ text: '{"segments":[]}' }] } }], usageMetadata: {} }))]]);
+    const p = new GeminiProvider(KEY, undefined, stub.fetch);
+    await p.collect({ engine: "gemini", id: "files/x", data: { uri: "u", mimeType: "audio/mpeg" } }, src({ durationMs: 4.5 * 3600_000 }), opts);
+    expect(calls).toBe(3);
+    expect(windowPrompt(7_200_000, 14_400_000, opts)).toContain("從 2:00:00 到 4:00:00");
+  });
+
+  it("rejects upload URLs pointing elsewhere (SSRF guard) and parses loose JSON", async () => {
+    const stub = fetchStub([[/upload\/v1beta\/files$/, () => new Response("{}", { headers: { "x-goog-upload-url": "https://evil.example/steal" } })]]);
+    await expect(new GeminiProvider(KEY, undefined, stub.fetch).submit(src())).rejects.toThrow("上傳網址");
+    expect(parseGeminiSegments('```json\n{"segments":[{"start":"00:01:05","text":"hi"}]}\n```', 0, 600_000)).toEqual([{ startMs: 65_000, endMs: 65_000, speaker: null, text: "hi" }]);
+    expect(parseGeminiSegments("not json", 0, 1)).toEqual([]);
+  });
+});
+
+describe("DeepgramProvider", () => {
+  it("posts audio with diarization, keyterms and opt-out; maps utterances", async () => {
+    const stub = fetchStub([[/api\.deepgram\.com\/v1\/listen/, () => json({ metadata: { duration: 1.0 }, results: { utterances: [{ start: 0, end: 0.9, speaker: 0, transcript: "软件很好" }] } })]]);
+    const p = new DeepgramProvider(KEY, "nova-3", stub.fetch);
+    const h = await p.submit(src());
+    const t = await p.collect(h, src(), opts);
+    const call = stub.calls[0]!;
+    expect(call.headers.authorization).toBe(`Token ${KEY}`);
+    const url = new URL(call.url);
+    expect(url.searchParams.get("diarize")).toBe("true");
+    expect(url.searchParams.get("mip_opt_out")).toBe("true");
+    expect(url.searchParams.getAll("keyterm")).toEqual(["Cloudflare", "念誠"]);
+    expect(call.bodyBytes).toBe(audio.length);
+    expect(t.segments).toEqual([{ startMs: 0, endMs: 900, speaker: "A", text: "軟體很好" }]);
+    expect(t.durationMs).toBe(1000);
+  });
+});
+
+describe("mock providers & segment helpers", () => {
+  it("mock lifecycle reports pending once, then ready", async () => {
+    const m = new MockSTTProvider("primary");
+    const h = await m.submit(src(), opts);
+    expect((await m.poll(h)).state).toBe("pending");
+    expect((await m.poll(h)).state).toBe("ready");
+    const t = await m.collect(h);
+    expect(t.segments.length).toBeGreaterThan(10);
+    await m.cleanup(h);
+    expect(m.cleaned).toEqual([h.id]);
+  });
+  it("merges multi-file transcripts with offsets", async () => {
+    const m = new MockSTTProvider("primary");
+    const a = await m.collect(await m.submit(src({ durationMs: 240_000 }), opts));
+    const merged = mergeTranscripts([a, a])!;
+    expect(merged.durationMs).toBe(480_000);
+    expect(merged.segments[a.segments.length]!.startMs).toBe(a.segments[0]!.startMs + 240_000);
+  });
+  it("parses speakers, terms, timestamps and builds compact lines", () => {
+    expect([...parseSpeakerMap("1=方方, 2：念誠、a=Wendy")]).toEqual([["1", "方方"], ["2", "念誠"], ["A", "Wendy"]]);
+    expect(parseTerms("Cloudflare, 共振\n共振，Max")).toEqual(["Cloudflare", "共振", "Max"]);
+    expect(parseTimestamp("1:02:03")).toBe(3_723_000);
+    expect(parseTimestamp("02:03")).toBe(123_000);
+    expect(parseTimestamp("2:61")).toBeNull();
+    expect(formatTimestamp(3_723_999)).toBe("1:02:03");
+    const lines = compactLines([{ startMs: 0, endMs: 1, speaker: "1", text: "我們開始。" }, { startMs: 1, endMs: 2, speaker: "2", text: "嗯。" }, { startMs: 2, endMs: 3, speaker: "1", text: "第一件事。" }], new Map([["1", "方方"]]));
+    expect(lines).toBe("[0:00:00]方方：我們開始。第一件事。");
+  });
+});

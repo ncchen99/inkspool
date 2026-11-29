@@ -164,7 +164,11 @@ Reference the proven workflow in `~/.claude/skills/recording-to-notes-page/SKILL
    - Record Viewer (sandboxed HTML preview, Download HTML / PDF, One-click Host & Custom Short Link, Share Card preview, Discrepancy/Verification drawer).
    - Personal Library (HackMD-style sidebar folders, search, wallet & ledger page, one-click Export All ZIP).
    - Light/Dark mode + responsive mobile layout (375px verified).
-5. **Phase 5 — Security Hardening & Comprehensive Testing**:
+5. **Phase 4.5 — Inline Document Editor & Iterative AI Revision Studio** (see `docs/EDITOR_AND_AI_REVISION_SPEC.md`):
+   - Direct Word / Claude-Artifact-style `Viewing ↔ Editing` mode on generated HTML records (top formatting bar, TOC jump, page width toggle, insert table/image/list, floating selection bubble menu for B/I/U/S/code/color/links/alignment) — **100% free manual edits** while protecting inline SVG diagrams as atomic blocks.
+   - Iterative **"Ask AI to revise"（開始對話 / 請 AI 持續修改）** side drawer supporting both selection/block-level surgical patches (`✦ 請 AI 修改這段`) and whole-document revisions with Anthropic prompt caching & transparent pass-through micro-cost.
+   - Version history (`record_revisions`), one-click Undo/Restore, and one-click republish to existing `/s/<slug>` short URLs.
+6. **Phase 5 — Security Hardening & Comprehensive Testing**:
    - Full security audit (CSP, XSS, CSRF, SSRF, path traversal, webhook verification, rate limiting, secret hygiene).
    - Run full Vitest unit + integration tests + Playwright E2E tests + `tsc --noEmit` + lint + production build. Fix every single failure.
 6. **Phase 6 — Cloudflare Resource Provisioning & Ship Readiness**:

@@ -1,0 +1,114 @@
+import type { SecondaryEngine } from "../shared/pricing";
+import { DEFAULT_RATES, ratesFromEnv, type Rates } from "../shared/pricing";
+
+/** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
+export interface Env {
+  DB: D1Database;
+  STORAGE: R2Bucket;
+  SHORTLINKS: KVNamespace;
+  ASSETS?: Fetcher;
+  JOB_WORKFLOW?: Workflow;
+  RL_API?: RateLimit;
+  RL_AUTH?: RateLimit;
+  RL_UPLOAD?: RateLimit;
+  EMAIL?: { send(message: unknown): Promise<unknown> };
+
+  APP_URL: string;
+  INKSPOOL_MOCK_EXTERNAL?: string;
+  SECONDARY_STT?: string;
+  CLAUDE_MODEL?: string;
+  GEMINI_MODEL?: string;
+  DEEPGRAM_MODEL?: string;
+  SONIOX_MODEL?: string;
+  USD_TWD_RATE?: string;
+  EMAIL_FROM?: string;
+
+  SESSION_SECRET?: string;
+  SONIOX_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  DEEPGRAM_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_PUBLISHABLE_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  RESEND_API_KEY?: string;
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
+  R2_S3_ENDPOINT?: string;
+
+  /** test-only: D1 migrations injected by the vitest pool */
+  TEST_MIGRATIONS?: unknown;
+}
+
+export interface Config {
+  mock: boolean;
+  appUrl: URL;
+  /** true when served over plain http on localhost (cookies cannot be Secure / __Host-) */
+  insecureLocal: boolean;
+  sessionSecret: string;
+  secondary: SecondaryEngine;
+  claudeModel: string;
+  geminiModel: string;
+  deepgramModel: string;
+  sonioxModel: string;
+  usdTwdRate: number;
+  rates: Rates;
+  emailFrom: string;
+  stripeEnabled: boolean;
+  googleEnabled: boolean;
+}
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+const DEV_SECRET = "inkspool-local-mock-secret-not-for-production-0001";
+const cache = new WeakMap<object, Config>();
+
+export function config(env: Env): Config {
+  const hit = cache.get(env);
+  if (hit) return hit;
+  const mock = env.INKSPOOL_MOCK_EXTERNAL === "1" || env.INKSPOOL_MOCK_EXTERNAL === "true";
+  let appUrl: URL;
+  try {
+    appUrl = new URL(env.APP_URL || "http://localhost:5173");
+  } catch {
+    throw new ConfigError("APP_URL is not a valid URL");
+  }
+  const insecureLocal = appUrl.protocol === "http:" && (appUrl.hostname === "localhost" || appUrl.hostname === "127.0.0.1");
+  if (appUrl.protocol !== "https:" && !insecureLocal) throw new ConfigError("APP_URL must be https outside localhost");
+  let sessionSecret = env.SESSION_SECRET ?? "";
+  if (sessionSecret.length < 32) {
+    if (mock || insecureLocal) sessionSecret = DEV_SECRET;
+    else throw new ConfigError("SESSION_SECRET must be set (32+ characters)");
+  }
+  const requested = (env.SECONDARY_STT ?? "gemini").toLowerCase();
+  let secondary: SecondaryEngine = requested === "deepgram" ? "deepgram" : requested === "none" ? "none" : "gemini";
+  // Graceful fallback: no key → Soniox-only (and never priced).
+  if (!mock && secondary === "gemini" && !env.GEMINI_API_KEY) secondary = env.DEEPGRAM_API_KEY ? "deepgram" : "none";
+  if (!mock && secondary === "deepgram" && !env.DEEPGRAM_API_KEY) secondary = env.GEMINI_API_KEY ? "gemini" : "none";
+  const rate = Number(env.USD_TWD_RATE ?? "32");
+  const cfg: Config = {
+    mock,
+    appUrl,
+    insecureLocal,
+    sessionSecret,
+    secondary,
+    claudeModel: env.CLAUDE_MODEL || "claude-opus-5-5",
+    geminiModel: env.GEMINI_MODEL || "gemini-2.5-flash",
+    deepgramModel: env.DEEPGRAM_MODEL || "nova-3",
+    sonioxModel: env.SONIOX_MODEL || "stt-async-v6",
+    usdTwdRate: Number.isFinite(rate) && rate > 0 ? rate : 32,
+    rates: { ...DEFAULT_RATES, ...ratesFromEnv(env as unknown as Record<string, unknown>) },
+    emailFrom: env.EMAIL_FROM || "Inkspool 墨軸 <no-reply@inkspool.app>",
+    stripeEnabled: mock || !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
+    googleEnabled: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+  };
+  cache.set(env, cfg);
+  return cfg;
+}

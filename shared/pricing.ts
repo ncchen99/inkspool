@@ -1,0 +1,431 @@
+/**
+ * Inkspool pricing engine — the single source of truth for every number a user pays.
+ *
+ * All amounts are integer micro-USD (1 USD = 1_000_000 µ$). Rates are public list prices; each has a
+ * source note. Change a rate here (or override through env in the Worker) and both the studio quote
+ * and the post-run receipt follow.
+ *
+ * Model of a charge:
+ *   quote()  → { estimate, cap } before the run. The user authorises the cap.
+ *   finalize() → exact cost from provider-reported usage, never above the cap.
+ */
+
+export const MICROS_PER_USD = 1_000_000;
+
+export type SecondaryEngine = "gemini" | "deepgram" | "none";
+export type Mode = "editorial" | "minutes" | "transcript";
+export type Depth = "brief" | "standard" | "detailed";
+export type ChartDensity = "lean" | "balanced" | "rich";
+
+export interface ClaudeRate {
+  /** µ$ per token (== USD per million tokens) */
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+}
+
+export interface Rates {
+  /** Soniox async STT: USD 0.10 / hour (soniox.com/pricing, checked 2026-11). */
+  sonioxPerMinute: number;
+  /** Gemini 2.5 Flash audio input USD 1.00 / 1M tokens; audio = 32 tokens/s (ai.google.dev/pricing). */
+  geminiAudioPerToken: number;
+  geminiTextPerToken: number;
+  /** Gemini 2.5 Flash output USD 2.50 / 1M tokens (thinking disabled for transcription). */
+  geminiOutputPerToken: number;
+  geminiAudioTokensPerSecond: number;
+  /** Max audio span per Gemini request so the transcript fits the 65k output-token limit. */
+  geminiWindowMinutes: number;
+  /** Deepgram Nova-3 multilingual pre-recorded: USD 0.0052 / min (deepgram.com/pricing). */
+  deepgramPerMinute: number;
+  /** Anthropic list prices (platform.claude.com pricing, cached 2026-11-03). */
+  claude: Record<string, ClaudeRate>;
+  /** R2 storage + KV write for a hosted page, flat (≈ 2 MB × 5 years). */
+  hostingFlat: number;
+  /** Inkspool sustainability tip per job. */
+  tip: number;
+  /** Stripe's practical minimum charge. */
+  stripeFloor: number;
+}
+
+export const DEFAULT_RATES: Rates = {
+  sonioxPerMinute: (0.1 / 60) * MICROS_PER_USD,
+  geminiAudioPerToken: 1.0,
+  geminiTextPerToken: 0.3,
+  geminiOutputPerToken: 2.5,
+  geminiAudioTokensPerSecond: 32,
+  geminiWindowMinutes: 120,
+  deepgramPerMinute: 0.0052 * MICROS_PER_USD,
+  claude: {
+    "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+    "claude-opus-5": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
+    "claude-opus-4-8": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
+    "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
+    "claude-sonnet-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 },
+    "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
+  },
+  hostingFlat: 0.01 * MICROS_PER_USD,
+  tip: 0.1 * MICROS_PER_USD,
+  stripeFloor: 0.5 * MICROS_PER_USD,
+};
+
+export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
+
+export function claudeRate(model: string, rates: Rates = DEFAULT_RATES): ClaudeRate {
+  const exact = rates.claude[model];
+  if (exact) return exact;
+  // Unknown model ids are priced at the most expensive known rate so a quote is never understated.
+  const all = Object.values(rates.claude);
+  return all.reduce((a, b) => (b.output > a.output ? b : a));
+}
+
+// ───────────────────────── quote ─────────────────────────
+
+export interface QuoteInput {
+  /** one entry per audio file, milliseconds */
+  audioDurationsMs: number[];
+  mode: Mode;
+  byoai: boolean;
+  depth: Depth;
+  chartDensity: ChartDensity;
+  useSlides: boolean;
+  slidePages: number;
+  slideImages: number;
+  photoCount: number;
+  secondary: SecondaryEngine;
+  host: boolean;
+  model?: string;
+}
+
+export type LineItem =
+  | "soniox"
+  | "gemini"
+  | "deepgram"
+  | "claude"
+  | "hosting"
+  | "tip";
+
+export interface QuoteLine {
+  item: LineItem;
+  label: string;
+  detail: string;
+  estimateMicros: number;
+  capMicros: number;
+}
+
+export interface Quote {
+  lines: QuoteLine[];
+  estimateMicros: number;
+  capMicros: number;
+  audioMinutes: number;
+  claude?: { model: string; inputTokens: number; outputEstimate: number; maxTokens: number };
+  stripe: StripeAdvice;
+}
+
+export interface StripeAdvice {
+  belowFloor: boolean;
+  /** what a one-off Checkout charges (cents) — the cap, lifted to the floor if needed */
+  checkoutCents: number;
+  floorCents: number;
+  topupOptionsCents: number[];
+}
+
+/** Claude generation budget per mode and depth. maxTokens includes adaptive thinking. */
+export const GENERATION_BUDGET: Record<Exclude<Mode, "transcript">, Record<Depth, { estimate: number; max: number }>> = {
+  editorial: {
+    brief: { estimate: 16_000, max: 32_000 },
+    standard: { estimate: 26_000, max: 48_000 },
+    detailed: { estimate: 38_000, max: 64_000 },
+  },
+  minutes: {
+    brief: { estimate: 11_000, max: 24_000 },
+    standard: { estimate: 19_000, max: 40_000 },
+    detailed: { estimate: 29_000, max: 56_000 },
+  },
+};
+export const CHART_EXTRA: Record<ChartDensity, { estimate: number; max: number }> = {
+  lean: { estimate: 0, max: 0 },
+  balanced: { estimate: 4_000, max: 8_000 },
+  rich: { estimate: 9_000, max: 16_000 },
+};
+export const TRANSCRIPT_MODE_BUDGET = { estimate: 3_000, max: 8_000 };
+export const MAX_OUTPUT_TOKENS = 128_000;
+
+/** Token estimates for what we send Claude (Taiwan Mandarin speech ≈ 230 chars/min). */
+export const INPUT_ESTIMATE = {
+  systemPrompt: 7_500,
+  primaryPerMinute: 360,
+  secondaryPerMinute: 330,
+  reportBase: 1_500,
+  reportPerMinute: 20,
+  slideTextPerPage: 250,
+  imageTokens: 1_600,
+  maxImages: 24,
+  /** tokenizer variance headroom used for the cap */
+  capFactor: 1.15,
+};
+
+export function maxTokensFor(mode: Mode, depth: Depth, chart: ChartDensity): number {
+  if (mode === "transcript") return TRANSCRIPT_MODE_BUDGET.max;
+  return Math.min(MAX_OUTPUT_TOKENS, GENERATION_BUDGET[mode][depth].max + CHART_EXTRA[chart].max);
+}
+
+function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity, minutes: number): number {
+  if (mode === "transcript") return TRANSCRIPT_MODE_BUDGET.estimate;
+  const base = GENERATION_BUDGET[mode][depth].estimate + CHART_EXTRA[chart].estimate;
+  return Math.min(base + Math.round(minutes * 40), maxTokensFor(mode, depth, chart));
+}
+
+export function estimateClaudeInputTokens(input: QuoteInput, minutes: number): number {
+  const e = INPUT_ESTIMATE;
+  let tokens = e.systemPrompt + minutes * e.primaryPerMinute;
+  if (input.secondary !== "none" && input.mode !== "transcript") {
+    tokens += minutes * e.secondaryPerMinute + e.reportBase + minutes * e.reportPerMinute;
+  }
+  if (input.mode !== "transcript") {
+    if (input.useSlides) tokens += input.slidePages * e.slideTextPerPage;
+    const images = Math.min(e.maxImages, (input.useSlides ? input.slideImages : 0) + input.photoCount);
+    tokens += images * e.imageTokens;
+  }
+  return Math.round(tokens);
+}
+
+export function geminiCostMicros(durationMs: number, rates: Rates = DEFAULT_RATES, outputTokens?: number): number {
+  const seconds = durationMs / 1000;
+  const windows = Math.max(1, Math.ceil(seconds / 60 / rates.geminiWindowMinutes));
+  const audioTokens = Math.ceil(seconds * rates.geminiAudioTokensPerSecond);
+  const promptTokens = 600;
+  const out = outputTokens ?? Math.ceil((seconds / 60) * 330);
+  return Math.round(
+    windows * (audioTokens * rates.geminiAudioPerToken + promptTokens * rates.geminiTextPerToken) +
+      out * rates.geminiOutputPerToken,
+  );
+}
+
+export function sonioxCostMicros(durationMs: number, rates: Rates = DEFAULT_RATES): number {
+  return Math.round((durationMs / 60_000) * rates.sonioxPerMinute);
+}
+
+export function deepgramCostMicros(durationMs: number, rates: Rates = DEFAULT_RATES): number {
+  return Math.round((durationMs / 60_000) * rates.deepgramPerMinute);
+}
+
+export interface ClaudeUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+}
+
+export function claudeCostMicros(usage: ClaudeUsage, model: string, rates: Rates = DEFAULT_RATES): number {
+  const r = claudeRate(model, rates);
+  return Math.round(
+    usage.input_tokens * r.input +
+      usage.output_tokens * r.output +
+      (usage.cache_creation_input_tokens ?? 0) * r.cacheWrite +
+      (usage.cache_read_input_tokens ?? 0) * r.cacheRead,
+  );
+}
+
+export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
+  const totalMs = input.audioDurationsMs.reduce((a, b) => a + Math.max(0, b), 0);
+  const minutes = totalMs / 60_000;
+  const lines: QuoteLine[] = [];
+
+  const soniox = input.audioDurationsMs.reduce((a, d) => a + sonioxCostMicros(d, rates), 0);
+  lines.push({
+    item: "soniox",
+    label: "主轉錄（Soniox）",
+    detail: `${formatMinutes(minutes)} × US$0.10/小時`,
+    estimateMicros: soniox,
+    capMicros: soniox,
+  });
+
+  if (input.secondary === "gemini") {
+    const g = input.audioDurationsMs.reduce((a, d) => a + geminiCostMicros(d, rates), 0);
+    const gCap = input.audioDurationsMs.reduce(
+      (a, d) => a + geminiCostMicros(d, rates, Math.ceil((d / 60_000) * 500)),
+      0,
+    );
+    lines.push({ item: "gemini", label: "對照轉錄（Gemini 2.5 Flash）", detail: `${formatMinutes(minutes)} 音訊`, estimateMicros: g, capMicros: gCap });
+  } else if (input.secondary === "deepgram") {
+    const d = input.audioDurationsMs.reduce((a, x) => a + deepgramCostMicros(x, rates), 0);
+    lines.push({ item: "deepgram", label: "對照轉錄（Deepgram Nova-3）", detail: `${formatMinutes(minutes)} × US$0.0052/分`, estimateMicros: d, capMicros: d });
+  }
+
+  let claude: Quote["claude"];
+  if (!input.byoai) {
+    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    const r = claudeRate(model, rates);
+    const inTok = estimateClaudeInputTokens(input, minutes);
+    const outEst = outputEstimateFor(input.mode, input.depth, input.chartDensity, minutes);
+    const maxTok = maxTokensFor(input.mode, input.depth, input.chartDensity);
+    const est = Math.round(inTok * r.input + outEst * r.output);
+    const cap = Math.round(inTok * INPUT_ESTIMATE.capFactor * r.input + maxTok * r.output);
+    claude = { model, inputTokens: inTok, outputEstimate: outEst, maxTokens: maxTok };
+    lines.push({
+      item: "claude",
+      label: input.mode === "transcript" ? "標題與目錄（Claude）" : "排版與繪圖（Claude）",
+      detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(outEst)} 輸出 tokens（上限 ${formatTokens(maxTok)}）`,
+      estimateMicros: est,
+      capMicros: cap,
+    });
+  }
+
+  if (input.host) {
+    lines.push({ item: "hosting", label: "分享網址與託管", detail: "R2 儲存 + 短網址", estimateMicros: rates.hostingFlat, capMicros: rates.hostingFlat });
+  }
+  lines.push({ item: "tip", label: "墨軸維運支持費", detail: "每份固定", estimateMicros: rates.tip, capMicros: rates.tip });
+
+  const estimateMicros = lines.reduce((a, l) => a + l.estimateMicros, 0);
+  const capMicros = lines.reduce((a, l) => a + l.capMicros, 0);
+  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, stripe: stripeAdvice(capMicros, rates) };
+}
+
+export function microsToCentsCeil(micros: number): number {
+  return Math.ceil(micros / 10_000);
+}
+
+export function stripeAdvice(capMicros: number, rates: Rates = DEFAULT_RATES): StripeAdvice {
+  const floorCents = microsToCentsCeil(rates.stripeFloor);
+  const capCents = microsToCentsCeil(capMicros);
+  return {
+    belowFloor: capCents < floorCents,
+    checkoutCents: Math.max(capCents, floorCents),
+    floorCents,
+    topupOptionsCents: [...TOPUP_OPTIONS_CENTS],
+  };
+}
+
+export const TOPUP_OPTIONS_CENTS = [300, 500, 1000] as const;
+
+// ───────────────────────── receipt ─────────────────────────
+
+export interface ActualUsage {
+  /** audio duration Soniox reports, per file */
+  sonioxDurationsMs: number[];
+  gemini?: { audioTokens: number; textTokens: number; outputTokens: number };
+  deepgramDurationMs?: number;
+  claude?: { model: string; usage: ClaudeUsage }[];
+  hosted: boolean;
+}
+
+export interface ReceiptLine {
+  item: LineItem;
+  label: string;
+  detail: string;
+  amountMicros: number;
+}
+
+export interface Receipt {
+  lines: ReceiptLine[];
+  subtotalMicros: number;
+  /** what the user actually pays: min(subtotal, cap) */
+  totalMicros: number;
+  capMicros: number;
+  /** amount Inkspool absorbed because usage exceeded the quote cap */
+  absorbedMicros: number;
+}
+
+export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = DEFAULT_RATES): Receipt {
+  const lines: ReceiptLine[] = [];
+  const sonioxMs = actual.sonioxDurationsMs.reduce((a, b) => a + b, 0);
+  lines.push({
+    item: "soniox",
+    label: "主轉錄（Soniox）",
+    detail: `${formatMinutes(sonioxMs / 60_000)} 音訊`,
+    amountMicros: actual.sonioxDurationsMs.reduce((a, d) => a + sonioxCostMicros(d, rates), 0),
+  });
+  if (actual.gemini) {
+    const g = actual.gemini;
+    lines.push({
+      item: "gemini",
+      label: "對照轉錄（Gemini 2.5 Flash）",
+      detail: `${formatTokens(g.audioTokens)} 音訊 + ${formatTokens(g.textTokens)} 文字 → ${formatTokens(g.outputTokens)} 輸出 tokens`,
+      amountMicros: Math.round(
+        g.audioTokens * rates.geminiAudioPerToken + g.textTokens * rates.geminiTextPerToken + g.outputTokens * rates.geminiOutputPerToken,
+      ),
+    });
+  }
+  if (actual.deepgramDurationMs != null) {
+    lines.push({
+      item: "deepgram",
+      label: "對照轉錄（Deepgram Nova-3）",
+      detail: `${formatMinutes(actual.deepgramDurationMs / 60_000)} 音訊`,
+      amountMicros: deepgramCostMicros(actual.deepgramDurationMs, rates),
+    });
+  }
+  for (const c of actual.claude ?? []) {
+    const u = c.usage;
+    lines.push({
+      item: "claude",
+      label: `Claude（${c.model}）`,
+      detail: `${formatTokens(u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0))} 輸入 + ${formatTokens(u.output_tokens)} 輸出 tokens`,
+      amountMicros: claudeCostMicros(u, c.model, rates),
+    });
+  }
+  if (actual.hosted) {
+    lines.push({ item: "hosting", label: "分享網址與託管", detail: "R2 儲存 + 短網址", amountMicros: rates.hostingFlat });
+  }
+  lines.push({ item: "tip", label: "墨軸維運支持費", detail: "每份固定", amountMicros: rates.tip });
+  const subtotalMicros = lines.reduce((a, l) => a + l.amountMicros, 0);
+  const totalMicros = Math.min(subtotalMicros, capMicros);
+  return { lines, subtotalMicros, totalMicros, capMicros, absorbedMicros: subtotalMicros - totalMicros };
+}
+
+/**
+ * How much of a one-off Checkout payment to refund after settlement. Stripe keeps a fixed fee on every
+ * charge, so a payment lifted to the floor is not refunded below the floor (explained in the receipt).
+ */
+export function checkoutRefundCents(paidCents: number, totalMicros: number, rates: Rates = DEFAULT_RATES): number {
+  const owed = Math.max(microsToCentsCeil(totalMicros), microsToCentsCeil(rates.stripeFloor));
+  return Math.max(0, paidCents - owed);
+}
+
+// ───────────────────────── formatting ─────────────────────────
+
+export function formatUsd(micros: number, opts: { precise?: boolean } = {}): string {
+  const usd = micros / MICROS_PER_USD;
+  if (opts.precise || (usd > 0 && usd < 0.01)) return `US$${usd.toFixed(4)}`;
+  return `US$${usd.toFixed(2)}`;
+}
+
+export function formatTwd(micros: number, rate: number): string {
+  const twd = (micros / MICROS_PER_USD) * rate;
+  return `約 NT$${twd < 10 ? twd.toFixed(1) : Math.round(twd).toLocaleString("en-US")}`;
+}
+
+export function formatMinutes(minutes: number): string {
+  const total = Math.round(minutes);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${Math.max(m, minutes > 0 ? 1 : 0)} 分鐘`;
+  return m === 0 ? `${h} 小時` : `${h} 小時 ${m} 分`;
+}
+
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1_000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+/** Apply PRICE_* env overrides (USD values) on top of defaults. Invalid values are ignored. */
+export function ratesFromEnv(env: Record<string, unknown>): Rates {
+  const num = (k: string): number | undefined => {
+    const v = env[k];
+    if (typeof v !== "string" || v.trim() === "") return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const r: Rates = { ...DEFAULT_RATES, claude: { ...DEFAULT_RATES.claude } };
+  const soniox = num("PRICE_SONIOX_USD_PER_HOUR");
+  if (soniox != null) r.sonioxPerMinute = (soniox / 60) * MICROS_PER_USD;
+  const tip = num("PRICE_TIP_USD");
+  if (tip != null) r.tip = tip * MICROS_PER_USD;
+  const host = num("PRICE_HOSTING_USD");
+  if (host != null) r.hostingFlat = host * MICROS_PER_USD;
+  const dg = num("PRICE_DEEPGRAM_USD_PER_MIN");
+  if (dg != null) r.deepgramPerMinute = dg * MICROS_PER_USD;
+  return r;
+}

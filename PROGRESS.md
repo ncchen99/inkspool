@@ -3,14 +3,15 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 2 (Project Scaffold & Core Domain Engines) — next up
+- **Current Phase**: Phase 3 (Backend APIs, Auth, Folders, Hosting & Stripe) — next up
 - **Overall Status**: In Progress
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
-- [ ] **Phase 2**: Project Scaffold & Core Domain Engines (Dual-STT Soniox+Gemini, Cross-Reference, Slide/Photo Extraction, Claude HTML Generator, Pricing Engine, BYOAI ZIP Packager)
+- [x] **Phase 2**: Project Scaffold & Core Domain Engines (Dual-STT Soniox+Gemini, Cross-Reference, Slide/Photo Extraction, Claude HTML Generator, Pricing Engine, BYOAI ZIP Packager)
 - [ ] **Phase 3**: Backend APIs, Auth & Guest Claiming, Folders, Fresh Cloudflare R2/KV Hosting & Short Links, Stripe Billing & Wallet Ledger
 - [ ] **Phase 4**: High-Craft Frontend UI (Creation Studio, Moku Animations, Progress View, Record Viewer/Export/Share, HackMD-style Library, Wallet)
+- [ ] **Phase 4.5**: Inline Document Editor (Word/Claude-Artifact style, free manual editing) & Iterative AI Revision Studio (`docs/EDITOR_AND_AI_REVISION_SPEC.md`, version history, republish)
 - [ ] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Typecheck + Build)
 - [ ] **Phase 6**: Fresh Cloudflare Provisioning Verification & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 
@@ -25,6 +26,21 @@
 | `public/favicon.svg`, `icon-32/192/512.png`, `apple-touch-icon.png`, `og-default.png`, `public/moku/*.svg` | brand rasters (regenerate: `node scripts/export-moku.mjs && node scripts/render-brand-assets.mjs`) |
 | `migrations/0001_init.sql` | users, guests, sessions, auth_challenges, folders, jobs, uploads, job_events, records (+FTS5 trigram), short_links, wallet_ledger, payments, cost_events, stripe_events, audit_logs, rate_limits, dev_outbox |
 
+## Phase 2 deliverables (done) — 86 unit tests passing, worker + app typecheck clean, `vite build` OK
+| Area | Files |
+|---|---|
+| Scaffold | `package.json`, `wrangler.jsonc` (inkspool-* bindings, placeholder IDs until Phase 6), `vite.config.ts`, `vitest.config.ts` (unit / ui / integration projects), `tsconfig.*.json`, `eslint.config.js`, `.env.example`, `index.html`, `src/main.tsx` |
+| Config & providers | `worker/env.ts` (Env, `config()` incl. secondary-key fallback, SESSION_SECRET enforcement), `worker/lib/providers.ts` (mock vs real selection) |
+| Pricing | `shared/pricing.ts` (re-exported at `src/lib/pricing.ts`): quote (estimate + cap), finalize (exact receipt ≤ cap), Stripe floor advice, refund math, formatters |
+| Dual STT | `worker/lib/stt/{types,soniox,gemini,deepgram,mock,fixture,segments,multipart,opencc}.ts` — submit/poll/collect/cleanup lifecycle, streamed uploads, s2twp |
+| Cross-reference | `worker/lib/crossref/{normalize,diff,reconcile}.ts` — Gotoh semi-global affine alignment, numeral-aware units, time+speaker-bounded omissions; report JSON + Markdown |
+| Assets | `worker/lib/assets/{magic,audioDuration,pptx,pdf,images,xml}.ts` — magic bytes, ranged-read durations (WAV/FLAC/MP4/Ogg/WebM/MP3), streamed PPTX w/ zip-bomb caps, unpdf |
+| Generation | `worker/lib/generation/{prompt,claude,mock,parse,sanitize,standalone,recordCss,transcriptHtml,types}.ts` |
+| Packaging | `worker/lib/pack/{byoai,zip}.ts`, `worker/lib/storage/r2stream.ts` (unknown-length → R2 multipart) |
+| OG | `shared/og.ts` (pure layout; browser canvas renderer comes in Phase 4) |
+| Security | `worker/lib/security/{crypto,escape,csp,redact}.ts` |
+| Tests | `tests/unit/*.test.ts`, `tests/fixtures/{builders,fetchStub}.ts` (real binary fixtures, Anthropic SSE stub) |
+
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
 - **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
@@ -32,6 +48,8 @@
 - **Pricing constants**: Soniox async $0.10/h; Gemini 2.5 Flash audio $1.00/M tokens (32 tok/s), output $2.50/M; Deepgram Nova-3 $0.0052/min; Claude Opus 5.5 $4/M in, $20/M out, cache read $0.20/M. Tip $0.10. Hosting $0.01 flat.
 - **Claude**: `claude-opus-5-5`, streaming + `finalMessage()`, adaptive thinking, effort `high`, `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`).
 - **Contrast**: brand vermilion `#D94B2B` fails AA for white button text (4.2:1) → buttons use `--action #C4401F` (5.1:1); amber text uses `--amber-ink`.
+- **Anthropic SDK 1.x** sends API keys as `Authorization: Bearer` (verified in tests).
+- **CJK fonts** load asynchronously (`src/styles/fonts-cjk.css`, ~400 KB of unicode-range @font-face) so critical CSS stays ~15 KB.
 - **Workers Paid plan required** in production (CPU + bundle size). Documented for the deploy checklist.
 
 ## Missing API Keys / User Actions Needed
@@ -43,4 +61,5 @@
 
 ## Session Log
 - `2026-11-29 14:12`: PM initialized `/Users/ncchen/Documents/Inkspool` and created `PM_BRIEF.md`. Handing off execution to Claude Code.
+- `2026-11-29 15:20`: Phase 2 complete — core engines + 86 unit tests.
 - `2026-11-29 14:35`: Phase 1 complete (brand system, Moku, icons, OG card, architecture, D1 schema validated incl. CJK trigram FTS). Git repo initialised.

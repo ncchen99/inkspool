@@ -1,0 +1,62 @@
+import type { ClaudeUsage, Mode } from "../../../shared/pricing";
+import type { JobContext, JobOptions } from "../../../shared/types";
+import type { DiscrepancyReport } from "../crossref/reconcile";
+import type { Transcript } from "../stt/types";
+import type { GenerationMeta } from "./parse";
+
+export interface GenerationImage {
+  id: string;
+  kind: "photo" | "slide_image" | "pptx_media";
+  label: string;
+  mime: "image/jpeg" | "image/png" | "image/webp";
+  base64: string;
+}
+
+export interface GenerationInput {
+  mode: Mode;
+  options: JobOptions;
+  context: JobContext;
+  primary: Transcript;
+  secondary: Transcript | null;
+  report: DiscrepancyReport;
+  speakerNames: Map<string, string>;
+  slidesText: string | null;
+  images: GenerationImage[];
+  model: string;
+  maxTokens: number;
+}
+
+export interface ModelUsage {
+  model: string;
+  usage: ClaudeUsage;
+}
+
+export interface EditorialOutput {
+  meta: GenerationMeta;
+  style: string;
+  article: string;
+  usage: ModelUsage[];
+}
+
+export interface IndexOutput {
+  meta: GenerationMeta;
+  usage: ModelUsage[];
+}
+
+export interface HtmlGenerator {
+  readonly name: string;
+  editorial(input: GenerationInput): Promise<EditorialOutput>;
+  transcriptIndex(input: GenerationInput): Promise<IndexOutput>;
+}
+
+export class GenerationError extends Error {
+  constructor(
+    message: string,
+    readonly code: "refusal" | "truncated" | "format" | "api",
+    readonly retryable: boolean,
+    readonly usage: ModelUsage[] = [],
+  ) {
+    super(message);
+    this.name = "GenerationError";
+  }
+}

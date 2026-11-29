@@ -1,0 +1,120 @@
+import { categoryLabel } from "../crossref/reconcile";
+import { escapeHtml } from "../security/escape";
+import { formatTimestamp, speakerName } from "../stt/segments";
+import type { Segment } from "../stt/types";
+import type { GenerationMeta } from "./parse";
+import type { EditorialOutput, GenerationInput, HtmlGenerator, IndexOutput } from "./types";
+
+const DECIDED = /定了|就這樣|交給你|沒問題|我同意|這個好|可以，我/;
+const OPEN = /待確認|還沒解決|不確定|要先問|再決定|下次/;
+const TASK = /前弄好|負責|一週內|會問|會更新|貼連結/;
+
+function sentences(text: string): string[] {
+  return text.split(/(?<=[。？！?!])/).map((s) => s.trim()).filter((s) => s.length > 3);
+}
+
+function pick(segments: Segment[], re: RegExp, n: number): Segment[] {
+  return segments.filter((s) => re.test(s.text)).slice(0, n);
+}
+
+/** Talk-time per speaker from real segment durations (grounded data for the one chart). */
+function talkShare(segments: Segment[], names: Map<string, string>): { name: string; ms: number }[] {
+  const by = new Map<string, number>();
+  for (const s of segments) {
+    const k = speakerName(s.speaker, names);
+    by.set(k, (by.get(k) ?? 0) + Math.max(0, s.endMs - s.startMs));
+  }
+  return [...by].map(([name, ms]) => ({ name, ms })).sort((a, b) => b.ms - a.ms);
+}
+
+function barChart(rows: { name: string; ms: number }[]): string {
+  const total = rows.reduce((a, r) => a + r.ms, 0) || 1;
+  const h = 34 * rows.length + 16;
+  const bars = rows
+    .map((r, i) => {
+      const w = Math.max(2, Math.round((r.ms / total) * 420));
+      const pct = Math.round((r.ms / total) * 100);
+      return `<g transform="translate(0 ${8 + i * 34})"><text x="0" y="17" font-size="14">${escapeHtml(r.name)}</text><rect x="96" y="4" width="${w}" height="18" rx="3" fill="${i === 0 ? "var(--vermilion)" : "var(--cobalt)"}"/><text x="${104 + w}" y="18" font-size="13" font-family="var(--mono)">${pct}%</text></g>`;
+    })
+    .join("");
+  return `<figure><svg viewBox="0 0 600 ${h}" role="img" aria-label="各講者發言時間比例"><title>各講者發言時間比例</title>${bars}</svg><figcaption>各講者發言時間比例，依逐字稿的時間戳計算。</figcaption></figure>`;
+}
+
+function quote(s: Segment, names: Map<string, string>): string {
+  const first = sentences(s.text)[0] ?? s.text;
+  return `<blockquote>${escapeHtml(first)}<footer><span class="who">${escapeHtml(speakerName(s.speaker, names))}</span>・<span class="ts">${formatTimestamp(s.startMs)}</span></footer></blockquote>`;
+}
+
+function li(s: Segment, names: Map<string, string>): string {
+  return `<li>${escapeHtml(sentences(s.text)[0] ?? s.text)}（<span class="who">${escapeHtml(speakerName(s.speaker, names))}</span>，<span class="ts">${formatTimestamp(s.startMs)}</span>）</li>`;
+}
+
+export function mockMeta(input: GenerationInput): GenerationMeta {
+  const title = input.context.title.trim() || "讀書會規劃會議：網站搬家、三月主題與錄音整理";
+  return {
+    title,
+    summary: "討論讀書會網站搬到 Cloudflare、三月與四月的分享主題，以及錄音整理的分工。網站與主題已定，逐字稿是否公開還沒決定。",
+    tags: ["讀書會", "會議記錄", "Cloudflare", "分工"],
+    ogDescription: "網站搬到 Cloudflare、三月讀《原子習慣》、四月做 agent 實作分享，錄音整理交給念誠。",
+    eventDate: input.context.eventDate ?? null,
+    speakers: Object.fromEntries(input.speakerNames),
+    chapters: input.primary.segments
+      .filter((_, i) => i % 6 === 0)
+      .map((s) => ({ start: formatTimestamp(s.startMs), title: (sentences(s.text)[0] ?? s.text).slice(0, 24) })),
+  };
+}
+
+/**
+ * Deterministic generator for INKSPOOL_MOCK_EXTERNAL=1. Produces a structurally faithful record
+ * (TL;DR, topic chapters, quotes, grounded chart, decisions, open questions, uncertainty) from the
+ * actual transcript and discrepancy report, so E2E tests exercise the same storage/hosting paths.
+ */
+export class MockGenerator implements HtmlGenerator {
+  readonly name = "mock";
+
+  async editorial(input: GenerationInput): Promise<EditorialOutput> {
+    const names = input.speakerNames;
+    const segs = input.primary.segments;
+    const meta = mockMeta(input);
+    const decided = pick(segs, DECIDED, 4);
+    const open = pick(segs, OPEN, 3);
+    const tasks = pick(segs, TASK, 4);
+    const third = Math.ceil(segs.length / 3);
+    const chapters = [segs.slice(0, third), segs.slice(third, third * 2), segs.slice(third * 2)].filter((c) => c.length);
+    const chapterTitles = input.mode === "minutes" ? ["議題一", "議題二", "議題三"] : ["網站要不要搬家", "三月和四月要聊什麼", "錄音整理交給誰、怎麼公開"];
+    const photo = input.images.find((i) => i.kind === "photo") ?? input.images[0];
+    const highs = input.report.items.filter((d) => d.severity === "high");
+    const agreement = input.report.agreement != null ? `${(input.report.agreement * 100).toFixed(1)}%` : null;
+
+    const body: string[] = [];
+    body.push(`<h1>${escapeHtml(meta.title)}</h1>`);
+    body.push(`<p class="meta">${input.context.eventDate ? `${escapeHtml(input.context.eventDate)}・` : ""}參與者：${escapeHtml([...new Set(segs.map((s) => speakerName(s.speaker, names)))].join("、"))}・長度 <span class="ts">${formatTimestamp(input.primary.durationMs)}</span></p>`);
+    body.push(`<section class="tldr" aria-label="三十秒版本"><div><h3>聊了什麼</h3><ul>${chapters.map((c, i) => `<li>${escapeHtml(chapterTitles[i] ?? "")}：${escapeHtml((sentences(c[0]!.text)[0] ?? "").slice(0, 40))}</li>`).join("")}</ul></div><div><h3>定了什麼</h3><ul>${decided.map((s) => `<li>${escapeHtml((sentences(s.text)[0] ?? s.text).slice(0, 48))}</li>`).join("")}</ul></div><div><h3>還沒定什麼</h3><ul>${open.map((s) => `<li>${escapeHtml((sentences(s.text)[0] ?? s.text).slice(0, 48))}</li>`).join("")}</ul></div></section>`);
+    chapters.forEach((c, i) => {
+      body.push(`<h2 id="s${i + 1}">${escapeHtml(chapterTitles[i] ?? `第 ${i + 1} 段`)}</h2>`);
+      for (const s of c.slice(0, 6)) {
+        body.push(`<p><span class="who">${escapeHtml(speakerName(s.speaker, names))}</span>：${escapeHtml(s.text)} <span class="ts">${formatTimestamp(s.startMs)}</span></p>`);
+      }
+      if (c[1]) body.push(quote(c[1], names));
+      if (i === 0 && photo) body.push(`<figure><img src="{{asset:${photo.id}}}" alt="${escapeHtml(photo.label)}"><figcaption>${escapeHtml(photo.label)}</figcaption></figure>`);
+      if (i === 1 && input.options.chartDensity !== "lean") body.push(barChart(talkShare(segs, names)));
+    });
+    body.push(`<h2 id="progress">進度</h2><h3>這次定下來的</h3><ul>${decided.map((s) => li(s, names)).join("")}</ul><h3>提到要做的事</h3><ul>${tasks.map((s) => li(s, names)).join("")}</ul><details><summary>待解決的問題（${open.length}）</summary><ul>${open.map((s) => li(s, names)).join("")}</ul></details>`);
+    body.push(`<h2 id="about">關於這份記錄</h2><p>${input.secondary ? `錄音由兩個轉錄引擎各轉一次再交叉比對${agreement ? `，一致率 ${agreement}` : ""}。` : "這次只有一份逐字稿，沒有對照引擎。"}這份頁面是墨軸的測試模式產生的示範內容。</p>`);
+    if (highs.length) {
+      body.push(`<h2 id="unsure">沒把握的地方</h2><ul>${highs.map((d) => `<li><span class="ts">${formatTimestamp(d.startMs)}</span> ${escapeHtml(categoryLabel(d.category))}：主轉錄是「<mark class="unsure">${escapeHtml(d.primary)}</mark>」，對照轉錄是「${escapeHtml(d.secondary || "（沒有）")}」。哪個才對？</li>`).join("")}</ul>`);
+    }
+    const article = `<article class="ink-record">\n${body.join("\n")}\n</article>`;
+    const inputTokens = Math.round(segs.reduce((a, s) => a + s.text.length, 0) * 2.2) + 7_500;
+    return {
+      meta,
+      style: ".ink-record .lede{font-size:1.1rem}",
+      article,
+      usage: [{ model: input.model, usage: { input_tokens: inputTokens, output_tokens: Math.round(article.length / 2.4) + 2_000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }],
+    };
+  }
+
+  async transcriptIndex(input: GenerationInput): Promise<IndexOutput> {
+    return { meta: mockMeta(input), usage: [{ model: input.model, usage: { input_tokens: 4_200, output_tokens: 600, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }] };
+  }
+}

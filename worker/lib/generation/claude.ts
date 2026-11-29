@@ -1,0 +1,155 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { formatMinutes } from "../../../shared/pricing";
+import { reportToMarkdown } from "../crossref/reconcile";
+import { compactLines } from "../stt/segments";
+import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
+import { SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, type PromptOptions } from "./prompt";
+import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
+
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+interface UsageWithIterations {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+  iterations?: { type?: string; model?: string; input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }[] | null;
+}
+
+/** Price every model that ran: with server-side fallbacks a turn may be served by two models. */
+export function usageByModel(model: string, usage: UsageWithIterations): ModelUsage[] {
+  const iters = Array.isArray(usage.iterations) ? usage.iterations.filter((x) => x && x.model) : [];
+  if (iters.length > 0) {
+    return iters.map((it) => ({
+      model: it.model!,
+      usage: {
+        input_tokens: it.input_tokens ?? 0,
+        output_tokens: it.output_tokens ?? 0,
+        cache_creation_input_tokens: it.cache_creation_input_tokens ?? 0,
+        cache_read_input_tokens: it.cache_read_input_tokens ?? 0,
+      },
+    }));
+  }
+  return [
+    {
+      model,
+      usage: {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+        cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
+      },
+    },
+  ];
+}
+
+export function promptOptions(input: GenerationInput): PromptOptions {
+  return {
+    mode: input.mode === "minutes" ? "minutes" : "editorial",
+    depth: input.options.depth,
+    chartDensity: input.options.chartDensity,
+    language: input.options.language,
+    useSlides: input.options.useSlides && !!input.slidesText,
+    hasPhotos: input.images.some((i) => i.kind === "photo"),
+    hasSecondary: !!input.secondary && input.secondary.segments.length > 0,
+  };
+}
+
+export function buildEditorialContent(input: GenerationInput): Anthropic.Beta.Messages.BetaContentBlockParam[] {
+  const text = buildUserText({
+    options: promptOptions(input),
+    context: input.context,
+    speakerMap: input.speakerNames,
+    primaryCompact: compactLines(input.primary.segments, input.speakerNames),
+    secondaryCompact: input.secondary ? compactLines(input.secondary.segments, new Map()) : null,
+    reportMarkdown: reportToMarkdown(input.report, input.speakerNames),
+    slidesText: input.options.useSlides ? input.slidesText : null,
+    assets: input.images.map((i) => ({ id: i.id, kind: i.kind, label: i.label })),
+    durationLabel: formatMinutes(input.primary.durationMs / 60_000),
+  });
+  const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = [{ type: "text", text }];
+  for (const img of input.images) {
+    blocks.push({ type: "text", text: `asset id: ${img.id}` });
+    blocks.push({ type: "image", source: { type: "base64", media_type: img.mime, data: img.base64 } });
+  }
+  return blocks;
+}
+
+/**
+ * Claude Messages API (streaming, adaptive thinking, effort high) with server-side refusal
+ * fallbacks. Real network adapter — never used when INKSPOOL_MOCK_EXTERNAL=1.
+ */
+export class ClaudeGenerator implements HtmlGenerator {
+  readonly name = "claude";
+  private readonly client: Anthropic;
+
+  constructor(apiKey: string, fetchImpl?: FetchLike) {
+    this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 30 * 60 * 1000, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+  }
+
+  private async run(model: string, maxTokens: number, system: string, content: Anthropic.Beta.Messages.BetaContentBlockParam[], effort: "medium" | "high") {
+    try {
+      const stream = this.client.beta.messages.stream({
+        model,
+        max_tokens: maxTokens,
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content }],
+        thinking: { type: "adaptive" },
+        output_config: { effort },
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+      });
+      const final = await stream.finalMessage();
+      const usage = usageByModel(final.model, final.usage as unknown as UsageWithIterations);
+      const text = final.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+      return { final, usage, text };
+    } catch (err) {
+      if (err instanceof GenerationError) throw err;
+      if (err instanceof Anthropic.RateLimitError) throw new GenerationError("Claude 目前忙碌（rate limit）", "api", true);
+      if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) throw new GenerationError("Claude API 金鑰無效或沒有權限", "api", false);
+      if (err instanceof Anthropic.BadRequestError) throw new GenerationError(`Claude 拒絕了請求：${err.message.slice(0, 200)}`, "api", false);
+      if (err instanceof Anthropic.InternalServerError || err instanceof Anthropic.APIConnectionError) throw new GenerationError("Claude 暫時無法連線", "api", true);
+      if (err instanceof Anthropic.APIError) throw new GenerationError(`Claude API 錯誤（${err.status ?? "?"}）`, "api", (err.status ?? 500) >= 500);
+      throw err;
+    }
+  }
+
+  async editorial(input: GenerationInput): Promise<EditorialOutput> {
+    const { final, usage, text } = await this.run(input.model, input.maxTokens, SYSTEM_PROMPT, buildEditorialContent(input), "high");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    if (final.stop_reason === "max_tokens") throw new GenerationError("輸出超過長度上限，記錄不完整", "truncated", false, usage);
+    try {
+      const parsed = parseEditorialOutput(text);
+      return { ...parsed, usage };
+    } catch (err) {
+      if (err instanceof GenerationFormatError) throw new GenerationError(`Claude 的輸出格式不正確：${err.message}`, "format", true, usage);
+      throw err;
+    }
+  }
+
+  async transcriptIndex(input: GenerationInput): Promise<IndexOutput> {
+    const content: Anthropic.Beta.Messages.BetaContentBlockParam[] = [
+      {
+        type: "text",
+        text: [
+          input.context.title ? `活動名稱：${input.context.title}` : "",
+          input.speakerNames.size ? `講者對應：${[...input.speakerNames].map(([k, v]) => `${k}=${v}`).join("、")}` : "",
+          `輸出語言：${input.options.language === "en" ? "English" : "台灣繁體中文"}`,
+          "<transcript>",
+          compactLines(input.primary.segments, input.speakerNames),
+          "</transcript>",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      },
+    ];
+    const { final, usage, text } = await this.run(input.model, input.maxTokens, TRANSCRIPT_INDEX_SYSTEM, content, "medium");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    try {
+      return { meta: parseTranscriptIndex(text), usage };
+    } catch (err) {
+      if (err instanceof GenerationFormatError) throw new GenerationError(`Claude 的輸出格式不正確：${err.message}`, "format", true, usage);
+      throw err;
+    }
+  }
+}

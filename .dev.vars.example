@@ -1,0 +1,40 @@
+# Inkspool（墨軸）environment reference. Copy to `.dev.vars` for local `vite dev` (wrangler reads it),
+# and set production values with `wrangler secret put <NAME>`. Never commit real values.
+
+# ── Core ──────────────────────────────────────────────────────────────
+APP_URL=http://localhost:5173
+# 32+ random bytes, e.g. `openssl rand -base64 48`. Signs sessions, guest tokens, CSRF, media URLs.
+SESSION_SECRET=
+# 1 = deterministic mocks for every external API (local dev, CI, E2E). 0 = real providers.
+INKSPOOL_MOCK_EXTERNAL=1
+
+# ── Speech to text ────────────────────────────────────────────────────
+SONIOX_API_KEY=
+# Secondary engine for cross-reference: gemini (default) | deepgram | none
+SECONDARY_STT=gemini
+GEMINI_API_KEY=
+DEEPGRAM_API_KEY=
+
+# ── Generation ────────────────────────────────────────────────────────
+ANTHROPIC_API_KEY=
+CLAUDE_MODEL=claude-opus-5-5
+
+# ── Payments (Stripe) ─────────────────────────────────────────────────
+STRIPE_SECRET_KEY=
+STRIPE_PUBLISHABLE_KEY=
+STRIPE_WEBHOOK_SECRET=
+
+# ── Sign-in ───────────────────────────────────────────────────────────
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# Email for magic links: Cloudflare Email Service binding `EMAIL` (preferred) or Resend.
+RESEND_API_KEY=
+EMAIL_FROM="Inkspool 墨軸 <no-reply@example.com>"
+
+# ── Optional: direct-to-R2 presigned uploads (otherwise parts stream through the Worker) ──
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+R2_S3_ENDPOINT=
+
+# ── Display ───────────────────────────────────────────────────────────
+USD_TWD_RATE=32.0

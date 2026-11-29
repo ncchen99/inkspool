@@ -1,0 +1,143 @@
+import type { ChartDensity, Depth, Mode, Quote, Receipt, SecondaryEngine } from "./pricing";
+
+export type OwnerType = "user" | "guest";
+export type UploadKind = "audio" | "slides" | "slide_image" | "photo";
+export type OutputLanguage = "zh-TW" | "en" | "auto";
+
+export type JobStatus =
+  | "draft"
+  | "awaiting_payment"
+  | "queued"
+  | "transcribing"
+  | "cross_checking"
+  | "generating"
+  | "deleting_audio"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface JobOptions {
+  depth: Depth;
+  chartDensity: ChartDensity;
+  attachTranscript: boolean;
+  useSlides: boolean;
+  language: OutputLanguage;
+  host: boolean;
+}
+
+export const DEFAULT_JOB_OPTIONS: JobOptions = {
+  depth: "standard",
+  chartDensity: "balanced",
+  attachTranscript: true,
+  useSlides: true,
+  language: "zh-TW",
+  host: false,
+};
+
+export interface JobContext {
+  title: string;
+  /** e.g. "1=方方, 2=念誠" */
+  speakers: string;
+  /** comma or newline separated glossary for STT biasing */
+  terms: string;
+  notes: string;
+  eventDate?: string;
+}
+
+export const EMPTY_CONTEXT: JobContext = { title: "", speakers: "", terms: "", notes: "" };
+
+export interface UploadDTO {
+  id: string;
+  kind: UploadKind;
+  filename: string;
+  sizeBytes: number;
+  contentType: string;
+  status: "pending" | "uploading" | "complete" | "aborted" | "deleted";
+  durationMs: number | null;
+}
+
+export interface JobEventDTO {
+  stage: string;
+  message: string;
+  createdAt: number;
+}
+
+export interface JobDTO {
+  id: string;
+  mode: Mode;
+  byoai: boolean;
+  status: JobStatus;
+  progress: number;
+  stageDetail: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  options: JobOptions;
+  context: JobContext;
+  audioDurationMs: number;
+  quote: Quote | null;
+  receipt: Receipt | null;
+  paymentMethod: "wallet" | "checkout" | "free" | null;
+  paymentStatus: string;
+  recordId: string | null;
+  audioDeletedAt: number | null;
+  uploads: UploadDTO[];
+  events: JobEventDTO[];
+  secondary: SecondaryEngine;
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export type Visibility = "private" | "unlisted" | "public";
+export type FolderColor = "ink" | "vermilion" | "cobalt" | "sage" | "amber" | "brass";
+
+export interface RecordDTO {
+  id: string;
+  kind: "html" | "pack";
+  mode: Mode;
+  title: string;
+  summary: string;
+  tags: string[];
+  language: string;
+  folderId: string | null;
+  visibility: Visibility;
+  hostedSlug: string | null;
+  shortUrl: string | null;
+  sizeBytes: number;
+  discrepancyCount: number;
+  jobId: string | null;
+  audioDeletedAt: number | null;
+  hasOg: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FolderDTO {
+  id: string;
+  name: string;
+  color: FolderColor;
+  position: number;
+  recordCount: number;
+}
+
+export interface MeDTO {
+  user: { id: string; email: string; displayName: string | null; walletBalanceMicros: number } | null;
+  guest: { id: string } | null;
+  csrf: string;
+  mock: boolean;
+  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine };
+  usdTwdRate: number;
+}
+
+export interface LedgerEntryDTO {
+  id: string;
+  type: "topup" | "hold" | "release" | "debit" | "refund" | "adjustment";
+  amountMicros: number;
+  balanceAfterMicros: number;
+  description: string;
+  jobId: string | null;
+  createdAt: number;
+}
+
+export interface ApiError {
+  error: { code: string; message: string };
+}

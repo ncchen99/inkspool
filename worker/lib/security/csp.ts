@@ -1,0 +1,71 @@
+/**
+ * Content-Security-Policy builders.
+ *
+ * App shell: strict, nonce-free (Vite emits external module scripts only).
+ * User HTML: `sandbox` directive → opaque origin even when opened top-level, so generated pages
+ * can never read Inkspool cookies or call authenticated APIs; `connect-src 'none'` blocks exfiltration.
+ */
+
+export interface UserHtmlCspOptions {
+  /** allow being framed by the app (owner preview) */
+  frameable: boolean;
+  /** allow window.print() (print route) */
+  modals?: boolean;
+}
+
+export function userHtmlCsp({ frameable, modals = true }: UserHtmlCspOptions): string {
+  const sandbox = ["sandbox", "allow-scripts", "allow-popups", "allow-popups-to-escape-sandbox", ...(modals ? ["allow-modals"] : [])].join(" ");
+  return [
+    sandbox,
+    "default-src 'none'",
+    "img-src data: blob:",
+    "media-src data: blob:",
+    "style-src 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src data: https://fonts.gstatic.com",
+    "script-src 'unsafe-inline'",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    `frame-ancestors ${frameable ? "'self'" : "'none'"}`,
+  ].join("; ");
+}
+
+export function appCsp(opts: { dev: boolean; stripe: boolean }): string {
+  const connect = ["'self'"];
+  if (opts.dev) connect.push("ws:", "wss:");
+  return [
+    "default-src 'self'",
+    `script-src 'self'${opts.dev ? " 'unsafe-inline'" : ""}${opts.stripe ? " https://js.stripe.com" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src ${connect.join(" ")} https:`,
+    "frame-src 'self'",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://checkout.stripe.com https://accounts.google.com",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+export const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(self \"https://checkout.stripe.com\")",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+};
+
+export function userHtmlHeaders(opts: UserHtmlCspOptions & { noindex: boolean }): Record<string, string> {
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": userHtmlCsp(opts),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    ...(opts.noindex ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
+  };
+}

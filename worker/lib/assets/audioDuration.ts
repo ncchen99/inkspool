@@ -1,0 +1,243 @@
+import type { DetectedType } from "./magic";
+
+/**
+ * Server-side audio duration from container metadata, using ranged reads only (R2 `get` with
+ * `range`), so a 2 GB file costs a few kilobytes of I/O. This is what makes quotes trustworthy:
+ * the client's own duration claim is never used for billing.
+ *
+ * Returns milliseconds, or null when the container doesn't record a duration (e.g. MediaRecorder WebM).
+ */
+export type RangeReader = (offset: number, length: number) => Promise<Uint8Array>;
+
+const u32be = (b: Uint8Array, i: number) => ((b[i]! << 24) >>> 0) + (b[i + 1]! << 16) + (b[i + 2]! << 8) + b[i + 3]!;
+const u32le = (b: Uint8Array, i: number) => b[i]! + (b[i + 1]! << 8) + (b[i + 2]! << 16) + ((b[i + 3]! << 24) >>> 0);
+const u16le = (b: Uint8Array, i: number) => b[i]! + (b[i + 1]! << 8);
+const ascii = (b: Uint8Array, i: number, n: number) => String.fromCharCode(...b.subarray(i, i + n));
+const u64be = (b: Uint8Array, i: number) => u32be(b, i) * 2 ** 32 + u32be(b, i + 4);
+const u64le = (b: Uint8Array, i: number) => u32le(b, i) + u32le(b, i + 4) * 2 ** 32;
+
+export async function audioDurationMs(type: DetectedType, size: number, read: RangeReader): Promise<number | null> {
+  try {
+    switch (type) {
+      case "audio/wav":
+        return wavDuration(await read(0, Math.min(size, 64 * 1024)), size);
+      case "audio/flac":
+        return flacDuration(await read(0, Math.min(size, 64)));
+      case "audio/mp4":
+        return await mp4Duration(size, read);
+      case "audio/ogg": {
+        const head = await read(0, Math.min(size, 4096));
+        const tailLen = Math.min(size, 65_536);
+        const tail = await read(size - tailLen, tailLen);
+        return oggDuration(head, tail);
+      }
+      case "audio/webm":
+        return webmDuration(await read(0, Math.min(size, 256 * 1024)));
+      case "audio/mpeg":
+        return await mp3Duration(size, read);
+      default:
+        return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+export function wavDuration(b: Uint8Array, size: number): number | null {
+  if (ascii(b, 0, 4) !== "RIFF" || ascii(b, 8, 4) !== "WAVE") return null;
+  let i = 12;
+  let byteRate = 0;
+  while (i + 8 <= b.length) {
+    const id = ascii(b, i, 4);
+    const len = u32le(b, i + 4);
+    if (id === "fmt ") byteRate = u32le(b, i + 16);
+    if (id === "data") {
+      if (!byteRate) return null;
+      const dataLen = len === 0xffffffff || len === 0 || i + 8 + len > size ? size - (i + 8) : len;
+      return Math.round((dataLen / byteRate) * 1000);
+    }
+    i += 8 + len + (len % 2);
+  }
+  return null;
+}
+
+export function flacDuration(b: Uint8Array): number | null {
+  if (ascii(b, 0, 4) !== "fLaC" || (b[4]! & 0x7f) !== 0) return null;
+  const d = 8; // STREAMINFO data
+  const sampleRate = (b[d + 10]! << 12) | (b[d + 11]! << 4) | (b[d + 12]! >> 4);
+  const totalSamples = (b[d + 13]! & 0x0f) * 2 ** 32 + u32be(b, d + 14);
+  if (!sampleRate || !totalSamples) return null;
+  return Math.round((totalSamples / sampleRate) * 1000);
+}
+
+async function mp4Duration(size: number, read: RangeReader): Promise<number | null> {
+  let offset = 0;
+  for (let guard = 0; guard < 64 && offset + 8 <= size; guard++) {
+    const h = await read(offset, 16);
+    let boxSize = u32be(h, 0);
+    const type = ascii(h, 4, 4);
+    let header = 8;
+    if (boxSize === 1) {
+      boxSize = u64be(h, 8);
+      header = 16;
+    } else if (boxSize === 0) boxSize = size - offset;
+    if (boxSize < header) return null;
+    if (type === "moov") {
+      const moov = await read(offset + header, Math.min(boxSize - header, 4 * 1024 * 1024));
+      return mvhdDuration(moov);
+    }
+    offset += boxSize;
+  }
+  return null;
+}
+
+export function mvhdDuration(moov: Uint8Array): number | null {
+  let i = 0;
+  while (i + 8 <= moov.length) {
+    const len = u32be(moov, i);
+    if (ascii(moov, i + 4, 4) === "mvhd") {
+      const v = moov[i + 8]!;
+      const timescale = v === 1 ? u32be(moov, i + 28) : u32be(moov, i + 20);
+      const duration = v === 1 ? u64be(moov, i + 32) : u32be(moov, i + 24);
+      return timescale ? Math.round((duration / timescale) * 1000) : null;
+    }
+    if (len < 8) return null;
+    i += len;
+  }
+  return null;
+}
+
+export function oggDuration(head: Uint8Array, tail: Uint8Array): number | null {
+  const headText = ascii(head, 0, head.length);
+  let rate = 0;
+  let preSkip = 0;
+  const opus = headText.indexOf("OpusHead");
+  const vorbis = headText.indexOf("\u0001vorbis");
+  const flac = headText.indexOf("\u007fFLAC");
+  if (opus >= 0) {
+    rate = 48_000; // Opus granule positions are always 48 kHz
+    preSkip = u16le(head, opus + 10);
+  } else if (vorbis >= 0) {
+    rate = u32le(head, vorbis + 12);
+  } else if (flac >= 0) {
+    const si = flac + 9 + 4 + 8; // "\x7fFLAC" + ver(2) + hdrs(2) + "fLaC" + block header(4) → STREAMINFO
+    rate = (head[si + 10]! << 12) | (head[si + 11]! << 4) | (head[si + 12]! >> 4);
+  }
+  if (!rate) return null;
+  for (let i = tail.length - 14; i >= 0; i--) {
+    if (tail[i] === 0x4f && ascii(tail, i, 4) === "OggS") {
+      const granule = u64le(tail, i + 6);
+      if (granule <= 0 || granule === 2 ** 64 - 1) continue;
+      return Math.round(((granule - preSkip) / rate) * 1000);
+    }
+  }
+  return null;
+}
+
+function readVint(b: Uint8Array, i: number): { value: number; length: number } | null {
+  const first = b[i];
+  if (first == null || first === 0) return null;
+  let length = 1;
+  while (length <= 8 && !(first & (0x80 >> (length - 1)))) length++;
+  let value = first & (0xff >> length);
+  for (let k = 1; k < length; k++) value = value * 256 + (b[i + k] ?? 0);
+  return { value, length };
+}
+
+export function webmDuration(b: Uint8Array): number | null {
+  let timecodeScale = 1_000_000;
+  for (let i = 0; i + 3 < b.length; i++) {
+    if (b[i] === 0x2a && b[i + 1] === 0xd7 && b[i + 2] === 0xb1) {
+      const sz = readVint(b, i + 3);
+      if (sz && sz.value <= 8) {
+        let v = 0;
+        for (let k = 0; k < sz.value; k++) v = v * 256 + b[i + 3 + sz.length + k]!;
+        if (v > 0) timecodeScale = v;
+      }
+    }
+    if (b[i] === 0x44 && b[i + 1] === 0x89) {
+      const sz = readVint(b, i + 2);
+      if (!sz || (sz.value !== 4 && sz.value !== 8)) continue;
+      const start = i + 2 + sz.length;
+      if (start + sz.value > b.length) return null;
+      const view = new DataView(b.buffer, b.byteOffset + start, sz.value);
+      const ticks = sz.value === 4 ? view.getFloat32(0) : view.getFloat64(0);
+      if (!Number.isFinite(ticks) || ticks <= 0) return null;
+      return Math.round((ticks * timecodeScale) / 1_000_000);
+    }
+  }
+  return null;
+}
+
+const MP3_BITRATES: Record<string, number[]> = {
+  "1-3": [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  "1-2": [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+  "1-1": [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+  "2-3": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  "2-2": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  "2-1": [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+};
+const MP3_RATES: Record<number, number[]> = { 1: [44100, 48000, 32000], 2: [22050, 24000, 16000], 25: [11025, 12000, 8000] };
+
+export interface Mp3Frame {
+  version: 1 | 2 | 25;
+  layer: 1 | 2 | 3;
+  bitrateKbps: number;
+  sampleRate: number;
+  mono: boolean;
+  samplesPerFrame: number;
+}
+
+export function parseMp3Frame(b: Uint8Array, i: number): Mp3Frame | null {
+  if (b[i] !== 0xff || (b[i + 1]! & 0xe0) !== 0xe0) return null;
+  const vBits = (b[i + 1]! >> 3) & 3;
+  const lBits = (b[i + 1]! >> 1) & 3;
+  if (vBits === 1 || lBits === 0) return null;
+  const version = vBits === 3 ? 1 : vBits === 2 ? 2 : 25;
+  const layer = (4 - lBits) as 1 | 2 | 3;
+  const table = MP3_BITRATES[`${version === 1 ? 1 : 2}-${layer}`]!;
+  const bitrateKbps = table[(b[i + 2]! >> 4) & 0x0f] ?? 0;
+  const sampleRate = MP3_RATES[version]![(b[i + 2]! >> 2) & 3] ?? 0;
+  if (!bitrateKbps || !sampleRate) return null;
+  const mono = ((b[i + 3]! >> 6) & 3) === 3;
+  const samplesPerFrame = layer === 1 ? 384 : layer === 2 ? 1152 : version === 1 ? 1152 : 576;
+  return { version, layer, bitrateKbps, sampleRate, mono, samplesPerFrame };
+}
+
+async function mp3Duration(size: number, read: RangeReader): Promise<number | null> {
+  let head = await read(0, Math.min(size, 16 * 1024));
+  let start = 0;
+  if (ascii(head, 0, 3) === "ID3") {
+    const tag = ((head[6]! & 0x7f) << 21) | ((head[7]! & 0x7f) << 14) | ((head[8]! & 0x7f) << 7) | (head[9]! & 0x7f);
+    start = 10 + tag + (head[5]! & 0x10 ? 10 : 0);
+    head = await read(start, Math.min(size - start, 16 * 1024));
+  }
+  // find first frame (allow padding junk)
+  let off = -1;
+  for (let i = 0; i + 4 < head.length; i++) {
+    if (parseMp3Frame(head, i)) {
+      off = i;
+      break;
+    }
+  }
+  if (off < 0) return null;
+  const f = parseMp3Frame(head, off)!;
+  const sideInfo = f.version === 1 ? (f.mono ? 17 : 32) : f.mono ? 9 : 17;
+  const xing = off + 4 + sideInfo;
+  const tag = ascii(head, xing, 4);
+  if ((tag === "Xing" || tag === "Info") && head[xing + 7]! & 1) {
+    const frames = u32be(head, xing + 8);
+    if (frames > 0) return Math.round((frames * f.samplesPerFrame * 1000) / f.sampleRate);
+  }
+  if (ascii(head, off + 36, 4) === "VBRI") {
+    const frames = u32be(head, off + 36 + 14);
+    if (frames > 0) return Math.round((frames * f.samplesPerFrame * 1000) / f.sampleRate);
+  }
+  const audioBytes = size - start - off;
+  return Math.round((audioBytes * 8) / f.bitrateKbps);
+}
+
+/** Pessimistic bound when the container has no duration: assume 24 kbps (lowest sane speech bitrate). */
+export function durationUpperBoundFromSize(size: number): number {
+  return Math.round((size * 8) / 24);
+}

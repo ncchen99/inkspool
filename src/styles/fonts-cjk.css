@@ -1,0 +1,5 @@
+/* Loaded asynchronously after first render: ~100 unicode-range slices per weight, so only the glyphs
+   on screen download. Until then system CJK faces (PingFang TC / Microsoft JhengHei) render. */
+@import "@fontsource/noto-serif-tc/600.css";
+@import "@fontsource/noto-sans-tc/400.css";
+@import "@fontsource/noto-sans-tc/600.css";
