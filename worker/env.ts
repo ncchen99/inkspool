@@ -12,6 +12,7 @@ export interface Env {
   RL_IP?: RateLimit;
   RL_AUTH?: RateLimit;
   RL_UPLOAD?: RateLimit;
+  RL_SHARE?: RateLimit;
   EMAIL?: { send(message: unknown): Promise<unknown> };
 
   APP_URL: string;

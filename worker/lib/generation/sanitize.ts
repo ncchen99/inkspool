@@ -21,7 +21,29 @@ const DATA_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+
 // eslint-disable-next-line no-control-regex
 const ATTR_RE = /([^\s"'>/=\u0000-\u001f]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
+/** Decode CSS escapes (`\75 rl(` → `url(`) so obfuscated references can be detected. */
+function decodeCssEscapes(css: string): string {
+  return css.replace(/\\([0-9a-f]{1,6})\s?/gi, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, "$1");
+}
+
+/** True if the CSS still references anything remote: url() not data:/#, image-set(), @import. */
+function hasRemoteRef(css: string): boolean {
+  const d = decodeCssEscapes(css).replace(/\/\*[\s\S]*?\*\//g, "");
+  if (/image-set\s*\(|@import|expression\s*\(/i.test(d)) return true;
+  for (const m of d.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi)) {
+    const u = m[2]!.trim();
+    if (!/^data:(image|font)\//i.test(u) && !u.startsWith("#")) return true;
+  }
+  return false;
+}
+
 export function cleanCss(css: string): string {
+  const cleaned = cleanCssPass(css);
+  // escapes, comments or image-set() that survive the first pass: drop the CSS entirely
+  return hasRemoteRef(cleaned) ? "" : cleaned;
+}
+
+function cleanCssPass(css: string): string {
   return css
     .replace(/@import[^;]*;?/gi, "")
     .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, _q, u: string) => (/^data:(image|font)\//i.test(u.trim()) || u.trim().startsWith("#") ? m : "none"))
@@ -30,12 +52,13 @@ export function cleanCss(css: string): string {
     .replace(/<\/style/gi, "<\\/style");
 }
 
-function safeUrl(name: string, value: string): string | null {
+function safeUrl(tag: string, name: string, value: string): string | null {
   // eslint-disable-next-line no-control-regex
   const v = value.trim().replace(/[\u0000-\u001f\u007f]/g, "");
   if (name === "href" || name === "xlink:href") {
     if (v.startsWith("#")) return v;
-    if (/^(https?:|mailto:)/i.test(v)) return v;
+    // external URLs only on links; <image href>, <use href>, <feImage href> etc. would load remotely
+    if (tag === "a" && /^(https?:|mailto:)/i.test(v)) return v;
     return null;
   }
   if (name === "src" || name === "poster") {
@@ -59,7 +82,7 @@ function cleanAttrs(tag: string, raw: string): string {
     if (name.startsWith("on") || name === "srcdoc" || name === "formaction" || name === "action" || name === "ping" || name === "http-equiv") continue;
     if (name === "target" || name === "rel") continue; // re-added for external links
     if (URL_ATTRS.has(name)) {
-      const safe = safeUrl(name, value);
+      const safe = safeUrl(tag, name, value);
       if (safe == null) continue;
       if ((name === "href" || name === "xlink:href") && /^https?:/i.test(safe)) external = true;
       out.push(`${name}="${escAttr(safe)}"`);
@@ -136,7 +159,9 @@ export function sanitizeHtml(html: string): string {
         if (type && !["module", "text/javascript", "application/javascript"].includes(type)) continue;
         out += `<script${type === "module" ? ' type="module"' : ""}>${content.replace(/<\/script/gi, "<\\/script")}</script>`;
       } else if (name === "style") {
-        out += `<style>${cleanCss(content)}</style>`;
+        // "<" is never valid CSS; inside <svg>/<math> a style's text is parsed as markup (mXSS), so
+        // escape it as a CSS hex escape that is inert in both parsing modes
+        out += `<style>${cleanCss(content).replace(/</g, "\\3c ")}</style>`;
       } else if (name === "textarea") {
         out += `<textarea${cleanAttrs(name, rawAttrs)}>${content.replace(/</g, "&lt;")}</textarea>`;
       }

@@ -30,14 +30,25 @@ describe("library, hosting and short links", () => {
     expect(host.body.url).toBe("http://localhost:5173/s/Tech-Book-Club-1129");
 
     const anon = new Browser();
+    // /s/:slug is the trusted wrapper (link-preview tags + sandboxed frame) …
     const page = await anon.fetch("/s/tech-book-club-1129");
     expect(page.status).toBe(200);
-    const csp = page.headers.get("content-security-policy")!;
-    expect(csp).toMatch(/^sandbox allow-scripts/);
-    expect(csp).not.toContain("allow-same-origin");
-    expect(csp).toContain("frame-ancestors 'none'");
+    const wcsp = page.headers.get("content-security-policy")!;
+    expect(wcsp).toContain("frame-src 'self'");
+    expect(wcsp).toContain("frame-ancestors 'none'");
+    expect(wcsp).not.toContain("script-src");
     expect(page.headers.get("x-robots-tag")).toContain("noindex");
     const html = await page.text();
+    expect(html).toMatch(/<iframe src="\/s\/Tech-Book-Club-1129\/content"[^>]*sandbox="allow-scripts allow-popups/);
+    expect(html).not.toContain("allow-top-navigation");
+    expect(html).not.toContain("allow-same-origin");
+    // … and the user HTML lives at /content under the sandbox CSP, frameable only by Inkspool
+    const content = await anon.fetch("/s/Tech-Book-Club-1129/content");
+    const csp = content.headers.get("content-security-policy")!;
+    expect(csp).toMatch(/^sandbox allow-scripts/);
+    expect(csp).not.toContain("allow-same-origin");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(await content.text()).toContain("<article");
     expect(html).toContain('<meta property="og:title" content="科技讀書會第三次聚會">');
     expect(html).toContain('<meta property="og:url" content="http://localhost:5173/s/Tech-Book-Club-1129">');
     expect(html).toContain("og-default.png");

@@ -21,11 +21,39 @@ function notFoundPage(message: string): Response {
   return new Response(html, { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } });
 }
 
-/** Public/unlisted hosted record. Sandboxed: opaque origin, no network, cannot touch app cookies. */
+/** Head tags worth copying from the hosted record into the wrapper (link previews, title). */
+const HEAD_TAG = /<title>[\s\S]{0,400}?<\/title>|<meta\s+(?:name|property)="(?:description|og:[a-z:_]+|twitter:[a-z:_]+)"\s+content="[^"<>]{0,600}"\s*\/?>/gi;
+
+export function wrapperHead(sourceHead: string): string {
+  return (sourceHead.match(HEAD_TAG) ?? []).slice(0, 24).join("\n");
+}
+
+/**
+ * The share page is a small trusted wrapper served by Inkspool; the user's HTML runs in a sandboxed
+ * frame (`/s/:slug/content`) with no top navigation, no forms and no network. The wrapper's
+ * `frame-src 'self'` also stops the frame from navigating itself to another site, so a hosted page
+ * can't pose as Inkspool and send a typed sign-in code anywhere.
+ */
+export function shareWrapper(slug: string, head: string, label: string): string {
+  const src = `/s/${encodeURIComponent(slug)}/content`;
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${head}
+<link rel="icon" href="/favicon.svg">
+<style>html,body{margin:0;height:100%;background:#FAF7F2}body{display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:8px;padding:6px 14px;font:13px/1.4 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;color:#5C574F;background:#F2ECE2;border-bottom:1px solid #D9D0C2}
+.bar a{color:#B23A1E;text-decoration:none;font-weight:600}.bar img{width:18px;height:18px}
+iframe{flex:1;width:100%;border:0;background:#FAF7F2}</style></head>
+<body><div class="bar"><img src="/favicon.svg" alt=""><span>${escapeHtml(label)}</span><a href="/" target="_top">Inkspool 墨軸</a></div>
+<iframe src="${src}" title="Shared record" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals" referrerpolicy="no-referrer"></iframe></body></html>`;
+}
+
+export const SHARE_WRAPPER_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
+
 publicRoutes.on(["GET", "HEAD"], "/s/:slug", async (c) => {
   const link = await resolveSlug(c.env, c.req.param("slug"));
   if (!link) return notFoundPage("這個短網址不存在，或作者已經取消分享。");
-  const obj = await c.env.STORAGE.get(`hosted/${link.slug}/index.html`);
+  // only the first 64 KB (the <head>) is needed for the wrapper's title and preview tags
+  const obj = await c.env.STORAGE.get(`hosted/${link.slug}/index.html`, { range: { offset: 0, length: 64 * 1024 } });
   if (!obj) {
     await c.env.SHORTLINKS.delete(kvKey(link.slug));
     return notFoundPage("這個短網址不存在，或作者已經取消分享。");
@@ -33,9 +61,35 @@ publicRoutes.on(["GET", "HEAD"], "/s/:slug", async (c) => {
   if (c.req.method === "GET" && !BOT_UA.test(c.req.header("user-agent") ?? "")) {
     c.executionCtx.waitUntil(c.env.DB.prepare("UPDATE short_links SET hits = hits + 1 WHERE slug = ?").bind(link.slug).run());
   }
-  return new Response(c.req.method === "HEAD" ? null : obj.body, {
-    headers: { ...userHtmlHeaders({ frameable: false, noindex: link.visibility !== "public" }), "Cache-Control": "public, max-age=60, s-maxage=300", ETag: obj.httpEtag },
+  const head = wrapperHead((await obj.text()).split(/<\/head>/i)[0] ?? "");
+  const html = shareWrapper(link.slug, head, "由使用者分享・Shared on");
+  return new Response(c.req.method === "HEAD" ? null : html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": SHARE_WRAPPER_CSP,
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "public, max-age=60",
+      ...(link.visibility !== "public" ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
+    },
   });
+});
+
+/** The hosted record itself, only inside the wrapper's sandboxed frame. Conditional GET → 304. */
+publicRoutes.on(["GET", "HEAD"], "/s/:slug/content", async (c) => {
+  const slug = c.req.param("slug");
+  // opened directly as a top-level page (not framed): send people to the wrapper instead
+  const dest = c.req.header("sec-fetch-dest");
+  if (dest && dest !== "iframe" && dest !== "frame") return new Response(null, { status: 302, headers: { Location: `/s/${encodeURIComponent(slug)}`, "Cache-Control": "no-store", Vary: "Sec-Fetch-Dest" } });
+  const link = await resolveSlug(c.env, slug);
+  if (!link) return notFoundPage("這個短網址不存在，或作者已經取消分享。");
+  const obj = await c.env.STORAGE.get(`hosted/${link.slug}/index.html`, { onlyIf: c.req.raw.headers });
+  if (!obj) return notFoundPage("這個短網址不存在，或作者已經取消分享。");
+  // Vary: a cached framed copy must never be reused for a top-level visit (which must redirect)
+  const headers = { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "public, max-age=60", ETag: obj.httpEtag, Vary: "Sec-Fetch-Dest" };
+  // R2 returns an object without a body when If-None-Match matched
+  if (!("body" in obj) || !obj.body) return new Response(null, { status: 304, headers });
+  return new Response(c.req.method === "HEAD" ? null : obj.body, { headers });
 });
 
 publicRoutes.get("/s/:slug/og.jpg", async (c) => {
@@ -45,19 +99,23 @@ publicRoutes.get("/s/:slug/og.jpg", async (c) => {
   return new Response(obj.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" } });
 });
 
-async function ownedHtml(c: Context<AppEnv>, id: string): Promise<string | null> {
+async function ownedHtmlObject(c: Context<AppEnv>, id: string): Promise<R2ObjectBody | null> {
   const owner = ownerOf(c.get("identity"));
   const row = await getRecordRow(c.env, id);
   if (!owner || !row || row.owner_type !== owner.type || row.owner_id !== owner.id || !row.html_r2_key) return null;
-  const obj = await c.env.STORAGE.get(row.html_r2_key);
+  return c.env.STORAGE.get(row.html_r2_key);
+}
+
+async function ownedHtml(c: Context<AppEnv>, id: string): Promise<string | null> {
+  const obj = await ownedHtmlObject(c, id);
   return obj ? obj.text() : null;
 }
 
-/** Owner preview, loaded inside <iframe sandbox="allow-scripts allow-popups"> by the app. */
+/** Owner preview, loaded inside <iframe sandbox="allow-scripts allow-popups"> by the app. Streamed. */
 publicRoutes.get("/r/:id/view", async (c) => {
-  const html = await ownedHtml(c, c.req.param("id"));
-  if (html == null) return notFoundPage("找不到這份記錄，可能需要先登入。");
-  return new Response(html, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
+  const obj = await ownedHtmlObject(c, c.req.param("id"));
+  if (!obj) return notFoundPage("找不到這份記錄，可能需要先登入。");
+  return new Response(obj.body, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
 });
 
 /** Print-to-PDF: same document plus the browser print dialog. */

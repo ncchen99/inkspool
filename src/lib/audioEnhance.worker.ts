@@ -11,7 +11,8 @@ self.onmessage = (e: MessageEvent<Req>) => {
       (self as DedicatedWorkerGlobalScope).postMessage({ id, ok: true, diagnostics: quickDiagnose(mono, sampleRate) });
       return;
     }
-    const r = enhanceSpeech(channels, sampleRate);
+    // the channel buffers were transferred to this worker, so the chain may work on them in place
+    const r = enhanceSpeech(channels, sampleRate, { inPlace: true });
     const wav = encodeWav16(r.samples, r.sampleRate);
     (self as DedicatedWorkerGlobalScope).postMessage({ id, ok: true, before: r.before, after: r.after, wav, durationMs: Math.round((r.samples.length / r.sampleRate) * 1000) }, [wav.buffer]);
   } catch (err) {

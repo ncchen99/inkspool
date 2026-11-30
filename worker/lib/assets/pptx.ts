@@ -25,6 +25,8 @@ export interface PptxResult {
 
 export interface PptxLimits {
   maxXmlBytes: number;
+  /** total decompressed XML across all parts (many 8 MB parts would still exhaust 128 MB) */
+  maxXmlTotal: number;
   maxMediaFiles: number;
   maxMediaBytesEach: number;
   maxMediaBytesTotal: number;
@@ -33,6 +35,7 @@ export interface PptxLimits {
 
 export const DEFAULT_PPTX_LIMITS: PptxLimits = {
   maxXmlBytes: 8 * 1024 * 1024,
+  maxXmlTotal: 24 * 1024 * 1024,
   maxMediaFiles: 60,
   maxMediaBytesEach: 8 * 1024 * 1024,
   maxMediaBytesTotal: 48 * 1024 * 1024,
@@ -51,6 +54,7 @@ export async function extractPptx(source: ReadableStream<Uint8Array> | Uint8Arra
   const mediaRaw = new Map<string, Uint8Array>();
   const warnings: string[] = [];
   let mediaTotal = 0;
+  let xmlTotal = 0;
   let failure: Error | null = null;
   const pending = new Set<Promise<void>>();
 
@@ -76,7 +80,7 @@ export async function extractPptx(source: ReadableStream<Uint8Array> | Uint8Arra
           return;
         }
         size += chunk.length;
-        if (size > cap || (isMedia && mediaTotal + size > limits.maxMediaBytesTotal)) {
+        if (size > cap || (isMedia && mediaTotal + size > limits.maxMediaBytesTotal) || (isXml && xmlTotal + size > limits.maxXmlTotal)) {
           aborted = true;
           if (isXml) failure = new Error("簡報內容過大或可能是壓縮炸彈，已停止解析");
           else warnings.push(`略過過大的圖片 ${name.split("/").pop()}`);
@@ -92,7 +96,10 @@ export async function extractPptx(source: ReadableStream<Uint8Array> | Uint8Arra
             all.set(c, o);
             o += c.length;
           }
-          if (isXml) xml.set(name, new TextDecoder().decode(all));
+          if (isXml) {
+            xmlTotal += size;
+            xml.set(name, new TextDecoder().decode(all));
+          }
           else {
             mediaTotal += size;
             mediaRaw.set(name, all);

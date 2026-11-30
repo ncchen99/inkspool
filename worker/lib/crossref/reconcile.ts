@@ -91,6 +91,32 @@ function joinOrig(units: Unit[]): string {
   return units.map((u) => u.orig).join("").trim();
 }
 
+/** Longest secondary segment compared as one window; longer ones are split (time interpolated). */
+export const MAX_SEGMENT_UNITS = 400;
+
+/**
+ * Some engines return very long segments (a whole monologue). The aligner caps each window, so a
+ * 40k-unit segment used to be silently truncated to its first 1,400 units while coverage still
+ * read 100%. Split such segments into ≤ MAX_SEGMENT_UNITS pieces with proportional time spans.
+ */
+export function splitLongSegments<S extends { text: string; startMs: number; endMs: number }>(segments: S[], maxUnits = MAX_SEGMENT_UNITS): S[] {
+  const out: S[] = [];
+  for (const seg of segments) {
+    const units = toUnits(seg.text, 0);
+    if (units.length <= maxUnits) {
+      out.push(seg);
+      continue;
+    }
+    const pieces = Math.ceil(units.length / maxUnits);
+    const span = Math.max(0, seg.endMs - seg.startMs);
+    for (let k = 0; k < pieces; k++) {
+      const part = units.slice(k * maxUnits, (k + 1) * maxUnits);
+      out.push({ ...seg, text: part.map((u) => u.orig).join(""), startMs: seg.startMs + Math.round((span * k) / pieces), endMs: seg.startMs + Math.round((span * (k + 1)) / pieces) });
+    }
+  }
+  return out;
+}
+
 function lowerBound(units: TimedUnit[], ms: number): number {
   let lo = 0;
   let hi = units.length;
@@ -144,7 +170,7 @@ export function reconcile(primary: Transcript, secondary: Transcript | null, opt
   let equalUnits = 0;
   let alignedUnits = 0;
   let coveredMs = 0;
-  const segs = secondary.segments;
+  const segs = splitLongSegments(secondary.segments);
 
   for (let si = 0; si < segs.length; si++) {
     const seg = segs[si]!;

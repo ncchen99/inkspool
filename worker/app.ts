@@ -4,7 +4,7 @@ import { config, ConfigError } from "./env";
 import { HttpError } from "./lib/http";
 import { identityMiddleware, type Identity } from "./lib/auth/identity";
 import { csrfMiddleware } from "./lib/security/csrf";
-import { rateLimit } from "./lib/security/ratelimit";
+import { rateLimit, shareLimit } from "./lib/security/ratelimit";
 import { appCsp, SECURITY_HEADERS } from "./lib/security/csp";
 import { log } from "./lib/security/redact";
 import { auth } from "./routes/auth";
@@ -43,6 +43,8 @@ export function createApp() {
 
   app.use("*", identityMiddleware);
   app.use("/api/*", rateLimit("api"));
+  app.use("/s/*", shareLimit());
+  app.use("/api/slugs/check", shareLimit());
   app.use("/api/*", csrfMiddleware);
   app.use("/dev/*", csrfMiddleware);
 

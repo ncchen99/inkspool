@@ -55,6 +55,8 @@ interface JobRow {
   quote_json: string | null;
   record_id: string | null;
   audio_deleted_at: number | null;
+  /** duration the quote was computed from (container metadata, plausibility-floored) */
+  audio_duration_ms: number;
   created_at: number;
 }
 
@@ -205,6 +207,9 @@ async function copyObject(env: Env, from: string, to: string, mime: string): Pro
   return true;
 }
 
+/** Largest PDF whose text the Worker extracts (bigger decks rely on browser-rendered page images). */
+export const PDF_TEXT_MAX_BYTES = 32 * 1024 * 1024;
+
 async function extractAssets(env: Env, jobId: string, recordId: string, uploads: UploadRow[]): Promise<AssetManifest> {
   const manifest: AssetManifest = { slidesMarkdown: null, slidePages: 0, assets: {} };
   const md: string[] = [];
@@ -214,7 +219,14 @@ async function extractAssets(env: Env, jobId: string, recordId: string, uploads:
     if (!obj) continue;
     try {
       if (up.detected_type === "application/pdf") {
-        const pdf = await extractPdfText(await readAll(obj.body, 64 * 1024 * 1024));
+        // pdf.js keeps its own structures beside the buffer; past ~32 MB that risks the 128 MB isolate.
+        // The browser already attached rendered page images, so skip server-side text for huge PDFs.
+        if (obj.size > PDF_TEXT_MAX_BYTES) {
+          await obj.body.cancel();
+          await jobEvent(env.DB, jobId, "assets", `簡報 ${up.filename} 太大，只使用頁面圖片（不讀取文字）`);
+          continue;
+        }
+        const pdf = await extractPdfText(await readAll(obj.body, PDF_TEXT_MAX_BYTES));
         manifest.slidePages += pdf.totalPages;
         md.push(`# ${up.filename}`, "");
         for (const p of pdf.pages) md.push(`## 第 ${p.index} 頁`, "", p.text || "（這頁沒有文字）", "");
@@ -257,12 +269,35 @@ async function extractAssets(env: Env, jobId: string, recordId: string, uploads:
   return manifest;
 }
 
+/** Raw image bytes sent to Claude per job. Base64 adds a third, and the SDK serialises the body again. */
+export const CLAUDE_IMAGE_BUDGET_BYTES = 18 * 1024 * 1024;
+const CLAUDE_IMAGE_MAX_BYTES = 4.5 * 1024 * 1024;
+
+/**
+ * Pick images for Claude within a total byte budget, checking sizes with `head()` before reading, so
+ * the Worker never holds more than ~24 MB of base64 at once (24 × 4.5 MB images used to mean ~144 MB).
+ */
+export function pickWithinBudget<T extends { size: number }>(items: T[], budget = CLAUDE_IMAGE_BUDGET_BYTES, maxEach = CLAUDE_IMAGE_MAX_BYTES, maxCount = 24): T[] {
+  const out: T[] = [];
+  let used = 0;
+  for (const it of items) {
+    if (out.length >= maxCount) break;
+    if (it.size > maxEach || used + it.size > budget) continue;
+    used += it.size;
+    out.push(it);
+  }
+  return out;
+}
+
 async function imagesForClaude(env: Env, manifest: AssetManifest, useSlides: boolean): Promise<GenerationImage[]> {
-  const out: GenerationImage[] = [];
   const entries = Object.entries(manifest.assets).filter(([, a]) => useSlides || a.kind === "photo");
-  for (const [id, a] of entries.slice(0, 24)) {
+  // photos first (they matter most to the narrative), then slides in order
+  entries.sort(([, x], [, y]) => Number(y.kind === "photo") - Number(x.kind === "photo"));
+  const sized = (await Promise.all(entries.slice(0, 60).map(async ([id, a]) => ({ id, a, size: (await env.STORAGE.head(a.key))?.size ?? Infinity })))).filter((x) => Number.isFinite(x.size));
+  const out: GenerationImage[] = [];
+  for (const { id, a } of pickWithinBudget(sized)) {
     const obj = await env.STORAGE.get(a.key);
-    if (!obj || obj.size > 4.5 * 1024 * 1024) continue;
+    if (!obj) continue;
     out.push({ id, kind: a.kind, label: a.label, mime: a.mime as GenerationImage["mime"], base64: bytesToBase64(await readAll(obj.body)) });
   }
   return out;
@@ -276,7 +311,7 @@ function userMessage(err: unknown): { code: string; message: string } {
   }
   if (err instanceof ProviderError) return { code: `${err.engine}_failed`, message: "轉錄服務沒有回應或無法處理這個音檔。這次不收費。" };
   if (err instanceof ConfigError) return { code: "config", message: "服務設定不完整，請聯絡管理員。這次不收費。" };
-  if (err instanceof PipelineError) return { code: err.code, message: err.code === "audio_missing" ? "找不到上傳的音檔，請重新上傳。這次不收費。" : "處理過程出錯，這次不收費。" };
+  if (err instanceof PipelineError) return { code: err.code, message: err.code === "audio_missing" ? "找不到上傳的音檔，請重新上傳。這次不收費。" : err.code === "duration_mismatch" ? "音檔實際長度和檔案標頭不符，已停止處理。這次不收費。" : "處理過程出錯，這次不收費。" };
   return { code: "internal", message: "處理過程出錯，這次不收費。" };
 }
 
@@ -285,6 +320,12 @@ function userMessage(err: unknown): { code: string; message: string } {
  * cross-check → assets → generate (Claude / transcript / BYOAI pack) → settle exact cost → done.
  * Any failure: audio deleted, job failed, full refund.
  */
+/** Real (transcribed) audio may exceed the quoted duration by 10% + 60 s before the job is stopped. */
+export function exceedsQuotedDuration(transcribedMs: number, quotedMs: number | null): boolean {
+  if (!quotedMs || quotedMs <= 0) return false;
+  return transcribedMs > quotedMs * 1.1 + 60_000;
+}
+
 export async function runPipeline(env: Env, jobId: string, step: StepRunner): Promise<void> {
   try {
     const started = await step.do("start", async () => {
@@ -306,7 +347,10 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     const opts = transcribeOptions(context);
 
     const primary = primaryProvider(env);
-    await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
+    const transcribedMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
+    // The quote came from container metadata. If the real audio is much longer (forged or broken
+    // headers), stop before the secondary engine and Claude: the job fails and is fully refunded.
+    if (exceedsQuotedDuration(transcribedMs, job.audio_duration_ms)) throw new PipelineError(`audio ${transcribedMs} ms vs quoted ${job.audio_duration_ms} ms`, "duration_mismatch", false);
     const secondary = secondaryProvider(env);
     let secondaryOk = false;
     if (secondary) {
@@ -462,7 +506,11 @@ async function generateRecord(
       photos: media("photo"),
       createdAt: new Date(t),
     });
-    const { size } = await putStreamMultipart(env.STORAGE, keys.pack(a.recordId), zipStream(entries), { httpMetadata: { contentType: "application/zip" } });
+    const prompt = entries.find((e) => e.path === "PROMPT.md")?.data;
+    const [{ size }] = await Promise.all([
+      putStreamMultipart(env.STORAGE, keys.pack(a.recordId), zipStream(entries), { httpMetadata: { contentType: "application/zip" } }),
+      typeof prompt === "string" ? env.STORAGE.put(keys.packPrompt(a.recordId), prompt, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } }) : null,
+    ]);
     const title = cleanText(a.context.title, 120) || "錄音素材包";
     await insertRecord(env, a, { kind: "pack", title, summary: `雙引擎逐字稿、比對報告與提示詞（${a.report.counts.high} 處需要確認）`, tags: ["素材包"], size, lang });
     return [];

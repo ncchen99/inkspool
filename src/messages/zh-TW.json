@@ -505,7 +505,8 @@
       "expired_link": "登入連結已過期或用過了，請重新寄送。",
       "google_state": "Google 登入逾時，請再試一次。",
       "google_failed": "Google 登入失敗，請再試一次或改用電子郵件。",
-      "google_unavailable": "Google 登入尚未開放。"
+      "google_unavailable": "Google 登入尚未開放。",
+      "other_browser": "這個登入連結要在申請它的瀏覽器開啟。在這裡登入的話，請重新寄送，或輸入信裡的驗證碼"
     }
   },
   "notFound": {
@@ -585,6 +586,7 @@
     "generation_failed": "排版服務暫時出錯，沒有扣款，可以再試一次",
     "config": "服務設定不完整，沒有扣款",
     "audio_missing": "找不到上傳的音檔，請重新上傳，沒有扣款",
-    "internal": "處理過程出錯，沒有扣款"
+    "internal": "處理過程出錯，沒有扣款",
+    "duration_mismatch": "音檔實際長度和檔案標頭不符，已停止處理，沒有扣款"
   }
 }

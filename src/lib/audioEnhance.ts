@@ -39,9 +39,27 @@ function call<T>(msg: Record<string, unknown>, transfer: Transferable[]): Promis
 }
 
 /** Rough upper bound of decoded PCM bytes, before decoding (avoid OOM on huge files). */
+/** Decoding straight to the STT rate: 3× less PCM than 48 kHz and no JS resampling. */
+export const DECODE_SAMPLE_RATE = 16_000;
+
 export function decodedBytesEstimate(file: File, durationMs: number | null): number {
   const seconds = durationMs ? durationMs / 1000 : file.size / 4000; // assume ≥ 32 kbps if unknown
-  return seconds * 48_000 * 2 * 4;
+  return seconds * DECODE_SAMPLE_RATE * 2 * 4; // stereo float32 AudioBuffer
+}
+
+/** Mix an AudioBuffer to one mono Float32Array (a single allocation that is then transferred). */
+export function monoFromBuffer(decoded: { numberOfChannels: number; length: number; getChannelData(c: number): Float32Array }): Float32Array {
+  const n = decoded.length;
+  const out = new Float32Array(n);
+  const chans = Math.min(2, decoded.numberOfChannels);
+  if (chans === 1) {
+    out.set(decoded.getChannelData(0));
+    return out;
+  }
+  const l = decoded.getChannelData(0);
+  const r = decoded.getChannelData(1);
+  for (let i = 0; i < n; i++) out[i] = (l[i]! + r[i]!) * 0.5;
+  return out;
 }
 
 export function describe(before: Diagnostics, after?: Diagnostics): HealthMsg {
@@ -54,8 +72,14 @@ export async function enhanceAudioFile(file: File, previewMs: number | null): Pr
   if ((previewMs ?? 0) / 1000 > MAX_ENHANCE_SECONDS || decodedBytesEstimate(file, previewMs) > 1.4e9) {
     return { kind: "original", reason: { key: "health.tooLong" } };
   }
-  let decoded: AudioBuffer;
-  const ctx = new AudioContext();
+  let decoded: AudioBuffer | null;
+  // decode at 16 kHz where supported (Chrome, Safari, Firefox): the browser resamples natively
+  let ctx: AudioContext;
+  try {
+    ctx = new AudioContext({ sampleRate: DECODE_SAMPLE_RATE });
+  } catch {
+    ctx = new AudioContext();
+  }
   try {
     decoded = await ctx.decodeAudioData(await file.arrayBuffer());
   } catch {
@@ -64,11 +88,12 @@ export async function enhanceAudioFile(file: File, previewMs: number | null): Pr
     void ctx.close();
   }
   if (decoded.duration > MAX_ENHANCE_SECONDS) return { kind: "original", reason: { key: "health.tooLong" } };
-  const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) }, (_, i) => decoded.getChannelData(i).slice());
-  const res = await call<{ ok: boolean; error?: string; before: Diagnostics; after: Diagnostics; wav: Uint8Array; durationMs: number }>(
-    { op: "enhance", channels, sampleRate: decoded.sampleRate },
-    channels.map((c) => c.buffer),
-  );
+  // one mono buffer, transferred (zero-copy) to the worker; drop the AudioBuffer right away so the
+  // decoded PCM and the mono copy are never both alive while the DSP runs
+  const mono = monoFromBuffer(decoded);
+  const sampleRate = decoded.sampleRate;
+  decoded = null;
+  const res = await call<{ ok: boolean; error?: string; before: Diagnostics; after: Diagnostics; wav: Uint8Array; durationMs: number }>({ op: "enhance", channels: [mono], sampleRate }, [mono.buffer]);
   if (!res.ok) return { kind: "original", reason: { key: "health.failed" } };
   if (res.before.health === "silent") return { kind: "original", reason: { key: "health.silent" }, before: res.before };
   const base = file.name.replace(/\.[^.]+$/, "");

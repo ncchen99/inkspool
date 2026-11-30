@@ -1,6 +1,6 @@
-/* Loaded asynchronously after first render. Each face ships ~100 unicode-range slices, so the browser
-   fetches only the slices for glyphs on screen (typically 6–15). Until then PingFang TC / Microsoft
-   JhengHei render, which sit close to Noto Sans TC metrically. */
+/* Loaded asynchronously after first render. LXGW WenKai TC is the CJK display face (headings, Moku
+   captions); each weight ships ~110 unicode-range slices, so the browser fetches only the slices for
+   glyphs on screen. Body text uses the system CJK sans (PingFang TC / Microsoft JhengHei / Noto Sans
+   CJK on Android), which needs no download at all. */
 @import "@fontsource/lxgw-wenkai-tc/400.css";
 @import "@fontsource/lxgw-wenkai-tc/700.css";
-@import "@fontsource-variable/noto-sans-tc/wght.css";

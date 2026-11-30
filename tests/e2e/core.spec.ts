@@ -35,11 +35,16 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await expect(page.getByText("已發布")).toBeVisible();
 
   // public page: sandboxed, no cookie access, no network, cannot be framed
+  // public page: a trusted Inkspool wrapper that frames the sandboxed user HTML
   const pub = await context.newPage();
+  const contentRes = pub.waitForResponse((r) => r.url().endsWith(`/s/${slug}/content`) && r.status() === 200);
   const res = await pub.goto(`/s/${slug}`);
-  expect(res!.headers()["content-security-policy"]).toMatch(/^sandbox allow-scripts/);
-  await expect(pub.locator("article.ink-record")).toBeVisible();
-  const probe = await pub.evaluate(async () => {
+  expect(res!.headers()["content-security-policy"]).toContain("frame-src 'self'");
+  expect(res!.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect((await contentRes).headers()["content-security-policy"]).toMatch(/^sandbox allow-scripts/);
+  await expect(pub.frameLocator("iframe").locator("article.ink-record")).toBeVisible();
+  const pubFrame = pub.frames().find((f) => f.url().endsWith("/content"))!;
+  const probe = await pubFrame.evaluate(async () => {
     let cookie: string;
     try {
       cookie = document.cookie;
@@ -65,6 +70,16 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   expect(probe.fetched).toBe("blocked");
   expect(probe.storage).toBe("blocked");
   expect(probe.origin).toBe("null");
+  // the framed page cannot navigate itself to another site (wrapper frame-src 'self') …
+  await pubFrame.evaluate(() => {
+    location.href = "https://example.com/?code=123456";
+  }).catch(() => undefined);
+  await pub.waitForTimeout(800);
+  expect(pub.frames().some((f) => f.url().startsWith("https://example.com"))).toBe(false);
+  expect(pub.url()).toContain(`/s/${slug}`);
+  // … and opening the content URL as a top-level page lands on the wrapper
+  await pub.goto(`/s/${slug}/content`);
+  await expect(pub).toHaveURL(new RegExp(`/s/${slug}$`));
   await pub.close();
 });
 

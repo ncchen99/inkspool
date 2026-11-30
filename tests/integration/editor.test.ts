@@ -145,12 +145,12 @@ describe("inline editor & AI revisions", () => {
     await b.json(`/api/records/${id}/content`, { method: "PUT", json: { article, baseRev: st.body.rev } });
     st = await b.json<EditorState>(`/api/records/${id}/editor`);
     expect(st.body.unpublished).toBe(true);
-    expect(await (await new Browser().fetch("/s/Editor-Test-1129")).text()).not.toContain("發布後又改了一句");
+    expect(await (await new Browser().fetch("/s/Editor-Test-1129/content")).text()).not.toContain("發布後又改了一句");
     const rp = await b.json<{ url: string } & EditorState>(`/api/records/${id}/republish`, { json: {} });
     expect(rp.body.url).toBe("http://localhost:5173/s/Editor-Test-1129");
     expect(rp.body.unpublished).toBe(false);
     expect(rp.body.publishedVersion).toBe(rp.body.currentVersion);
-    expect(await (await new Browser().fetch("/s/Editor-Test-1129")).text()).toContain("發布後又改了一句");
+    expect(await (await new Browser().fetch("/s/Editor-Test-1129/content")).text()).toContain("發布後又改了一句");
   });
 
   it("rejects edits from other owners (404) and without CSRF (403)", async () => {

@@ -9,9 +9,9 @@ import { badRequest, notFound, readJson } from "../lib/http";
 import { requireOwner, type Owner } from "../lib/auth/identity";
 import { cleanText } from "../lib/security/escape";
 import { randomId, base64urlDecode } from "../lib/security/crypto";
-import { ownedRecord, recordDto, loadSource, saveSource, type RecordRow } from "../lib/records/store";
+import { keys, ownedRecord, recordDto, loadSource, saveSource, type RecordRow } from "../lib/records/store";
 import { hostRecord, slugAvailable, unhostRecord, uniqueSuggestedSlug } from "../lib/records/hosting";
-import { zipStream, type ZipEntry } from "../lib/pack/zip";
+import { findInZip, zipStream, type ZipEntry } from "../lib/pack/zip";
 import { transcriptMarkdown } from "../lib/pack/byoai";
 import type { Transcript } from "../lib/stt/types";
 import { reportToMarkdown, type DiscrepancyReport } from "../lib/crossref/reconcile";
@@ -66,17 +66,22 @@ records.get("/api/records", async (c) => {
     }
     where.push(`(${conds.join(" AND ") || "1=1"})`);
   }
-  const sql = `SELECT r.* FROM records r WHERE ${where.join(" AND ")} ORDER BY r.created_at DESC LIMIT 200`;
-  const rows = await all<RecordRow>(c.env.DB, sql, ...params);
+  const sql = `SELECT r.*, j.audio_deleted_at FROM records r LEFT JOIN jobs j ON j.id = r.job_id WHERE ${where.join(" AND ")} ORDER BY r.created_at DESC LIMIT 200`;
+  const rows = await all<RecordRow & { audio_deleted_at: number | null }>(c.env.DB, sql, ...params);
   return c.json({ records: await Promise.all(rows.map((r) => recordDto(c.env, r))) });
 });
 
 records.get("/api/records/:id", async (c) => {
   const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
-  const job = row.job_id ? await first<{ receipt_json: string | null; quote_json: string | null; payment_method: string | null; audio_deleted_at: number | null }>(c.env.DB, "SELECT receipt_json, quote_json, payment_method, audio_deleted_at FROM jobs WHERE id = ?", row.job_id) : null;
-  const audit = row.job_id ? await first<{ meta_json: string; created_at: number }>(c.env.DB, "SELECT meta_json, created_at FROM audit_logs WHERE action = 'audio.deleted' AND target_id = ? ORDER BY created_at DESC LIMIT 1", row.job_id) : null;
+  // one jobs read (shared with the DTO) and an indexed audit lookup, in parallel
+  const [job, audit] = row.job_id
+    ? await Promise.all([
+        first<{ receipt_json: string | null; payment_method: string | null; audio_deleted_at: number | null }>(c.env.DB, "SELECT receipt_json, payment_method, audio_deleted_at FROM jobs WHERE id = ?", row.job_id),
+        first<{ meta_json: string; created_at: number }>(c.env.DB, "SELECT meta_json, created_at FROM audit_logs WHERE target_type = 'job' AND target_id = ? AND action = 'audio.deleted' ORDER BY created_at DESC LIMIT 1", row.job_id),
+      ])
+    : [null, null];
   return c.json({
-    record: await recordDto(c.env, row),
+    record: await recordDto(c.env, { ...row, audio_deleted_at: job?.audio_deleted_at ?? null }),
     receipt: parseJson(job?.receipt_json, null),
     paymentMethod: job?.payment_method ?? null,
     audioDeletion: audit ? { at: audit.created_at, ...parseJson<{ keys?: string[]; verified?: boolean }>(audit.meta_json, {}), keys: undefined } : null,
@@ -147,11 +152,13 @@ records.get("/api/records/:id/pack.zip", async (c) => {
 records.get("/api/records/:id/prompt", async (c) => {
   const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
   if (!row.pack_r2_key) throw notFound("這份記錄沒有素材包");
-  const { unzipSync, strFromU8 } = await import("fflate");
+  // PROMPT.md is stored beside the pack (a few KB). Packs built before Phase 8 fall back to a
+  // streaming scan that stops at PROMPT.md, so the ZIP is never buffered whole.
+  const direct = await c.env.STORAGE.get(keys.packPrompt(row.id));
+  if (direct) return c.json({ prompt: await direct.text() }, 200, { "Cache-Control": "private, max-age=300" });
   const obj = await c.env.STORAGE.get(row.pack_r2_key);
   if (!obj) throw notFound("找不到素材包");
-  const files = unzipSync(new Uint8Array(await obj.arrayBuffer()), { filter: (f) => f.name === "PROMPT.md" });
-  return c.json({ prompt: files["PROMPT.md"] ? strFromU8(files["PROMPT.md"]) : "" });
+  return c.json({ prompt: await findInZip(obj.body, "PROMPT.md", 256 * 1024) }, 200, { "Cache-Control": "private, max-age=300" });
 });
 
 records.get("/api/records/:id/report", async (c) => {

@@ -9,7 +9,7 @@ import { claimGuest, createSession, csrfToken, destroySession, ensureGuest, find
 import { emailSender, magicLinkEmail } from "../lib/auth/email";
 import { authorizeUrl, exchangeCode, newOAuthState, type OAuthState } from "../lib/auth/google";
 import { clearCookie, readCookie, writeCookie } from "../lib/auth/cookies";
-import { checkLimit } from "../lib/security/ratelimit";
+import { checkLimit, d1Limit } from "../lib/security/ratelimit";
 import { randomDigits, randomId, randomToken, sha256Hex, signValue, timingSafeEqual, verifySignedValue } from "../lib/security/crypto";
 import { log } from "../lib/security/redact";
 
@@ -40,10 +40,10 @@ auth.get("/api/me", async (c) => {
   return c.json(body);
 });
 
-async function completeLogin(c: Context<AppEnv>, userId: string, method: string): Promise<void> {
+async function completeLogin(c: Context<AppEnv>, userId: string, method: string, opts: { claim: boolean } = { claim: true }): Promise<void> {
   const identity = c.get("identity");
   await createSession(c, userId);
-  if (identity.guestId) {
+  if (opts.claim && identity.guestId) {
     const moved = await claimGuest(c.env, identity.guestId, userId, identity.ipHash);
     if (moved > 0) log("info", "guest.claimed", { userId, moved });
   }
@@ -79,12 +79,15 @@ auth.get("/api/auth/email/verify", async (c) => {
   const token = c.req.query("token") ?? "";
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return c.redirect("/login?error=invalid_link", 302);
   const hash = await sha256Hex(token);
-  const ch = await first<{ id: string; email: string; redirect_to: string | null; expires_at: number; consumed_at: number | null }>(
+  const ch = await first<{ id: string; email: string; guest_id: string | null; redirect_to: string | null; expires_at: number; consumed_at: number | null }>(
     c.env.DB,
-    "SELECT id, email, redirect_to, expires_at, consumed_at FROM auth_challenges WHERE link_hash = ?",
+    "SELECT id, email, guest_id, redirect_to, expires_at, consumed_at FROM auth_challenges WHERE link_hash = ?",
     hash,
   );
   if (!ch || ch.consumed_at || ch.expires_at < now()) return c.redirect("/login?error=expired_link", 302);
+  // Login CSRF guard: a link only signs in the browser that asked for it. Otherwise an attacker could
+  // send their own link and absorb the victim's guest records into the attacker's account.
+  if (!sameBrowser(ch.guest_id, c.get("identity").guestId)) return c.redirect("/login?error=other_browser", 302);
   const res = await c.env.DB.prepare("UPDATE auth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL").bind(now(), ch.id).run();
   if ((res.meta.changes ?? 0) !== 1) return c.redirect("/login?error=expired_link", 302);
   const { user } = await findOrCreateUser(c.env, ch.email);
@@ -92,21 +95,36 @@ auth.get("/api/auth/email/verify", async (c) => {
   return c.redirect(safeRedirect(ch.redirect_to), 302);
 });
 
+/** Both sides must be the same guest (or both absent, e.g. cookies blocked when the link was requested). */
+export function sameBrowser(requestedBy: string | null, current: string | null): boolean {
+  return (requestedBy ?? null) === (current ?? null);
+}
+
 const OtpBody = z.object({ email: z.string().trim().toLowerCase().email().max(200), code: z.string().regex(/^\d{6}$/) });
+
+/** Wrong codes allowed per email per 15 minutes, across all challenges and IPs. */
+export const OTP_EMAIL_BUDGET = { limit: 10, windowMs: 15 * 60_000 };
 
 auth.post("/api/auth/email/otp", async (c) => {
   const { email, code } = await readJson(c, OtpBody);
   if (!(await checkLimit(c, "auth", `otp:${c.get("identity").ipHash ?? "anon"}`))) throw tooMany();
-  const ch = await first<{ id: string; otp_hash: string; attempts: number; redirect_to: string | null }>(
+  const emailKey = `otp-email:${await sha256Hex(email)}`;
+  const ch = await first<{ id: string; otp_hash: string; redirect_to: string | null }>(
     c.env.DB,
-    "SELECT id, otp_hash, attempts, redirect_to FROM auth_challenges WHERE email = ? AND consumed_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
+    "SELECT id, otp_hash, redirect_to FROM auth_challenges WHERE email = ? AND consumed_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
     email,
     now(),
   );
-  if (!ch || ch.attempts >= 5) throw badRequest("驗證碼錯誤或已過期，請重新寄送", "bad_code");
+  if (!ch) throw badRequest("驗證碼錯誤或已過期，請重新寄送", "bad_code");
+  // Count the attempt before comparing, atomically, so parallel guesses can't all slip under the cap.
+  const slot = await c.env.DB.prepare("UPDATE auth_challenges SET attempts = attempts + 1 WHERE id = ? AND attempts < 5 AND consumed_at IS NULL RETURNING attempts").bind(ch.id).first<{ attempts: number }>();
+  if (!slot) throw badRequest("驗證碼錯誤或已過期，請重新寄送", "bad_code");
   const ok = timingSafeEqual(ch.otp_hash, await sha256Hex(`${email}:${code}`));
   if (!ok) {
-    await c.env.DB.prepare("UPDATE auth_challenges SET attempts = attempts + 1 WHERE id = ?").bind(ch.id).run();
+    // per-email budget across challenges and IPs (IPv6 /64 rotation, distributed guessing)
+    if (!(await d1Limit(c.env.DB, emailKey, OTP_EMAIL_BUDGET.limit, OTP_EMAIL_BUDGET.windowMs))) {
+      await c.env.DB.prepare("UPDATE auth_challenges SET attempts = 5 WHERE email = ? AND consumed_at IS NULL").bind(email).run();
+    }
     throw badRequest("驗證碼錯誤或已過期，請重新寄送", "bad_code");
   }
   const res = await c.env.DB.prepare("UPDATE auth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL").bind(now(), ch.id).run();

@@ -60,7 +60,7 @@ export function emailSender(env: Env): EmailSender | null {
 }
 
 export function magicLinkEmail(to: string, link: string, code: string): OutgoingEmail {
-  const text = `你的墨軸登入連結（15 分鐘內有效）：\n${link}\n\n或在登入頁輸入驗證碼：${code}\n\n如果不是你本人要求的，忽略這封信即可。`;
+  const text = `你的墨軸登入連結（15 分鐘內有效）：\n${link}\n\n或在登入頁輸入驗證碼：${code}\n只在 inkspool.app/login 輸入這組驗證碼，墨軸不會在分享頁或其他網站跟你要驗證碼。\n\n如果不是你本人要求的，忽略這封信即可。`;
   const html = `<!doctype html><html lang="zh-Hant"><body style="margin:0;background:#FAF7F2;font-family:-apple-system,'PingFang TC','Microsoft JhengHei',sans-serif;color:#171614">
 <div style="max-width:520px;margin:0 auto;padding:40px 24px">
 <p style="font:600 22px/1.3 Georgia,'Songti TC',serif;margin:0 0 24px">墨軸 Inkspool</p>
@@ -68,6 +68,7 @@ export function magicLinkEmail(to: string, link: string, code: string): Outgoing
 <p style="margin:0 0 28px"><a href="${escapeHtml(link)}" style="display:inline-block;background:#C4401F;color:#fff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">登入墨軸</a></p>
 <p style="margin:0 0 6px;color:#5C574F">也可以在登入頁輸入驗證碼：</p>
 <p style="font:600 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.2em;margin:0 0 28px">${escapeHtml(code)}</p>
+<p style="color:#8A5410;font-size:13px;line-height:1.6;margin:0 0 12px">只在 inkspool.app/login 輸入這組驗證碼。墨軸不會在分享頁或其他網站跟你要驗證碼。</p>
 <p style="color:#5C574F;font-size:13px;line-height:1.6;margin:0">如果不是你本人要求的，忽略這封信即可，帳號不會有任何變動。</p>
 </div></body></html>`;
   return { to, subject: `墨軸登入驗證碼 ${code}`, text, html };

@@ -54,6 +54,8 @@ export const keys = {
   transcript: (id: string) => `records/${id}/transcript.json`,
   report: (id: string) => `records/${id}/report.json`,
   pack: (id: string) => `records/${id}/pack.zip`,
+  /** PROMPT.md stored beside the pack so the record page never has to open the ZIP */
+  packPrompt: (id: string) => `records/${id}/PROMPT.md`,
   og: (id: string) => `records/${id}/og.jpg`,
   asset: (id: string, assetId: string, ext: string) => `assets/${id}/${assetId}.${ext}`,
   hosted: (slug: string, file: "index.html" | "og.jpg") => `hosted/${slug}/${file}`,
@@ -81,15 +83,34 @@ export async function saveSource(env: Env, id: string, source: RecordSource): Pr
   await env.STORAGE.put(keys.source(id), JSON.stringify(source), { httpMetadata: { contentType: "application/json" } });
 }
 
+/** Fetch the used assets from R2 in parallel (batches of 6) and inline them as data URIs. */
 export async function assetDataUris(env: Env, source: RecordSource, onlyIds?: Set<string>): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const [id, a] of Object.entries(source.assets)) {
-    if (onlyIds && !onlyIds.has(id)) continue;
-    const obj = await env.STORAGE.get(a.key);
-    if (!obj) continue;
-    out[id] = dataUri(a.mime, await readAll(obj.body, 12 * 1024 * 1024));
+  const wanted = Object.entries(source.assets).filter(([id]) => !onlyIds || onlyIds.has(id));
+  for (let i = 0; i < wanted.length; i += 6) {
+    await Promise.all(
+      wanted.slice(i, i + 6).map(async ([id, a]) => {
+        const obj = await env.STORAGE.get(a.key);
+        if (obj) out[id] = dataUri(a.mime, await readAll(obj.body, 12 * 1024 * 1024));
+      }),
+    );
   }
   return out;
+}
+
+/** UTF-8 byte length without allocating an encoded copy of a multi-MB string. */
+export function utf8Length(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
 }
 
 export interface BuildOptions {
@@ -118,15 +139,19 @@ export async function buildRecordHtml(env: Env, source: RecordSource, opts: Buil
 export async function writeStandalone(env: Env, id: string, source: RecordSource): Promise<number> {
   const html = await buildRecordHtml(env, source);
   await env.STORAGE.put(keys.html(id), html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
-  return new TextEncoder().encode(html).length;
+  return utf8Length(html);
 }
 
 export function shortUrl(env: Env, slug: string | null): string | null {
   return slug ? new URL(`/s/${slug}`, config(env).appUrl).toString() : null;
 }
 
-export async function recordDto(env: Env, r: RecordRow): Promise<RecordDTO> {
-  const job = r.job_id ? await first<{ audio_deleted_at: number | null }>(env.DB, "SELECT audio_deleted_at FROM jobs WHERE id = ?", r.job_id) : null;
+/**
+ * Rows from list queries carry `audio_deleted_at` via a LEFT JOIN, so the DTO needs no extra query
+ * (the Library used to run one query per record: up to 201 per load).
+ */
+export async function recordDto(env: Env, r: RecordRow & { audio_deleted_at?: number | null }): Promise<RecordDTO> {
+  const job = "audio_deleted_at" in r ? { audio_deleted_at: r.audio_deleted_at ?? null } : r.job_id ? await first<{ audio_deleted_at: number | null }>(env.DB, "SELECT audio_deleted_at FROM jobs WHERE id = ?", r.job_id) : null;
   return {
     id: r.id,
     kind: r.kind,

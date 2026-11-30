@@ -41,7 +41,7 @@
 
   /* Type */
   --font-display: "Fraunces Variable", "LXGW WenKai TC", "Noto Serif TC", "PingFang TC", "Microsoft JhengHei", serif;
-  --font-sans: "Inter Variable", "Inter", "Noto Sans TC Variable", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Inter", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", system-ui, sans-serif;
   /* quotes, empty states, Moku captions */
   --font-hand: "LXGW WenKai TC", "PingFang TC", "Kaiti TC", serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;

@@ -22,7 +22,7 @@ import { ContentError, inlineAssetsForEdit, normaliseEditedArticle } from "../li
 import { createRevision, ensureInitialRevision, restoreRevision, saveContent, type RevisionRow } from "../lib/editor/revisions";
 import { withBridge } from "../lib/editor/bridge";
 import { ClaudeReviser, MockReviser, RevisionError, estimateRevision, type Reviser, type RevisionScope } from "../lib/editor/reviser";
-import { chargeRevision, owedMicros, preflight } from "../lib/editor/billing";
+import { chargeRevision, owedMicros, preflight, releaseReservation } from "../lib/editor/billing";
 import { compactLines } from "../lib/stt/segments";
 import type { Transcript } from "../lib/stt/types";
 
@@ -244,6 +244,7 @@ editor.post("/api/records/:id/chat", async (c) => {
     .run();
 
   const fail = async (message: string, status: 402 | 422 | 503 = 422) => {
+    await releaseReservation(c.env, owner, funding);
     await c.env.DB.prepare("INSERT INTO record_chat_messages (id, record_id, role, scope, target_block_id, content, status, created_at) VALUES (?, ?, 'assistant', ?, ?, ?, 'failed', ?)")
       .bind(randomId("msg"), row.id, body.scope, body.targetBlockId ?? null, message, now())
       .run();
@@ -255,6 +256,7 @@ editor.post("/api/records/:id/chat", async (c) => {
     result = await rev.revise({ scope: body.scope, instruction: body.instruction, article: source.article, targetBlockId: body.targetBlockId ?? null, selectedText: body.selectedText ?? null, transcript, history, model: cfg.claudeModel, title: source.title });
   } catch (e) {
     if (e instanceof RevisionError) return fail(e.message);
+    await releaseReservation(c.env, owner, funding);
     throw e;
   }
 
@@ -265,6 +267,7 @@ editor.post("/api/records/:id/chat", async (c) => {
     article = normaliseEditedArticle(patched, new Set(Object.keys(source.assets)));
   } catch (e) {
     if (e instanceof PatchError || e instanceof ContentError) return fail(`AI 的修改無法套用：${e.message}`);
+    await releaseReservation(c.env, owner, funding);
     throw e;
   }
 

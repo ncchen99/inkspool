@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 7 complete. Waiting on the user for Anthropic, Gemini and Stripe keys
-- **Overall Status**: Phase 1–6 complete; Phase 1–7 complete; live at https://inkspool.app (payments and Claude off until keys are added)
+- **Current Phase**: Phase 8 complete (code + tests); Phase 9 in progress
+- **Overall Status**: Phase 1–8 complete; live at https://inkspool.app (Phase 8 deploy goes out with Phase 9 §4)
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -16,6 +16,9 @@
 - [x] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
 - [x] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 - [x] **Phase 7**: Brand & UX Overhaul (Design Review Subagent + web references, Cute Mascot via ChatGPT in Chrome, `zh-tw-writing` copy tightening + SVG storytelling + hero animation, zero periods on headings, full `zh-TW`/`en` bilingual i18n, PM real PDF/PPTX/feature audit in `docs/PM_AUDIT_REPORT.md`) + `inkspool.app` Domain, Email Service, API Keys & Live Deploy (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
+- [x] **Phase 8**: Mascot Mouth Fix (Moku v2.1 — committed `c4f850b`), MIT License, Web Analytics CSP Allowlist & Deep Performance/Security Audit (`docs/PHASE8_MASCOT_AND_PERF_SEC_SPEC.md`)
+- [ ] **Phase 9**: Record/Editor UI Distillation (2nd-Reviewer critique, icon-only secondary controls, calm chrome), Craft Tier (`樸素一點` / `精緻一點`), Gemini-Prose + Claude-Design Hybrid Pipeline & Live Chrome API Keys + E2E (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
+- [ ] **Phase 10**: A/B Quality Benchmark (Same real recording `10月16日 下午1-25.m4a`: Local `recording-to-notes-page` Skill vs. Live Inkspool Platform → 6-dimension rubric comparison + PM 2nd-Reviewer screenshot review → prompt/design optimization loop; personal outputs gitignored in `benchmarks/`, see `docs/PHASE10_AB_QUALITY_BENCHMARK_PLAN.md`)
 
 ## Phase 1 deliverables (done)
 | File | What |
@@ -109,6 +112,16 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 8 deliverables (done) — see `docs/PERF_AND_SEC_AUDIT_R2.md`
+| Item | Result |
+|---|---|
+| Moku v2.1 | Snout that read as an O mouth → button nose + a mouth per state; props moved onto the scarf; favicon, icons, OG regenerated and visually checked |
+| Audits | Dedicated performance and security subagents (read-only, with benchmarks/probes) |
+| Performance | ZIP backpressure (200 MB → 5 MB buffered), Claude image budget (~144 MB → ≤ 24 MB base64), PROMPT.md beside the pack, PDF text cap, browser DSP at 16 kHz mono in place (10 min: 541 → 323 ms, 293 → 73 MB), long-segment aligner fix, Library N+1 → 1 query, SSE ~1,200 → ~300 reads, 304s on hosted content, parallel asset fetch, route + locale code splitting (initial JS 114.7 → 87.0 KB gz), CJK font CSS 148.5 → 104 KB gz |
+| Security | H1 login CSRF guest takeover, H2 forged audio duration, H3 OTP race + per-email budget + IPv6 /64 keys, M1 unguessable slugs + `RL_SHARE`, M2 share wrapper with sandboxed frame, L1 slug race, L2 PPTX XML budget, L3 sanitizer mXSS/CSS/href, L4 owed reservation, L5 draft guard, redaction patterns; `npm audit` 0 |
+| Also | MIT `LICENSE`, Cloudflare Web Analytics allowed on the app CSP only |
+| Tests | 173 Vitest (new: `perf-r2`, `security-r2` unit + integration), 11 Playwright E2E |
 
 ## Phase 7 progress (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
 | § | Status | What shipped |

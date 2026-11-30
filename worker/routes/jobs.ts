@@ -110,8 +110,10 @@ function uploadDto(u: UploadRow): UploadDTO {
 }
 
 export async function jobDto(env: Env, job: JobRow): Promise<JobDTO> {
-  const uploads = await all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status != 'aborted' ORDER BY kind, position, created_at", job.id);
-  const events = await all<{ stage: string; message: string; created_at: number }>(env.DB, "SELECT stage, message, created_at FROM job_events WHERE job_id = ? ORDER BY created_at, rowid", job.id);
+  const [uploads, events] = await Promise.all([
+    all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status != 'aborted' ORDER BY kind, position, created_at", job.id),
+    all<{ stage: string; message: string; created_at: number }>(env.DB, "SELECT stage, message, created_at FROM job_events WHERE job_id = ? ORDER BY created_at, rowid", job.id),
+  ]);
   return {
     id: job.id,
     mode: job.mode,
@@ -198,6 +200,9 @@ jobs.get("/api/jobs", async (c) => {
   return c.json({ jobs: await Promise.all(rows.map((r) => jobDto(c.env, r))) });
 });
 
+export const SSE_TICK_MS = 2000;
+export const SSE_FINGERPRINT_SQL = "SELECT status, progress, updated_at, stage_detail, (SELECT COUNT(*) FROM job_events WHERE job_id = ?) AS ev FROM jobs WHERE id = ?";
+
 /** Server-sent events: pushes the job DTO whenever it changes, until a terminal state. */
 jobs.get("/api/jobs/:id/events", async (c) => {
   const owner = requireOwner(c);
@@ -207,18 +212,28 @@ jobs.get("/api/jobs/:id/events", async (c) => {
   let closed = false;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      // Each tick reads one small fingerprint row; the full DTO (3 queries) is built only when it
+      // changes. 10 min at 2 s ≈ 300 cheap reads, well under D1's per-invocation query limit
+      // (the old loop ran ~3 full queries every 1.5 s, ~1,200 per connection).
+      let lastPrint = "";
       let last = "";
       const started = Date.now();
       while (!closed && Date.now() - started < 10 * 60_000) {
-        const row = await first<JobRow>(env.DB, "SELECT * FROM jobs WHERE id = ?", job.id);
-        if (!row) break;
-        const dto = JSON.stringify(await jobDto(env, row));
-        if (dto !== last) {
-          controller.enqueue(enc.encode(`event: job\ndata: ${dto}\n\n`));
-          last = dto;
+        const fp = await first<{ status: string; progress: number; updated_at: number; stage_detail: string | null; ev: number }>(env.DB, SSE_FINGERPRINT_SQL, job.id, job.id);
+        if (!fp) break;
+        const print = `${fp.status}|${fp.progress}|${fp.updated_at}|${fp.stage_detail ?? ""}|${fp.ev}`;
+        if (print !== lastPrint) {
+          lastPrint = print;
+          const row = await first<JobRow>(env.DB, "SELECT * FROM jobs WHERE id = ?", job.id);
+          if (!row) break;
+          const dto = JSON.stringify(await jobDto(env, row));
+          if (dto !== last) {
+            controller.enqueue(enc.encode(`event: job\ndata: ${dto}\n\n`));
+            last = dto;
+          }
         } else controller.enqueue(enc.encode(`: ping\n\n`));
-        if (TERMINAL.includes(row.status)) break;
-        await new Promise((r) => setTimeout(r, 1500));
+        if (TERMINAL.includes(fp.status as JobRow["status"])) break;
+        await new Promise((r) => setTimeout(r, SSE_TICK_MS));
       }
       controller.close();
     },
@@ -415,6 +430,7 @@ jobs.post("/api/uploads/:uploadId/complete", async (c) => {
   const { upload, job } = await ownedUpload(c, c.req.param("uploadId"));
   const { parts } = await readJson(c, CompleteBody, 256 * 1024);
   if (upload.status !== "uploading" || !upload.r2_upload_id) throw conflict("這個上傳已經結束");
+  if (job.status !== "draft") throw conflict("這份工作已經開始，不能再加檔案", "job_started");
   const sorted = [...parts].sort((a, b) => a.n - b.n);
   if (sorted.length !== upload.part_count || sorted.some((p, i) => p.n !== i + 1)) throw badRequest("分段不完整", "parts_incomplete");
   const s3 = s3Config(c.env);

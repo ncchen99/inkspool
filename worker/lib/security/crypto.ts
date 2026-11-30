@@ -106,7 +106,20 @@ export async function verifyUrlParams(secret: string, path: string, exp: string 
   return timingSafeEqual(await hmacB64(secret, `url:${path}:${exp}`), sig);
 }
 
+/**
+ * IPv6 clients usually control a whole /64, so rate limits keyed on the full address are trivially
+ * bypassed by rotating the interface id. Key IPv6 by its /64 prefix; IPv4 stays per address.
+ */
+export function ipSubject(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const full = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return `${full.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "") || "0").join(":")}::/64`;
+}
+
 export async function hashIp(secret: string, ip: string | null | undefined): Promise<string | null> {
   if (!ip) return null;
-  return (await hmacHex(secret, `ip:${ip}`)).slice(0, 24);
+  return (await hmacHex(secret, `ip:${ipSubject(ip)}`)).slice(0, 24);
 }

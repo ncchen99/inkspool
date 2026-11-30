@@ -45,7 +45,13 @@ export function previewDuration(file: File): Promise<number | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const a = new Audio();
+    let settled = false;
     const done = (v: number | null) => {
+      if (settled) return;
+      settled = true;
+      // stop the element from buffering the file and free the blob URL
+      a.removeAttribute("src");
+      a.load();
       URL.revokeObjectURL(url);
       resolve(v);
     };

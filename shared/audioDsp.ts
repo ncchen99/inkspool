@@ -195,8 +195,12 @@ export function removeDc(x: Float32Array): Float32Array {
 
 // ───────────────────────────── format ─────────────────────────────
 
-export function downmix(channels: Float32Array[]): Float32Array {
-  if (channels.length === 1) return Float32Array.from(channels[0]!);
+/**
+ * Average channels into mono. With `inPlace`, a single channel is returned as-is (the caller owns it,
+ * e.g. a buffer transferred to the worker) instead of being copied.
+ */
+export function downmix(channels: Float32Array[], inPlace = false): Float32Array {
+  if (channels.length === 1) return inPlace ? channels[0]! : Float32Array.from(channels[0]!);
   const n = Math.min(...channels.map((c) => c.length));
   const out = new Float32Array(n);
   const k = 1 / channels.length;
@@ -438,9 +442,9 @@ export interface EnhanceResult {
   after: Diagnostics;
 }
 
-export function enhanceSpeech(channels: Float32Array[], sampleRate: number, opts: Partial<EnhanceOptions> = {}): EnhanceResult {
+export function enhanceSpeech(channels: Float32Array[], sampleRate: number, opts: Partial<EnhanceOptions> & { inPlace?: boolean } = {}): EnhanceResult {
   const o = { ...DEFAULT_ENHANCE, ...opts };
-  let x = downmix(channels);
+  let x = downmix(channels, opts.inPlace ?? false);
   const before = quickDiagnose(x, sampleRate);
   // anti-alias, then work at 16 kHz (cheap, and what the STT engines want)
   applyBiquad(x, biquad("lowpass", o.lowPassHz, sampleRate, Math.SQRT1_2));

@@ -16,7 +16,33 @@ const ascii = (b: Uint8Array, i: number, n: number) => String.fromCharCode(...b.
 const u64be = (b: Uint8Array, i: number) => u32be(b, i) * 2 ** 32 + u32be(b, i + 4);
 const u64le = (b: Uint8Array, i: number) => u32le(b, i) + u32le(b, i + 4) * 2 ** 32;
 
+/**
+ * Highest plausible bitrate per container (bits/s). A header claiming a shorter duration than
+ * size ÷ ceiling is forged or broken: e.g. a 1 GB WAV with byteRate 0xFFFFFFF0 claiming 233 ms.
+ * Lossless ceilings cover 96 kHz / 24-bit stereo; lossy ones cover 640 kbps.
+ */
+export const MAX_BITRATE: Partial<Record<DetectedType, number>> = {
+  "audio/wav": 4_700_000,
+  "audio/flac": 4_700_000,
+  "audio/mp4": 640_000,
+  "audio/ogg": 640_000,
+  "audio/webm": 640_000,
+  "audio/mpeg": 640_000,
+};
+
+/** Never quote less than the file could physically hold at the format's maximum bitrate. */
+export function plausibleDurationMs(type: DetectedType, size: number, claimedMs: number | null): number | null {
+  if (claimedMs == null) return null;
+  const ceiling = MAX_BITRATE[type] ?? 640_000;
+  const floorMs = Math.ceil(((size * 8) / ceiling) * 1000);
+  return Math.max(claimedMs, floorMs);
+}
+
 export async function audioDurationMs(type: DetectedType, size: number, read: RangeReader): Promise<number | null> {
+  return plausibleDurationMs(type, size, await rawAudioDurationMs(type, size, read));
+}
+
+async function rawAudioDurationMs(type: DetectedType, size: number, read: RangeReader): Promise<number | null> {
   try {
     switch (type) {
       case "audio/wav":
@@ -50,7 +76,15 @@ export function wavDuration(b: Uint8Array, size: number): number | null {
   while (i + 8 <= b.length) {
     const id = ascii(b, i, 4);
     const len = u32le(b, i + 4);
-    if (id === "fmt ") byteRate = u32le(b, i + 16);
+    if (id === "fmt ") {
+      byteRate = u32le(b, i + 16);
+      const channels = u16le(b, i + 10);
+      const sampleRate = u32le(b, i + 12);
+      const bits = u16le(b, i + 22);
+      // PCM headers must agree with themselves; a forged byteRate is rejected (quote falls back to size)
+      const format = u16le(b, i + 8);
+      if ((format === 1 || format === 3) && bits && channels && sampleRate && byteRate !== (sampleRate * channels * bits) / 8) return null;
+    }
     if (id === "data") {
       if (!byteRate) return null;
       const dataLen = len === 0xffffffff || len === 0 || i + 8 + len > size ? size - (i + 8) : len;

@@ -505,7 +505,8 @@
       "expired_link": "That sign-in link expired or was already used. Send a new one.",
       "google_state": "Google sign-in timed out. Please try again.",
       "google_failed": "Google sign-in failed. Try again or use email.",
-      "google_unavailable": "Google sign-in isn’t available yet."
+      "google_unavailable": "Google sign-in isn’t available yet.",
+      "other_browser": "Open this sign-in link in the browser that requested it. To sign in here, send a new link or type the code from the email"
     }
   },
   "notFound": {
@@ -585,6 +586,7 @@
     "generation_failed": "The typesetting service failed. Nothing was charged, please try again",
     "config": "The service is not fully configured. Nothing was charged",
     "audio_missing": "The uploaded audio is missing. Please upload it again; nothing was charged",
-    "internal": "Something went wrong. Nothing was charged"
+    "internal": "Something went wrong. Nothing was charged",
+    "duration_mismatch": "The audio is much longer than its file header says, so processing stopped. Nothing was charged"
   }
 }

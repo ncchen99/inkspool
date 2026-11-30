@@ -24,9 +24,17 @@ export async function slugAvailable(env: Env, slug: string, recordId?: string): 
   return !row || row.record_id === recordId;
 }
 
+/** Random part of suggested slugs: 10 chars of [a-z2-9] = 50 bits, so unlisted links can't be enumerated. */
+export const SLUG_SUFFIX_LENGTH = 10;
+
+/**
+ * Suggested share slugs always end in an unguessable suffix (`Book-Club-1126-k3m9x2q7ha`). Readable
+ * prefixes like `Record-1126` alone were enumerable (~366 guesses per year of unlisted records).
+ * People who want a vanity slug can still type one.
+ */
 export async function uniqueSuggestedSlug(env: Env, title: string, at: Date): Promise<string> {
-  let slug = suggestSlug(title, at);
-  for (let i = 0; i < 6 && !(await slugAvailable(env, slug)); i++) slug = suggestSlug(title, at, randomId("", 4));
+  let slug = suggestSlug(title, at, randomId("", SLUG_SUFFIX_LENGTH));
+  for (let i = 0; i < 6 && !(await slugAvailable(env, slug)); i++) slug = suggestSlug(title, at, randomId("", SLUG_SUFFIX_LENGTH));
   return slug;
 }
 
@@ -66,21 +74,33 @@ export async function hostRecord(env: Env, record: RecordRow, opts: HostOptions)
   const html = await buildRecordHtml(env, source, { canonicalUrl: url, ogImageUrl, noindex: opts.visibility !== "public" });
 
   const old = record.hosted_slug && record.hosted_slug !== slug ? record.hosted_slug : null;
+  const t = now();
+  const title = cleanText(record.title, 120);
+  const description = cleanText(record.summary || source.description, 200);
+  // Claim the slug in D1 (the source of truth) BEFORE touching R2/KV. The upsert only updates a row
+  // this record already owns, so two owners racing for one new slug can't overwrite each other.
+  let claimed: number;
+  try {
+    const res = await env.DB.prepare(
+      `INSERT INTO short_links (slug, slug_lower, record_id, owner_type, owner_id, visibility, title, description, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(slug) DO UPDATE SET visibility = excluded.visibility, title = excluded.title, description = excluded.description, updated_at = excluded.updated_at
+       WHERE short_links.record_id = excluded.record_id`,
+    )
+      .bind(slug, slug.toLowerCase(), record.id, record.owner_type, record.owner_id, opts.visibility, title, description, t, t)
+      .run();
+    claimed = res.meta.changes ?? 0;
+  } catch {
+    claimed = 0; // slug_lower uniqueness: a case variant belongs to someone else
+  }
+  if (claimed !== 1) throw conflict("這個短網址已經有人用了，換一個試試", "slug_taken");
   await env.STORAGE.put(keys.hosted(slug, "index.html"), html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
   if (ogKey) {
     const og = await env.STORAGE.get(ogKey);
     if (og) await env.STORAGE.put(keys.hosted(slug, "og.jpg"), og.body, { httpMetadata: { contentType: "image/jpeg" } });
   }
-  const t = now();
-  const title = cleanText(record.title, 120);
-  const description = cleanText(record.summary || source.description, 200);
   await env.DB.batch([
     ...(old ? [env.DB.prepare("DELETE FROM short_links WHERE slug_lower = ?").bind(old.toLowerCase())] : []),
-    env.DB.prepare(
-      `INSERT INTO short_links (slug, slug_lower, record_id, owner_type, owner_id, visibility, title, description, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(slug) DO UPDATE SET visibility = excluded.visibility, title = excluded.title, description = excluded.description, updated_at = excluded.updated_at`,
-    ).bind(slug, slug.toLowerCase(), record.id, record.owner_type, record.owner_id, opts.visibility, title, description, t, t),
     env.DB.prepare("UPDATE records SET hosted_slug = ?, visibility = ?, og_r2_key = ?, updated_at = ? WHERE id = ?").bind(slug, opts.visibility as Visibility, ogKey ?? null, t, record.id),
     auditStmt(env.DB, { actorType: opts.actor.type, actorId: opts.actor.id, action: "record.hosted", targetType: "record", targetId: record.id, meta: { slug, visibility: opts.visibility } }),
   ]);

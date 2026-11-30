@@ -32,7 +32,8 @@ export async function putStreamMultipart(
       upload = await bucket.createMultipartUpload(key, options);
     }
     if (filled > 0 || parts.length === 0) {
-      parts.push(await upload.uploadPart(parts.length + 1, buffer.slice(0, filled)));
+      // the buffer is replaced right below, so a view is enough (no 10 MB copy per part)
+      parts.push(await upload.uploadPart(parts.length + 1, buffer.subarray(0, filled)));
     }
     buffer = new Uint8Array(R2_PART_BYTES);
     filled = 0;

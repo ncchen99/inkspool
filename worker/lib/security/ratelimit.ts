@@ -2,12 +2,13 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../../app";
 import { tooMany } from "../http";
 
-export type Bucket = "api" | "ip" | "auth" | "upload";
+export type Bucket = "api" | "ip" | "auth" | "upload" | "share";
 const FALLBACK: Record<Bucket, { limit: number; windowMs: number }> = {
   api: { limit: 240, windowMs: 60_000 },
   ip: { limit: 1200, windowMs: 60_000 },
   auth: { limit: 8, windowMs: 60_000 },
   upload: { limit: 600, windowMs: 60_000 },
+  share: { limit: 60, windowMs: 60_000 },
 };
 
 /** D1 fixed-window counter used when the Workers Rate Limiting binding is unavailable. */
@@ -26,7 +27,7 @@ export async function d1Limit(db: D1Database, key: string, limit: number, window
 }
 
 export async function checkLimit(c: Context<AppEnv>, bucket: Bucket, subject: string): Promise<boolean> {
-  const binding = bucket === "auth" ? c.env.RL_AUTH : bucket === "upload" ? c.env.RL_UPLOAD : bucket === "ip" ? c.env.RL_IP : c.env.RL_API;
+  const binding = bucket === "auth" ? c.env.RL_AUTH : bucket === "upload" ? c.env.RL_UPLOAD : bucket === "ip" ? c.env.RL_IP : bucket === "share" ? c.env.RL_SHARE : c.env.RL_API;
   const key = `${bucket}:${subject}`;
   if (binding) {
     try {
@@ -51,6 +52,15 @@ export function rateLimit(bucket: Bucket): MiddlewareHandler<AppEnv> {
     if (identity && !(await checkLimit(c, bucket, identity))) throw tooMany();
     if (id.ipHash && !(await checkLimit(c, "ip", id.ipHash))) throw tooMany();
     if (!identity && !id.ipHash && !(await checkLimit(c, bucket, "anon"))) throw tooMany();
+    await next();
+  };
+}
+
+/** Per-IP limit for share-link lookups (`/s/*`, slug checks): stops slug enumeration. */
+export function shareLimit(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const ip = c.get("identity").ipHash ?? "anon";
+    if (!(await checkLimit(c, "share", ip))) return c.text("Too many requests", 429, { "Retry-After": "60", "Cache-Control": "no-store" });
     await next();
   };
 }
