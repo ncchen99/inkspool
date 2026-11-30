@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SonioxProvider } from "../../worker/lib/stt/soniox";
-import { GeminiProvider, parseGeminiSegments, windowPrompt } from "../../worker/lib/stt/gemini";
+import { GeminiProvider, parseGeminiSegments, thinkingOff, windowPrompt } from "../../worker/lib/stt/gemini";
 import { DeepgramProvider } from "../../worker/lib/stt/deepgram";
 import { MockSTTProvider } from "../../worker/lib/stt/mock";
 import { compactLines, mergeTranscripts, parseSpeakerMap, parseTerms, parseTimestamp, formatTimestamp } from "../../worker/lib/stt/segments";
@@ -99,7 +99,8 @@ describe("GeminiProvider", () => {
     expect(await p.poll(h)).toEqual({ state: "ready" });
     const t = await p.collect(h, src(), opts);
     const gen = JSON.parse(stub.calls.find((c) => c.url.endsWith(":generateContent"))!.body!);
-    expect(gen.generationConfig).toMatchObject({ responseMimeType: "application/json", temperature: 0, thinkingConfig: { thinkingBudget: 0 } });
+    expect(gen.generationConfig).toMatchObject({ responseMimeType: "application/json", temperature: 0 });
+    expect(gen.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 }); // 2.5-flash in this test
     expect(gen.contents[0].parts[0].file_data.file_uri).toContain("files/f1");
     expect(t.segments).toEqual([{ startMs: 0, endMs: 1000, speaker: "A", text: "網路影片" }]);
     expect(t.usage).toMatchObject({ kind: "gemini", audioTokens: 32, textTokens: 900, outputTokens: 40 });
@@ -168,5 +169,13 @@ describe("mock providers & segment helpers", () => {
     expect(formatTimestamp(3_723_999)).toBe("1:02:03");
     const lines = compactLines([{ startMs: 0, endMs: 1, speaker: "1", text: "我們開始。" }, { startMs: 1, endMs: 2, speaker: "2", text: "嗯。" }, { startMs: 2, endMs: 3, speaker: "1", text: "第一件事。" }], new Map([["1", "方方"]]));
     expect(lines).toBe("[0:00:00]方方：我們開始。第一件事。");
+  });
+});
+
+describe("Gemini thinking config", () => {
+  it("uses thinkingBudget 0 only on 2.x; 3.x models reject it and take thinkingLevel", () => {
+    expect(thinkingOff("gemini-2.5-flash")).toEqual({ thinkingBudget: 0 });
+    expect(thinkingOff("gemini-3.5-flash-lite")).toEqual({ thinkingLevel: "minimal" });
+    expect(thinkingOff("gemini-3.8-flash")).toEqual({ thinkingLevel: "low" });
   });
 });

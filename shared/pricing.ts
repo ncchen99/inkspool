@@ -244,8 +244,9 @@ export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, ma
   const e = INPUT_ESTIMATE;
   let tokens = e.systemPrompt;
   if (manuscriptTokens != null) {
-    // hybrid: Claude designs from Gemini's manuscript instead of reading both transcripts
-    tokens += manuscriptTokens + e.reportBase;
+    // hybrid: Claude designs from Gemini's manuscript, with the primary transcript as an editing
+    // reference (restore dropped details, check facts) instead of reading both transcripts
+    tokens += manuscriptTokens + e.reportBase + minutes * e.primaryPerMinute;
   } else {
     tokens += minutes * e.primaryPerMinute;
     if (input.secondary !== "none" && input.mode !== "transcript") {

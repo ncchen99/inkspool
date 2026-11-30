@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { quote, finalize, outputEstimateFor, maxTokensFor, usesWriter, type QuoteInput } from "../../shared/pricing";
-import { GeminiManuscriptWriter, MockManuscriptWriter, WriterError, WRITER_SYSTEM, buildDesignUserText, buildWriterUserText, craftInstruction } from "../../worker/lib/generation/hybrid";
+import { GeminiManuscriptWriter, MockManuscriptWriter, WriterError, WRITER_SYSTEM, buildDesignUserText, buildWriterUserText, craftInstruction, stripInventory, targetChars } from "../../worker/lib/generation/hybrid";
 import { buildEditorialContent } from "../../worker/lib/generation/claude";
 import { config } from "../../worker/env";
 import { reconcile } from "../../worker/lib/crossref/reconcile";
@@ -81,7 +81,10 @@ describe("hybrid prompts", () => {
     const design = buildDesignUserText({ ...i, manuscript: "# 標題\n方方說三月十五號上線" }, "# 版型");
     expect(design).toContain("<manuscript>");
     expect(design).toContain("忠實保留撰稿人的句子");
-    expect(design).not.toContain("<transcript>");
+    // the primary transcript rides along as a reference for restoring details, never the secondary
+    expect(design).toContain("<transcript>");
+    expect(design).toContain("核對用");
+    expect(design.match(/<\/transcript>/g)).toHaveLength(1);
     expect(design).toContain(craftInstruction("clean"));
     const blocks = buildEditorialContent({ ...i, manuscript: "# 標題" });
     expect((blocks[0] as { text: string }).text).toContain("<manuscript>");
@@ -106,7 +109,7 @@ describe("GeminiManuscriptWriter", () => {
   });
   it("fails cleanly (so the pipeline falls back to Claude-only)", async () => {
     const stub = fetchStub([[/generateContent/, () => new Response("nope", { status: 500 })]]);
-    await expect(new GeminiManuscriptWriter("k", "gemini-2.5-flash", stub.fetch as typeof fetch).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
+    await expect(new GeminiManuscriptWriter("k", "gemini-2.5-flash", stub.fetch as typeof fetch, 1000, []).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
   });
   it("falls back to the next model when the preferred one is overloaded or retired", async () => {
     let n = 0;
@@ -115,13 +118,33 @@ describe("GeminiManuscriptWriter", () => {
       if (req.url.includes("gemini-3.8-flash")) return new Response("busy", { status: 503 });
       return json({ candidates: [{ content: { parts: [{ text: "# 稿" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
     }]]);
-    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch).write(await genInput(), 8_000);
+    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch, 1000, []).write(await genInput(), 8_000);
     expect(n).toBe(2);
     expect(m.usage.model).toBe("gemini-3.5-flash-lite"); // billed at the model that actually wrote
     // a non-retryable failure (bad request) doesn't burn through the chain
     const bad = fetchStub([[/generateContent/, () => new Response("bad", { status: 400 })]]);
-    await expect(new GeminiManuscriptWriter("k", ["a", "b"], bad.fetch as typeof fetch).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
+    await expect(new GeminiManuscriptWriter("k", ["a", "b"], bad.fetch as typeof fetch, 1000, []).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
     expect(bad.calls).toHaveLength(1);
+  });
+  it("retries an overloaded model after a short wait before falling back", async () => {
+    let n = 0;
+    const stub = fetchStub([[/generateContent/, () => {
+      n++;
+      if (n === 1) return new Response("busy", { status: 503 });
+      return json({ candidates: [{ content: { parts: [{ text: "# 稿" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
+    }]]);
+    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch, 1000, [1]).write(await genInput(), 8_000);
+    expect(n).toBe(2);
+    expect(m.usage.model).toBe("gemini-3.8-flash"); // same model, second attempt
+  });
+  it("strips the writer's coverage checklist and asks for a length floor", async () => {
+    expect(stripInventory("<inventory>\n- 0:01 老師 撲克牌\n</inventory>\n# 標題\n內容")).toBe("# 標題\n內容");
+    expect(stripInventory("<inventory>\n- 0:01 沒收尾\n# 標題\n內容")).toBe("# 標題\n內容");
+    const input = await genInput();
+    expect(targetChars({ ...input, primary: { ...input.primary, durationMs: 19 * 60_000 } })).toBe(3_400);
+    expect(targetChars({ ...input, primary: { ...input.primary, durationMs: 60_000 } })).toBe(1_800); // floor
+    expect(buildWriterUserText(input)).toMatch(/正文長度：約 \d+ 字以上/);
+    expect(WRITER_SYSTEM).toContain("<inventory>");
   });
   it("the mock writer is deterministic and reports usage", async () => {
     const m = await new MockManuscriptWriter().write(await genInput());

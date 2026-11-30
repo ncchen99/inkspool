@@ -43,6 +43,15 @@ export const GEMINI_SCHEMA = {
   required: ["segments"],
 };
 
+/**
+ * Least thinking a model accepts. Gemini 2.x takes `thinkingBudget: 0`; Gemini 3.x rejects it with a
+ * bare 400 "invalid argument" and wants `thinkingLevel` (Flash-Lite supports "minimal", Flash "low").
+ */
+export function thinkingOff(model: string): { thinkingBudget: number } | { thinkingLevel: "minimal" | "low" } {
+  if (/^gemini-2\./.test(model)) return { thinkingBudget: 0 };
+  return /lite/.test(model) ? { thinkingLevel: "minimal" } : { thinkingLevel: "low" };
+}
+
 export function windowPrompt(startMs: number, endMs: number, opts: TranscribeOptions): string {
   const lines = [
     `請逐字轉錄這段錄音裡從 ${formatTimestamp(startMs)} 到 ${formatTimestamp(endMs)} 的內容，範圍外的部分不要寫。`,
@@ -136,7 +145,7 @@ export class GeminiProvider implements STTProvider {
             maxOutputTokens: 65_536,
             responseMimeType: "application/json",
             responseSchema: GEMINI_SCHEMA,
-            thinkingConfig: { thinkingBudget: 0 },
+            thinkingConfig: thinkingOff(this.model),
           },
         }),
       });

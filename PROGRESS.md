@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 9B complete; Phase 10 (A/B benchmark) in progress
-- **Overall Status**: Phase 1–9B complete; live at https://inkspool.app
+- **Current Phase**: Phase 10 complete (A/B benchmark + fixes)
+- **Overall Status**: Phase 1–10 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -19,7 +19,7 @@
 - [x] **Phase 8**: Mascot Mouth Fix (Moku v2.1 — committed `c4f850b`), MIT License, Web Analytics CSP Allowlist & Deep Performance/Security Audit (`docs/PHASE8_MASCOT_AND_PERF_SEC_SPEC.md`)
 - [x] **Phase 9**: Record/Editor UI Distillation (2nd-Reviewer critique, icon-only secondary controls, calm chrome), Craft Tier (`樸素一點` / `精緻一點`), Gemini-Prose + Claude-Design Hybrid Pipeline & Live Chrome API Keys + E2E (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
 - [x] **Phase 9B**: Pay-after-preview gate (one unpaid preview per owner, ≤30 min, 1/IP/24h, 402 on every gated route, server-side truncated view), divider-free file list, single View↔Edit toggle + quiet 分享 + floating ✦ AI 修改, 看成品範例 sample record, copy diet (`docs/PHASE9B_PAY_AFTER_PREVIEW_AND_UI_REFINEMENTS.md`)
-- [ ] **Phase 10**: A/B Quality Benchmark (Same real recording `10月16日 下午1-25.m4a`: Local `recording-to-notes-page` Skill vs. Live Inkspool Platform → 6-dimension rubric comparison + PM 2nd-Reviewer screenshot review → prompt/design optimization loop; personal outputs gitignored in `benchmarks/`, see `docs/PHASE10_AB_QUALITY_BENCHMARK_PLAN.md`)
+- [x] **Phase 10**: A/B Quality Benchmark (Same real recording `10月16日 下午1-25.m4a`: Local `recording-to-notes-page` Skill vs. Live Inkspool Platform → 6-dimension rubric comparison + PM 2nd-Reviewer screenshot review → prompt/design optimization loop; personal outputs gitignored in `benchmarks/`, see `docs/PHASE10_AB_QUALITY_BENCHMARK_PLAN.md`)
 
 ## Phase 1 deliverables (done)
 | File | What |
@@ -114,6 +114,14 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 10 deliverables (done) — see `docs/AB_BENCHMARK_REPORT.md`
+Same real recording through the local skill (A) and the live pipeline (B, then B2/B3/B4), outputs and side-by-side 1440/375 screenshots in gitignored `benchmarks/2026-11-30/`. Rubric: prose 2 → 4, structure 3 → 4, honesty 2 → 5 after fixes; visuals already ahead of the baseline. Shipped:
+- **Bug**: Gemini secondary STT sent `thinkingBudget: 0`, which Gemini 3.x rejects (400), so every live job ran Soniox-only → `thinkingOff(model)`
+- Writer retries an overloaded model (429/503) after 3 s / 10 s before falling back
+- Writer prompt: `<inventory>` coverage checklist (stripped before design), length floor `targetChars`, no outside-knowledge corrections, role names for unnamed speakers, ideas count as progress, more banned AI-tell phrases
+- Design stage gets the primary transcript as an editing reference (quote input estimate updated) with a narrow brief: restore dropped details, drop unsourced facts, rename speakers by role, de-AI phrasing
+- Open: hybrid now costs ~85% of Claude-only on this recording while `gemini-3.8-flash` is overloaded; enable Gemini billing
+
 ## Phase 9B deliverables (done) — 204 Vitest · 12 Playwright E2E · typecheck · lint · build · npm audit 0 · secret scan clean
 | § | What shipped |
 |---|---|
@@ -192,6 +200,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-01 00:40`: Phase 10 complete — A/B benchmark, Gemini STT fix, writer/design prompt improvements.
 - `2026-11-30 23:59`: Phase 9B complete — pay-after-preview, UI refinements, sample record, copy diet; migration 0005.
 - `2026-11-30 00:10`: Phase 6 complete — inkspool-* D1/R2/KV provisioned and migrated, dry-run deploy verified, README + DEPLOY_CHECKLIST + deploy script.
 - `2026-11-29 23:45`: Phase 5 complete — audit fixes, full suite green, live Soniox smoke test.
