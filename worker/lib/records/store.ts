@@ -46,6 +46,8 @@ export interface RecordRow {
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+  /** 'unpaid' for generate-then-pay previews (migration 0005) */
+  payment_status?: "unpaid" | "paid";
 }
 
 export const keys = {
@@ -169,6 +171,7 @@ export async function recordDto(env: Env, r: RecordRow & { audio_deleted_at?: nu
     jobId: r.job_id,
     audioDeletedAt: job?.audio_deleted_at ?? null,
     hasOg: !!r.og_r2_key,
+    paymentStatus: r.payment_status === "unpaid" ? "unpaid" : "paid",
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

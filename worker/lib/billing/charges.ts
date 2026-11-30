@@ -159,9 +159,17 @@ interface PaymentRow {
  * Checkout: refund what was paid above the exact cost (but not below Stripe's floor).
  */
 export async function settleJob(env: Env, jobId: string, receipt: Receipt): Promise<void> {
-  const job = await first<JobPayRow>(env.DB, "SELECT id, owner_type, owner_id, quote_micros, payment_method, payment_status FROM jobs WHERE id = ?", jobId);
+  const job = await first<JobPayRow & { preview: number }>(env.DB, "SELECT id, owner_type, owner_id, quote_micros, payment_method, payment_status, preview FROM jobs WHERE id = ?", jobId);
   if (!job || job.payment_status === "settled") return;
   const total = receipt.totalMicros;
+  if (job.preview) {
+    // generate-then-pay: remember the exact cost; the record unlocks when it is paid
+    await env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET final_cost_micros = ?, updated_at = ? WHERE id = ?").bind(total, now(), jobId),
+      auditStmt(env.DB, { actorType: "system", action: "job.preview_ready", targetType: "job", targetId: jobId, meta: { total } }),
+    ]);
+    return;
+  }
   if (job.payment_method === "wallet" && job.payment_status === "held" && job.owner_type === "user") {
     await applyWalletOps(
       env.DB,
@@ -257,4 +265,27 @@ export function quoteOf(raw: string | null): Quote | null {
 
 export function checkoutCentsForQuote(q: Quote): number {
   return Math.max(microsToCentsCeil(q.capMicros), q.stripe.floorCents);
+}
+
+/**
+ * Unlock a generate-then-pay preview after its exact cost was paid (checkout) — atomically flips the
+ * record to 'paid' and settles the job. Anything paid above the exact cost (minimum charge) comes back
+ * as wallet credit. Returns false if there was nothing to unlock.
+ */
+export async function unlockPreviewRecord(env: Env, jobId: string, pay: { id: string; amount_cents: number; currency: string }): Promise<boolean> {
+  const job = await first<{ id: string; owner_type: "user" | "guest"; owner_id: string; record_id: string | null; final_cost_micros: number | null; preview: number }>(
+    env.DB,
+    "SELECT id, owner_type, owner_id, record_id, final_cost_micros, preview FROM jobs WHERE id = ?",
+    jobId,
+  );
+  if (!job?.preview || !job.record_id) return false;
+  const total = job.final_cost_micros ?? 0;
+  const paidMicros = pay.currency === "twd" ? twdToMicros(pay.amount_cents, config(env).usdTwdRate) : pay.amount_cents * 10_000;
+  const flip = await env.DB.prepare("UPDATE records SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'unpaid'").bind(now(), job.record_id).run();
+  if ((flip.meta.changes ?? 0) !== 1) return false;
+  await creditBack(env, { type: job.owner_type, id: job.owner_id }, Math.max(0, paidMicros - total), `紀錄 ${job.record_id.slice(-6)} 解鎖：多付的部分轉為錢包餘額`, `unlock-credit:${jobId}`, jobId, pay.id, [
+    env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'settled', updated_at = ? WHERE id = ?").bind(now(), jobId),
+    auditStmt(env.DB, { actorType: "system", action: "record.unlocked", targetType: "record", targetId: job.record_id, meta: { jobId, total, paidMicros } }),
+  ]);
+  return true;
 }

@@ -9,7 +9,7 @@ import { all, auditStmt, first, now } from "../lib/db";
 import { HttpError, badRequest, readJson, unavailable } from "../lib/http";
 import { requireUser } from "../lib/auth/identity";
 import { verifyStripeSignature } from "../lib/billing/stripe";
-import { paymentsAvailable, refundJob, startCheckout, webhookSecret } from "../lib/billing/charges";
+import { paymentsAvailable, refundJob, startCheckout, unlockPreviewRecord, webhookSecret } from "../lib/billing/charges";
 import { credit } from "../lib/billing/wallet";
 import { settleOwed } from "../lib/editor/billing";
 import { transition } from "../lib/jobs/state";
@@ -134,7 +134,10 @@ export async function fulfillPayment(env: Env, ctx: WaitUntil | null, pay: Payme
     return "wallet credited";
   }
   if (pay.job_id) {
-    const job = await first<{ status: string }>(env.DB, "SELECT status FROM jobs WHERE id = ?", pay.job_id);
+    const job = await first<{ status: string; preview: number }>(env.DB, "SELECT status, preview FROM jobs WHERE id = ?", pay.job_id);
+    if (job?.preview && job.status === "completed") {
+      return (await unlockPreviewRecord(env, pay.job_id, pay)) ? "record unlocked" : "duplicate";
+    }
     if (job?.status === "awaiting_payment") {
       await env.DB.prepare("UPDATE jobs SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now(), pay.job_id).run();
       await transition(env.DB, pay.job_id, "awaiting_payment", "queued", "付款完成，開始處理");

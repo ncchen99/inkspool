@@ -51,7 +51,7 @@
     "INKSPOOL_MOCK_EXTERNAL": "0",
     "SECONDARY_STT": "gemini",
     "CLAUDE_MODEL": "claude-opus-5-5",
-    "GEMINI_MODEL": "gemini-2.5-flash",
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "DEEPGRAM_MODEL": "nova-3",
     "SONIOX_MODEL": "stt-async-v6",
     "USD_TWD_RATE": "32.0",

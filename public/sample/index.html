@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>科技讀書會第三次聚會：網站搬到 Cloudflare、三月讀《原子習慣》、錄音改用 AI 工具整理</title>
+<meta name="description" content="網站搬 Cloudflare、三月讀《原子習慣》、四月 agent 實作分享、錄音改用 AI 工具整理。">
+<meta name="theme-color" content="#FAF7F2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
+<meta name="generator" content="Inkspool">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:site_name" content="墨軸 Inkspool">
+<meta property="og:title" content="科技讀書會第三次聚會：網站搬到 Cloudflare、三月讀《原子習慣》、錄音改用 AI 工具整理">
+<meta property="og:description" content="網站搬 Cloudflare、三月讀《原子習慣》、四月 agent 實作分享、錄音改用 AI 工具整理。">
+<meta property="article:published_time" content="2026-11-28">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="科技讀書會第三次聚會：網站搬到 Cloudflare、三月讀《原子習慣》、錄音改用 AI 工具整理">
+<meta name="twitter:description" content="網站搬 Cloudflare、三月讀《原子習慣》、四月 agent 實作分享、錄音改用 AI 工具整理。">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=LXGW+WenKai+TC:wght@400;700&family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600&display=swap">
+<style>
+:root{--paper:#FAF7F2;--surface:#F2ECE2;--ink:#171614;--muted:#5C574F;--rule:#D9D0C2;--vermilion:#D94B2B;--vermilion-ink:#B23A1E;--cobalt:#2554C7;--sage:#2E7D5B;--amber:#C47A1E;--amber-ink:#8A5410;--amber-wash:rgba(196,122,30,.14);--sage-wash:rgba(46,125,91,.12);--cobalt-wash:rgba(37,84,199,.1);
+--serif:"Fraunces","LXGW WenKai TC","Noto Serif TC","Songti TC",serif;--sans:"Inter","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--paper:#151412;--surface:#1F1D1A;--ink:#F4EFE6;--muted:#B5AC9E;--rule:#3A362F;--vermilion:#EC6847;--vermilion-ink:#F08A6E;--cobalt:#6C95F5;--sage:#5FB48C;--amber:#E0A04A;--amber-ink:#E0A04A;--amber-wash:rgba(224,160,74,.16);--sage-wash:rgba(95,180,140,.14);--cobalt-wash:rgba(108,149,245,.14)}}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:16.5px/1.75 var(--sans);font-feature-settings:"kern";overflow-wrap:break-word}
+::selection{background:rgba(37,84,199,.22)}
+.ink-record{max-width:760px;margin:0 auto;padding:clamp(28px,6vw,72px) clamp(18px,5vw,40px) 96px}
+.ink-record h1,.ink-record h2,.ink-record h3{font-family:var(--serif);font-weight:700;line-height:1.3;text-wrap:balance;letter-spacing:.01em;word-break:keep-all;overflow-wrap:anywhere}
+.ink-record h1{font-size:clamp(2rem,1.4rem + 2.6vw,3rem);margin:0 0 .4em}
+.ink-record h2{font-size:clamp(1.45rem,1.2rem + 1vw,1.85rem);margin:2.6em 0 .7em;padding-top:.9em;border-top:1px solid var(--rule)}
+.ink-record h3{font-size:1.2rem;margin:1.9em 0 .5em}
+.ink-record p,.ink-record li{text-wrap:pretty}
+.ink-record p{margin:0 0 1em}
+.ink-record a{color:var(--cobalt);text-decoration-thickness:1px;text-underline-offset:.18em}
+.ink-record a:hover{text-decoration-thickness:2px}
+.ink-record ul,.ink-record ol{padding-left:1.3em;margin:0 0 1.1em}
+.ink-record li{margin:.3em 0}
+.ink-record blockquote{margin:1.4em 0;padding:.2em 0 .2em 1.1em;border-left:1px solid var(--vermilion);font-family:var(--serif);font-size:1.08em;color:var(--ink)}
+.ink-record blockquote footer,.ink-record blockquote cite{display:block;margin-top:.4em;font:500 .85rem/1.5 var(--sans);font-style:normal;color:var(--muted)}
+.ink-record .lede,.ink-record .meta{color:var(--muted)}
+.ink-record .meta{font-size:.92rem;margin-bottom:2em}
+.ink-record .ts{font-family:var(--mono);font-size:.82em;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ink-record .who{font-weight:600}
+.ink-record mark.unsure{background:var(--amber-wash);color:inherit;border-bottom:1.5px dotted var(--amber);padding:0 .1em;border-radius:2px}
+.ink-record .chip{display:inline-block;font-size:.8rem;line-height:1.6;padding:0 .55em;border:1px solid var(--rule);border-radius:4px;color:var(--muted);margin:0 .3em .3em 0}
+.ink-record .tldr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:1.6em 0 2.4em;border-top:2px solid var(--ink);border-bottom:1px solid var(--rule)}
+.ink-record .tldr>*{padding:1em 1.1em 1.1em 0}
+.ink-record .tldr>*+*{padding-left:1.1em;border-left:1px solid var(--rule)}
+.ink-record .tldr h3{margin:0 0 .5em;font-size:1.05rem}
+.ink-record .tldr ul{margin:0;padding-left:1.1em;font-size:.95rem}
+.ink-record table{width:100%;border-collapse:collapse;margin:1.2em 0 1.6em;font-size:.94rem;display:block;overflow-x:auto}
+.ink-record th,.ink-record td{text-align:left;vertical-align:top;padding:.55em .8em;border-bottom:1px solid var(--rule)}
+.ink-record th{font-weight:600;border-bottom:1.5px solid var(--ink);white-space:nowrap}
+.ink-record td{font-variant-numeric:tabular-nums}
+.ink-record details{margin:1em 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.ink-record summary{cursor:pointer;padding:.7em 0;font-weight:600;list-style-position:inside}
+.ink-record summary:focus-visible,.ink-record a:focus-visible,.ink-record button:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px;border-radius:2px}
+.ink-record figure{margin:1.8em 0}
+.ink-record figure img,.ink-record figure svg{display:block;max-width:100%;height:auto}
+.ink-record img{max-width:100%;height:auto;border-radius:6px}
+.ink-record figcaption{margin-top:.6em;font-size:.86rem;color:var(--muted)}
+.ink-record svg text{fill:currentColor}
+.ink-record button{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--rule);border-radius:6px;padding:.35em .8em;cursor:pointer}
+.ink-record button[aria-pressed="true"],.ink-record button[aria-selected="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.ink-record hr{border:0;border-top:1px solid var(--rule);margin:2.4em 0}
+.ink-record .ink-transcript ol{list-style:none;padding:0}
+.ink-record .ink-transcript li{display:grid;grid-template-columns:5.2em 1fr;gap:.2em 1em;padding:.45em 0;border-bottom:1px solid var(--rule);margin:0}
+.ink-record .ink-transcript li .who{grid-column:2}
+.ink-record .ink-transcript li .t{grid-column:2}
+.ink-record .ink-transcript li .ts{grid-row:1/span 2;padding-top:.15em}
+.ink-colophon{max-width:760px;margin:0 auto;padding:0 clamp(18px,5vw,40px) 48px;color:var(--muted);font:13px/1.6 var(--sans)}
+@media (max-width:640px){.ink-record .tldr{grid-template-columns:1fr}.ink-record .tldr>*+*{padding-left:0;border-left:0;border-top:1px solid var(--rule)}.ink-record .ink-transcript li{grid-template-columns:1fr}.ink-record .ink-transcript li .ts{grid-row:auto}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media print{:root{--paper:#fff;--ink:#000;--muted:#444}body{background:#fff;font-size:11pt}.ink-record{max-width:none;padding:0}.ink-record h2{break-after:avoid}.ink-record figure,.ink-record table,.ink-record blockquote{break-inside:avoid}.ink-record details{border:0}.ink-record details>summary{display:none}.ink-record details>*{display:block}.ink-record a{color:inherit;text-decoration:none}.ink-colophon,.no-print,button{display:none!important}@page{margin:18mm 16mm}}
+</style>
+<style>.ink-record .dek {
+  font-family: var(--sans);
+  color: var(--muted);
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  padding: .6rem 0;
+  margin: .8rem 0 1.6rem;
+}
+.ink-record .tldr h3 {
+  font-family: var(--serif);
+  margin-top: 0;
+}
+.ink-record .tldr > div:nth-child(1) h3 { color: var(--ink); }
+.ink-record .tldr > div:nth-child(2) h3 { color: var(--sage); }
+.ink-record .tldr > div:nth-child(3) h3 { color: var(--amber-ink); }
+
+.ink-record figure.fig {
+  margin: 2rem 0;
+  padding: 1.1rem 1.1rem .4rem;
+  background: var(--surface);
+  border-top: 3px solid var(--ink);
+}
+.ink-record figure.fig.fig-cobalt { border-top-color: var(--cobalt); }
+.ink-record figure.fig.fig-vermilion { border-top-color: var(--vermilion); }
+.ink-record .fig svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.ink-record .fig svg text { font-family: var(--sans); }
+.ink-record .fig svg .t-ink { fill: var(--ink); }
+.ink-record .fig svg .t-muted { fill: var(--muted); }
+.ink-record .fig svg .t-ver { fill: var(--vermilion-ink); }
+.ink-record .fig svg .t-cob { fill: var(--cobalt); }
+.ink-record .fig svg .t-sage { fill: var(--sage); }
+.ink-record .fig svg .t-amber { fill: var(--amber-ink); }
+.ink-record .fig svg .t-serif { font-family: var(--serif); }
+.ink-record .fig svg .t-mono { font-family: var(--mono); }
+.ink-record .fig svg .panel { fill: var(--paper); stroke: var(--rule); }
+.ink-record .fig svg .rule { stroke: var(--rule); }
+.ink-record .fig svg .axis { stroke: var(--ink); stroke-width: 1.5; }
+.ink-record .fig svg .bar-ver { fill: var(--vermilion); fill-opacity: .22; stroke: var(--vermilion); }
+.ink-record .fig svg .bar-cob { fill: var(--cobalt); fill-opacity: .18; stroke: var(--cobalt); }
+.ink-record .fig svg .solid-ver { fill: var(--vermilion); }
+.ink-record .fig svg .solid-cob { fill: var(--cobalt); fill-opacity: .55; }
+.ink-record .fig svg .arrow { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.ink-record .fig svg .arrow-head { fill: var(--ink); }
+.ink-record .fig svg .sq-done { fill: var(--sage); fill-opacity: .3; stroke: var(--sage); stroke-width: 1.5; }
+.ink-record .fig svg .sq-todo { fill: var(--paper); stroke: var(--rule); stroke-width: 1.5; }
+.ink-record .fig svg .opt { fill: var(--paper); stroke: var(--amber-ink); stroke-dasharray: 5 4; }
+
+.ink-record .tl-node { cursor: pointer; outline: none; }
+.ink-record .tl-node .dot { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
+.ink-record .tl-node .hit { fill: transparent; }
+.ink-record .tl-node.is-on .dot { fill: var(--vermilion); stroke: var(--vermilion); }
+.ink-record .tl-node.is-on .bar-ver,
+.ink-record .tl-node.is-on .bar-cob { fill-opacity: .45; stroke-width: 2; }
+.ink-record .tl-node:focus-visible .dot,
+.ink-record .tl-node:focus-visible rect.bar-ver,
+.ink-record .tl-node:focus-visible rect.bar-cob { stroke: var(--cobalt); stroke-width: 3; }
+.ink-record .tl-detail {
+  font-family: var(--sans);
+  font-size: .95rem;
+  min-height: 3.2em;
+  margin: .6rem 0 .8rem;
+  padding: .6rem .8rem;
+  border-left: 3px solid var(--cobalt);
+  background: var(--paper);
+}
+.ink-record .tl-detail strong { color: var(--vermilion-ink); }
+.ink-record .tl-hint {
+  font-family: var(--sans);
+  font-size: .85rem;
+  color: var(--muted);
+  margin: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ink-record .tl-node .dot,
+  .ink-record .tl-node rect { transition: fill .18s ease, fill-opacity .18s ease, stroke-width .18s ease; }
+}
+
+.ink-record .decided { list-style: none; padding-left: 0; }
+.ink-record .decided li {
+  position: relative;
+  padding-left: 1.3rem;
+  margin: .35rem 0;
+}
+.ink-record .decided li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: .55em;
+  width: .55rem;
+  height: .55rem;
+  background: var(--sage);
+}
+.ink-record table.todo td:nth-child(3) { white-space: nowrap; }
+.ink-record .none { color: var(--muted); font-style: italic; }
+.ink-record .note-box {
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--amber-ink);
+  padding: .8rem 1rem;
+  background: var(--surface);
+}
+@media (max-width: 480px) {
+  .ink-record table.todo td:nth-child(3) { white-space: normal; }
+  .ink-record figure.fig { padding: .8rem .6rem .3rem; }
+}</style>
+</head>
+<body>
+<article class="ink-record">
+
+<h1 data-block-id="b-4xv2ifum">科技讀書會第三次聚會紀錄</h1>
+<p class="dek" data-block-id="b-cpjejgzb">2026-11-28 ｜ 參與者：<span class="who">講者1</span>、<span class="who">講者2</span>（<mark class="unsure" title="講者歸屬依對話內容推論，需與會者確認">阿哲</mark>）、<span class="who">講者3</span>（<mark class="unsure" title="講者歸屬依對話內容推論，需與會者確認">Mia</mark>）</p>
+
+<h2 id="tldr" data-block-id="b-trrhwrun">三十秒版本</h2>
+<div class="tldr" data-block-id="b-abcrwjb4">
+  <div>
+    <h3>聊了什麼</h3>
+    <ul>
+      <li>網站主機常當機，決定搬到 Cloudflare</li>
+      <li>三四月書單與四月 agent 實作分享</li>
+      <li>錄音檔積欠太多，決定改用 AI 工具整理</li>
+    </ul>
+  </div>
+  <div>
+    <h3>定了什麼</h3>
+    <ul>
+      <li>網站由<span class="who">阿哲</span>負責在三月十五號前搬到 Cloudflare 推出測試版</li>
+      <li>三月讀《原子習慣》</li>
+      <li>四月改做 agent 實作分享</li>
+      <li>錄音整理先由 <span class="who">Mia</span> 試用新工具兩場</li>
+    </ul>
+  </div>
+  <div>
+    <h3>還沒定什麼</h3>
+    <ul>
+      <li>四月 agent 實作分享的講者能否出席尚待三月底確認</li>
+      <li>錄音整理後公開範圍（全公開、僅成員、發言者確認）將於下次投票決定</li>
+    </ul>
+  </div>
+</div>
+
+<h2 id="website" data-block-id="b-pymw4d2x">網站搬遷與手機版測試</h2>
+<p data-block-id="b-5957snct">網站目前架在每月三百塊的主機上，上個月掛了兩次，導致報名表半天打不開。<span class="who">阿哲</span>提議搬到 Cloudflare Workers，以目前的流量與每天約兩百個瀏覽量計算，幾乎落在免費額度內。</p>
+
+<blockquote data-block-id="b-43qf98qx">
+  <p>搬到 Cloudflare Workers 的話，以我們的流量基本上是免費的。我估算每天大概兩百個瀏覽，連免費額度的千分之一都不到。</p>
+  <footer><span class="who">講者2</span>（阿哲） <span class="ts">0:03:34</span></footer>
+</blockquote>
+
+<figure class="fig fig-cobalt" data-block-id="b-z4uzza39" data-block-kind="atomic">
+  <svg viewbox="0 0 640 230" role="img" aria-label="現行主機與 Cloudflare Workers 的比較：現行主機每月三百元、上個月當機兩次、報名表半天打不開；Cloudflare Workers 幾乎在免費額度內、每天約兩百個瀏覽、舊連結與短網址設定轉址保留、網域續約一年約六百元由公基金支付。">
+    
+    <rect class="panel" x="10" y="10" width="270" height="200" rx="3" />
+    <text class="t-ver t-serif" x="30" y="44" font-size="19" font-weight="600">現行主機</text>
+    <line class="rule" x1="30" y1="58" x2="260" y2="58" />
+    <text class="t-muted" x="30" y="90" font-size="12">費用</text>
+    <text class="t-ink" x="90" y="90" font-size="14">每月三百元</text>
+    <text class="t-muted" x="30" y="125" font-size="12">上個月</text>
+    <text class="t-ver" x="90" y="125" font-size="14" font-weight="600">當機兩次</text>
+    <text class="t-muted" x="30" y="160" font-size="12">後果</text>
+    <text class="t-ink" x="90" y="160" font-size="14">報名表半天打不開</text>
+
+    <line class="arrow" x1="290" y1="110" x2="346" y2="110" />
+    <polygon class="arrow-head" points="346,104 358,110 346,116" />
+    <text class="t-ink" x="322" y="96" font-size="12" text-anchor="middle">阿哲負責</text>
+    <text class="t-muted" x="322" y="134" font-size="12" text-anchor="middle">約兩個週末</text>
+
+    <rect class="panel" x="360" y="10" width="270" height="200" rx="3" />
+    <text class="t-cob t-serif" x="380" y="44" font-size="19" font-weight="600">Cloudflare Workers</text>
+    <line class="rule" x1="380" y1="58" x2="610" y2="58" />
+    <text class="t-muted" x="380" y="90" font-size="12">費用</text>
+    <text class="t-ink" x="440" y="90" font-size="14">幾乎在免費額度內</text>
+    <text class="t-muted" x="380" y="125" font-size="12">流量</text>
+    <text class="t-ink" x="440" y="125" font-size="14">每天約兩百個瀏覽</text>
+    <text class="t-muted" x="380" y="160" font-size="12">舊連結</text>
+    <text class="t-ink" x="440" y="160" font-size="14">短網址設定轉址保留</text>
+    <text class="t-muted" x="380" y="195" font-size="12">網域</text>
+    <text class="t-ink" x="440" y="195" font-size="14">一年約六百元，公基金付</text>
+  </svg>
+  <figcaption>網站主機現況與搬遷方案。費用、當機次數與瀏覽量都是會中提到的數字；本記錄為單引擎轉錄，數字未經交叉比對。</figcaption>
+</figure>
+
+<p data-block-id="b-gip3f62m">針對舊連結與短網址，<span class="who">阿哲</span>表示會設定轉址保留，預計兩個週末完成，最晚在三月十五號前上線測試版。<span class="who">Mia</span> 則提到上次報名表在 iPhone 上被鍵盤擋住，導致三位使用者私訊詢問，因此她會負責測試新版的手機相容性。此外，新網站網域續約費一年約六百元，預計於五月到期，決議由讀書會公基金支付。</p>
+
+<figure class="fig fig-vermilion" id="timeline-fig" data-block-id="b-pquvj8ac" data-block-kind="atomic">
+  <svg viewbox="0 0 720 240" role="img" aria-label="三月到五月的時程：三月讀《原子習慣》，三月十五號前網站測試版，三月底確認四月講者，四月初評估錄音試做，四月 agent 實作分享，五月網域到期。">
+    
+    <text class="t-ink t-serif" x="150" y="26" font-size="16" font-weight="600" text-anchor="middle">三月</text>
+    <text class="t-ink t-serif" x="370" y="26" font-size="16" font-weight="600" text-anchor="middle">四月</text>
+    <text class="t-ink t-serif" x="590" y="26" font-size="16" font-weight="600" text-anchor="middle">五月</text>
+    <line class="rule" x1="260" y1="38" x2="260" y2="210" stroke-dasharray="3 4" />
+    <line class="rule" x1="480" y1="38" x2="480" y2="210" stroke-dasharray="3 4" />
+
+    <g class="tl-node" tabindex="0" role="button" data-k="m3" aria-label="三月：讀《原子習慣》">
+      <rect class="bar-ver" x="46" y="54" width="208" height="30" rx="2" />
+      <text class="t-ink" x="150" y="74" font-size="13" text-anchor="middle">讀《原子習慣》</text>
+    </g>
+    <g class="tl-node" tabindex="0" role="button" data-k="apr" aria-label="四月：agent 實作分享">
+      <rect class="bar-cob" x="266" y="54" width="208" height="30" rx="2" />
+      <text class="t-ink" x="370" y="74" font-size="13" text-anchor="middle">agent 實作分享</text>
+    </g>
+
+    <line class="axis" x1="40" y1="120" x2="700" y2="120" />
+
+    <g class="tl-node" tabindex="0" role="button" data-k="web" aria-label="三月十五號前：網站測試版">
+      <rect class="hit" x="105" y="105" width="90" height="70" />
+      <circle class="dot" cx="150" cy="120" r="7" />
+      <text class="t-ver t-mono" x="150" y="148" font-size="12" text-anchor="middle">三月十五號前</text>
+      <text class="t-ink" x="150" y="166" font-size="13" text-anchor="middle">網站測試版</text>
+    </g>
+    <g class="tl-node" tabindex="0" role="button" data-k="spk" aria-label="三月底：確認四月講者">
+      <rect class="hit" x="210" y="105" width="80" height="120" />
+      <circle class="dot" cx="250" cy="120" r="7" />
+      <line class="rule" x1="250" y1="128" x2="250" y2="182" />
+      <text class="t-ver t-mono" x="250" y="198" font-size="12" text-anchor="middle">三月底</text>
+      <text class="t-ink" x="250" y="216" font-size="13" text-anchor="middle">確認四月講者</text>
+    </g>
+    <g class="tl-node" tabindex="0" role="button" data-k="rec" aria-label="四月初：錄音試做評估">
+      <rect class="hit" x="250" y="105" width="80" height="70" />
+      <circle class="dot" cx="290" cy="120" r="7" />
+      <text class="t-ver t-mono" x="300" y="148" font-size="12" text-anchor="start">四月初</text>
+      <text class="t-ink" x="300" y="166" font-size="13" text-anchor="start">錄音試做評估</text>
+    </g>
+    <g class="tl-node" tabindex="0" role="button" data-k="dom" aria-label="五月：網域到期">
+      <rect class="hit" x="545" y="105" width="90" height="70" />
+      <circle class="dot" cx="590" cy="120" r="7" />
+      <text class="t-ver t-mono" x="590" y="148" font-size="12" text-anchor="middle">五月</text>
+      <text class="t-ink" x="590" y="166" font-size="13" text-anchor="middle">網域到期</text>
+    </g>
+  </svg>
+  <p class="tl-detail" aria-live="polite" id="tl-detail">點選時間軸上的項目，看負責人與細節。</p>
+  <p class="tl-hint">上排是讀書會主題，下排是工作節點。可用滑鼠點選，或用 Tab 鍵切換後按 Enter。</p>
+  <figcaption>本次聚會定下的三月到五月安排。時間點以會中說法為準，未標年份。</figcaption>
+</figure>
+
+<h2 id="topics" data-block-id="b-38vskctx">三四月讀書會主題與四月實作分享</h2>
+
+<figure class="fig fig-vermilion" data-block-id="b-2e9rtt7e" data-block-kind="atomic">
+  <svg viewbox="0 0 600 120" role="img" aria-label="三月書單投票：《原子習慣》十二票，agent 主題七票。阿哲原本投 agent。">
+    
+    <text class="t-ink t-serif" x="0" y="42" font-size="15">《原子習慣》</text>
+    <rect class="solid-ver" x="120" y="24" width="360" height="26" rx="2" />
+    <text class="t-ver t-mono" x="490" y="43" font-size="15" font-weight="600">12 票</text>
+    <text class="t-ink" x="0" y="92" font-size="15">agent 主題</text>
+    <rect class="solid-cob" x="120" y="74" width="210" height="26" rx="2" />
+    <text class="t-cob t-mono" x="340" y="93" font-size="15" font-weight="600">7 票</text>
+    <text class="t-muted" x="392" y="92" font-size="12">阿哲原本投這邊</text>
+  </svg>
+  <figcaption>三月書單先前的投票結果。票數差距加上較能吸引新人，三月照常讀《原子習慣》。</figcaption>
+</figure>
+
+<p data-block-id="b-rymbfjbc">三月讀書書單先前投票結果，《原子習慣》獲得十二票，agent 主題獲得七票。<span class="who">阿哲</span>原本投 agent，希望接續四月的實作分享。但考量票數差距懸殊，且《原子習慣》較能吸引新人，決議三月照常讀《原子習慣》。</p>
+
+<p data-block-id="b-x7m85s6k">四月則改為 agent 實作分享。<span class="who">阿哲</span>曾詢問一位做客服 agent 的工程師，對方表示有意願，但因四月可能出國，時間尚不確定。</p>
+
+<blockquote data-block-id="b-vj5i5yhe">
+  <p>那這個先標成待確認，三月底前要知道她能不能來，不行的話我們自己做一個小 demo。</p>
+  <footer><span class="who">講者1</span> <span class="ts">0:02:20</span></footer>
+</blockquote>
+
+<h2 id="recording" data-block-id="b-nvk6msru">錄音整理流程優化</h2>
+<p data-block-id="b-byvn42nq">這學期累積了六場錄音，目前只整理好一場。<span class="who">Mia</span> 指出每場花費四小時，最耗時的部分在於聽打以及對人名與書名。<span class="who">阿哲</span>推薦了一款轉錄工具，花費約四十元台幣，能將人名與數字對不上的地方列出供人工確認。</p>
+
+<figure class="fig" data-block-id="b-22cykkr2" data-block-kind="atomic">
+  <svg viewbox="0 0 640 220" role="img" aria-label="這學期六場錄音，只有一場已整理；每場約四小時，最耗時的是聽打與對人名、書名。整理後的公開範圍有三個方向：全部公開、僅限成員閱讀、發言前需經本人確認，下次聚會投票。">
+    
+    <text class="t-ink t-serif" x="20" y="24" font-size="15" font-weight="600">這學期六場錄音</text>
+    <rect class="sq-done" x="20" y="38" width="56" height="56" rx="2" />
+    <rect class="sq-todo" x="88" y="38" width="56" height="56" rx="2" />
+    <rect class="sq-todo" x="156" y="38" width="56" height="56" rx="2" />
+    <rect class="sq-todo" x="224" y="38" width="56" height="56" rx="2" />
+    <rect class="sq-todo" x="292" y="38" width="56" height="56" rx="2" />
+    <rect class="sq-todo" x="360" y="38" width="56" height="56" rx="2" />
+    <text class="t-sage" x="48" y="112" font-size="12" text-anchor="middle">已整理</text>
+    <text class="t-muted" x="252" y="112" font-size="12" text-anchor="middle">尚未整理</text>
+    <line class="rule" x1="92" y1="104" x2="412" y2="104" />
+
+    <text class="t-ink t-mono" x="448" y="58" font-size="24" font-weight="600">4 小時</text>
+    <text class="t-muted" x="448" y="78" font-size="12">每場整理花費</text>
+    <text class="t-ink" x="448" y="100" font-size="12">最耗時：聽打、對人名與書名</text>
+
+    <text class="t-amber" x="20" y="150" font-size="13" font-weight="600">整理後怎麼公開：下次聚會投票</text>
+    <rect class="opt" x="20" y="162" width="190" height="42" rx="2" />
+    <text class="t-ink" x="115" y="188" font-size="13" text-anchor="middle">全部公開</text>
+    <rect class="opt" x="225" y="162" width="190" height="42" rx="2" />
+    <text class="t-ink" x="320" y="188" font-size="13" text-anchor="middle">僅限成員閱讀</text>
+    <rect class="opt" x="430" y="162" width="190" height="42" rx="2" />
+    <text class="t-ink" x="525" y="188" font-size="13" text-anchor="middle">發言前需經本人確認</text>
+  </svg>
+  <figcaption>錄音積欠的現況，以及會中提出、尚未決定的三個公開方向。</figcaption>
+</figure>
+
+<p data-block-id="b-ewnxcek9">決議先由 <span class="who">Mia</span> 用該工具試做兩場，四月初評估成效。至於整理好的內容是否公開，與會者討論了全部公開、僅限成員閱讀，以及發言前需經本人確認等三個方向，將於下次聚會投票決定。</p>
+
+<h2 id="progress" data-block-id="b-669545wg">進度</h2>
+
+<h3 data-block-id="b-35wkagad">定下來的事</h3>
+<ul class="decided" data-block-id="b-rgbuvys6">
+  <li>網站由<span class="who">阿哲</span>負責在三月十五號前搬到 Cloudflare 推出測試版</li>
+  <li>三月讀《原子習慣》</li>
+  <li>四月改做 agent 實作分享</li>
+  <li>錄音整理先由 <span class="who">Mia</span> 試用新工具兩場</li>
+  <li>新網站網域續約費由讀書會公基金支付</li>
+</ul>
+
+<h3 data-block-id="b-734vgic5">要做的事</h3>
+<table class="todo" data-block-id="b-kcf5ydyr">
+  <thead>
+    <tr><th>事項</th><th>負責</th><th>期限</th><th>出處</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>網站搬遷</td>
+      <td><span class="who">阿哲</span></td>
+      <td>三月十五號前推出測試版</td>
+      <td><span class="who">講者2</span> <span class="ts">0:00:54</span></td>
+    </tr>
+    <tr>
+      <td>手機版測試：協助測試手機介面</td>
+      <td><span class="who">Mia</span></td>
+      <td><span class="none">未指定</span></td>
+      <td><span class="who">講者3</span> <span class="ts">0:01:05</span></td>
+    </tr>
+    <tr>
+      <td>四月實作講者：聯繫客服 agent 工程師</td>
+      <td><span class="who">阿哲</span></td>
+      <td>三月底前確認是否能出席</td>
+      <td><span class="who">講者2</span> <span class="ts">0:02:07</span></td>
+    </tr>
+    <tr>
+      <td>錄音整理試用：轉錄工具處理兩場錄音</td>
+      <td><span class="who">Mia</span></td>
+      <td>四月初檢視成效</td>
+      <td><span class="who">講者3</span> <span class="ts">0:02:30</span></td>
+    </tr>
+    <tr>
+      <td>錄音公開範圍投票：在群組發起投票</td>
+      <td><span class="who">講者1</span></td>
+      <td><span class="none">未指定</span></td>
+      <td><span class="who">講者1</span> <span class="ts">0:03:55</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<details data-block-id="b-eyk493nk">
+  <summary>待解決的問題（2）</summary>
+  <ul>
+    <li>四月 agent 實作分享的講者能否出席尚待三月底確認。</li>
+    <li>錄音整理後公開範圍（全公開、僅成員、發言者確認）將於下次投票決定。</li>
+  </ul>
+</details>
+
+<h2 id="about" data-block-id="b-hay447dk">關於這份記錄</h2>
+<p data-block-id="b-28uf8r4k">這份記錄由單一引擎（Soniox）轉錄，沒有對照逐字稿，因此沒有比對一致率，也沒有靠雙引擎比對修正的地方。文中的人名、數字、金額與日期都只來自一份轉錄，未經第二個引擎交叉確認，引用前請以與會者的記憶為準。</p>
+
+<h2 id="unsure" data-block-id="b-i8z47p3d">沒把握的地方</h2>
+<div class="note-box" data-block-id="b-cy9bjss4">
+  <p><strong>講者標籤：</strong>根據對話內容推論，<span class="who">講者2</span>為負責網站與工具的「阿哲」，<span class="who">講者3</span>為負責手機測試與錄音整理的「Mia」（<span class="ts">0:01:17</span>、<span class="ts">0:01:26</span>），<span class="who">講者1</span>則主持會議流程，需與會者確認對應關係是否正確。</p>
+</div>
+
+<script>
+(function () {
+  var root = document.getElementById('timeline-fig');
+  if (!root) return;
+  var detail = document.getElementById('tl-detail');
+  var data = {
+    m3: '<strong>三月</strong>　照常讀《原子習慣》。投票十二票對七票，且《原子習慣》較能吸引新人。',
+    apr: '<strong>四月</strong>　改為 agent 實作分享。阿哲詢問的客服 agent 工程師有意願，但四月可能出國，時間尚不確定。',
+    web: '<strong>三月十五號前</strong>　阿哲負責網站搬到 Cloudflare，推出測試版；Mia 負責測試新版的手機相容性。',
+    spk: '<strong>三月底</strong>　要知道客服 agent 工程師能不能來，不行的話自己做一個小 demo。',
+    rec: '<strong>四月初</strong>　Mia 用轉錄工具試做兩場錄音後，評估成效。',
+    dom: '<strong>五月</strong>　新網站網域預計到期，續約一年約六百元，由讀書會公基金支付。'
+  };
+  var nodes = root.querySelectorAll('.tl-node');
+  function select(node) {
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].classList.remove('is-on');
+      nodes[i].setAttribute('aria-pressed', 'false');
+    }
+    node.classList.add('is-on');
+    node.setAttribute('aria-pressed', 'true');
+    var k = node.getAttribute('data-k');
+    if (data[k]) detail.innerHTML = data[k];
+  }
+  for (var i = 0; i < nodes.length; i++) {
+    (function (n) {
+      n.setAttribute('aria-pressed', 'false');
+      n.addEventListener('click', function () { select(n); });
+      n.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          select(n);
+        }
+      });
+    })(nodes[i]);
+  }
+})();
+</script>
+
+</article>
+<footer class="ink-colophon">由 墨軸 Inkspool 排版。這份檔案可以離線保存與分享。</footer>
+</body>
+</html>

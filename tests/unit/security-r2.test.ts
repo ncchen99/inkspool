@@ -62,3 +62,16 @@ describe("secret redaction covers every provider format", async () => {
     }
   });
 });
+
+describe("sanitizer keeps SVG self-closing elements (charts rendered empty without it)", () => {
+  it("preserves /> on foreign-content elements so siblings stay siblings", () => {
+    const svg = '<figure><svg viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2" class="a"/><text x="1" y="9">標籤</text><line x1="0" y1="0" x2="5" y2="5" /></svg></figure>';
+    const out = sanitizeHtml(svg);
+    expect(out).toContain('<rect x="1" y="1" width="2" height="2" class="a" />');
+    expect(out).toContain('<line x1="0" y1="0" x2="5" y2="5" />');
+    // parsed as siblings: the text is not a child of the rect
+    expect(out).toMatch(/<rect[^>]*\/><text/);
+    expect(sanitizeHtml("<p>a<br/>b</p>")).toBe("<p>a<br>b</p>"); // void HTML elements unchanged
+  });
+});
+

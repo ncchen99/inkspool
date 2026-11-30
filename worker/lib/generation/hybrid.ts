@@ -33,6 +33,8 @@ export class WriterError extends Error {
   constructor(
     message: string,
     readonly usage: WriterUsage | null = null,
+    /** true when another model may succeed (overloaded, retired, timed out) */
+    readonly retryable = false,
   ) {
     super(message);
     this.name = "WriterError";
@@ -149,29 +151,56 @@ const BASE = "https://generativelanguage.googleapis.com";
 /** Real stage-1 writer: Gemini generateContent (text in, Markdown out), small thinking budget. */
 export class GeminiManuscriptWriter implements ManuscriptWriter {
   readonly name = "gemini";
+  private readonly models: string[];
   constructor(
     private readonly apiKey: string,
-    private readonly model: string,
+    model: string | string[],
     private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+    private readonly timeoutMs = 180_000,
+  ) {
+    this.models = Array.isArray(model) ? model : [model];
+  }
 
+  /**
+   * Try each model in order. Overloaded (429/503), retired (404), failing (5xx) or slow models fall
+   * through to the next one; only the last failure is reported (and the pipeline then goes Claude-only).
+   */
   async write(input: GenerationInput, maxOutputTokens: number): Promise<Manuscript> {
-    const res = await this.fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": this.apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: WRITER_SYSTEM }] },
-        contents: [{ role: "user", parts: [{ text: buildWriterUserText(input) }] }],
-        generationConfig: { temperature: 0.6, maxOutputTokens, thinkingConfig: { thinkingBudget: 1024 } },
-      }),
-    });
-    if (!res.ok) throw new WriterError(`Gemini 撰稿失敗（${res.status}）`);
+    let last: unknown = null;
+    for (const model of this.models) {
+      try {
+        return await this.writeWith(model, input, maxOutputTokens);
+      } catch (err) {
+        last = err;
+        if (!(err instanceof WriterError) || !err.retryable) throw err;
+      }
+    }
+    throw last instanceof Error ? last : new WriterError("Gemini 撰稿失敗");
+  }
+
+  private async writeWith(model: string, input: GenerationInput, maxOutputTokens: number): Promise<Manuscript> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": this.apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: WRITER_SYSTEM }] },
+          contents: [{ role: "user", parts: [{ text: buildWriterUserText(input) }] }],
+          generationConfig: { temperature: 0.6, maxOutputTokens, thinkingConfig: { thinkingBudget: 1024 } },
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      throw new WriterError(`Gemini 撰稿逾時（${model}）`, null, true);
+    }
+    if (!res.ok) throw new WriterError(`Gemini 撰稿失敗（${model} ${res.status}）`, null, res.status === 404 || res.status === 429 || res.status >= 500);
     const body = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
     };
     const u = body.usageMetadata ?? {};
-    const usage: WriterUsage = { model: this.model, inputTokens: u.promptTokenCount ?? 0, outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
+    const usage: WriterUsage = { model, inputTokens: u.promptTokenCount ?? 0, outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
     const cand = body.candidates?.[0];
     const text = (cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
     if (!text) throw new WriterError("Gemini 沒有回傳紀錄稿", usage);

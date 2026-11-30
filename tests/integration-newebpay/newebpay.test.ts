@@ -139,4 +139,25 @@ describe("NewebPay MPG 2.0", () => {
     const j = await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(jobId).first<{ status: string }>();
     expect(j!.status).toBe("draft");
   });
+
+  it("unlocks a generate-then-pay preview through NewebPay; the NT$30 minimum's excess becomes credit", async () => {
+    const b = new Browser("203.0.113.77");
+    await b.me();
+    const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "藍新解鎖" } } });
+    await uploadFile(b, job.id, "audio", "a.wav", wavBytes(2));
+    expect((await b.json<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "preview" } })).body.status).toBe("queued");
+    const done = await waitForJob(b, job.id);
+    const id = done.recordId!;
+    const info = await b.json<{ unlock: { totalMicros: number; pay: { currency: string; amount: number } } }>(`/api/records/${id}`);
+    expect(info.body.unlock.pay.currency).toBe("twd");
+    expect(info.body.unlock.pay.amount).toBeGreaterThanOrEqual(30);
+    const u = await b.json<{ checkoutUrl: string }>(`/api/records/${id}/unlock`, { json: { payment: "checkout" } });
+    const { paymentId } = await throughGateway(b, u.body.checkoutUrl);
+    await b.fetch(`/dev/newebpay/${paymentId}/pay`, { method: "POST" });
+    expect((await b.json<{ record: { paymentStatus: string } }>(`/api/records/${id}`)).body.record.paymentStatus).toBe("paid");
+    expect((await b.fetch(`/api/records/${id}/download.html`)).status).toBe(200);
+    const owner = await env.DB.prepare("SELECT owner_id FROM jobs WHERE id = ?").bind(job.id).first<{ owner_id: string }>();
+    const credit = await env.DB.prepare("SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?").bind(owner!.owner_id).first<{ credit_micros: number }>();
+    expect(credit!.credit_micros).toBe(twdToMicros(info.body.unlock.pay.amount, 32) - info.body.unlock.totalMicros);
+  });
 });

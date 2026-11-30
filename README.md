@@ -44,11 +44,13 @@ is deleted right after transcription.
 | | |
 |---|---|
 | ![Studio with a recording, a PDF, a PPTX and a photo uploaded, and the cost card](docs/screenshots/studio-zh.webp) | ![Finished record with the three-column summary](docs/screenshots/record-zh.webp) |
-| **Studio**: audio health badge, PDF pages attached, two-number cost card | **Record**: summary, chapters, grounded charts, verification badges |
+| **Studio**: audio health badge, PDF pages attached, one TWD price, free preview first | **Record**: summary, chapters, grounded charts, verification badges |
 | ![Inline editor with the Ask AI drawer open](docs/screenshots/editor-ai-zh.webp) | ![Library with folders and search](docs/screenshots/library-zh.webp) |
 | **Editor**: free manual edits, AI revisions with exact cost, version history | **Library**: folders, CJK full-text search, export everything |
 | ![English home page](docs/screenshots/home-en.webp) | ![Dark mode home page](docs/screenshots/home-dark.webp) |
 | **English** UI, chosen from the browser or the 繁中 / EN switch | **Dark mode**, with Moku keeping its colours |
+| ![Unpaid preview with the unlock bar](docs/screenshots/record-preview-zh.webp) | |
+| **Pay after preview**: the first part of the record, then one tap to unlock | |
 
 <p align="center"><img src="docs/screenshots/mobile-home-zh.webp" width="280" alt="Home page on a 375 px phone"></p>
 

@@ -145,7 +145,11 @@ export function sanitizeHtml(html: string): string {
       else if (ch === ">") break;
       j++;
     }
-    const rawAttrs = html.slice(lt + open[0].length, j).replace(/\/\s*$/, "");
+    const attrSrc = html.slice(lt + open[0].length, j);
+    // keep the self-closing slash: in SVG/MathML (foreign content) `<rect …>` without it would OPEN an
+    // element and swallow every following sibling, so the chart renders empty
+    const selfClosing = /\/\s*$/.test(attrSrc);
+    const rawAttrs = attrSrc.replace(/\/\s*$/, "");
     const tagEnd = Math.min(n, j + 1);
     if (RAW_TEXT.has(name)) {
       const endRe = new RegExp(`</${name}\\s*>`, "i");
@@ -177,7 +181,7 @@ export function sanitizeHtml(html: string): string {
       continue;
     }
     if (UNWRAP.has(name)) continue;
-    out += `<${name}${cleanAttrs(name, rawAttrs)}${VOID.has(name) ? "" : ""}>`;
+    out += `<${name}${cleanAttrs(name, rawAttrs)}${selfClosing && !VOID.has(name) ? " /" : ""}>`;
   }
   return out;
 }

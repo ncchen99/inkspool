@@ -14,3 +14,6 @@ playwright-report/
 .DS_Store
 worker/worker-configuration.d.ts.bak
 *.tsbuildinfo
+
+# Phase 10 A/B benchmark: personal recordings, transcripts and rendered HTML never enter git
+benchmarks/

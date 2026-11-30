@@ -58,6 +58,8 @@ interface JobRow {
   audio_deleted_at: number | null;
   /** duration the quote was computed from (container metadata, plausibility-floored) */
   audio_duration_ms: number;
+  /** 1 = generate-then-pay preview (migration 0005) */
+  preview?: number;
   created_at: number;
 }
 
@@ -441,7 +443,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     if (options.host) {
       await step.do("auto-host", async () => {
         const rec = await getRecordRow(env, recordId);
-        if (rec && rec.kind === "html" && !rec.hosted_slug) await hostRecord(env, rec, { visibility: "unlisted", actor: { type: "system", id: "pipeline" } }).catch((e) => log("warn", "autohost.failed", { jobId, error: String(e) }));
+        if (rec && rec.kind === "html" && !rec.hosted_slug && rec.payment_status !== "unpaid") await hostRecord(env, rec, { visibility: "unlisted", actor: { type: "system", id: "pipeline" } }).catch((e) => log("warn", "autohost.failed", { jobId, error: String(e) }));
         return true;
       });
     }
@@ -606,8 +608,8 @@ async function insertRecord(
 ) {
   const t = now();
   await env.DB.prepare(
-    `INSERT OR IGNORE INTO records (id, owner_type, owner_id, job_id, kind, mode, title, summary, tags_json, language, event_date, html_r2_key, transcript_r2_key, report_r2_key, pack_r2_key, size_bytes, discrepancy_count, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO records (id, owner_type, owner_id, job_id, kind, mode, title, summary, tags_json, language, event_date, html_r2_key, transcript_r2_key, report_r2_key, pack_r2_key, size_bytes, discrepancy_count, created_at, updated_at, payment_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       a.recordId,
@@ -629,6 +631,7 @@ async function insertRecord(
       a.report.counts.high + a.report.counts.medium,
       t,
       t,
+      a.job.preview ? "unpaid" : "paid",
     )
     .run();
 }

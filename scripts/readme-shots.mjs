@@ -28,7 +28,7 @@ const shoot = async (p, name, opts = {}) => {
 
 // desktop, zh-TW: home → workspace → job → record → editor + AI drawer → library
 {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2 });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2, extraHTTPHeaders: { "cf-connecting-ip": `10.8.${Date.now() % 250}.${Math.floor(Math.random() * 250)}` } });
   const p = await ctx.newPage();
   await p.goto(base + "/");
   await shoot(p, "home-zh", { wait: 3800 });
@@ -36,6 +36,7 @@ const shoot = async (p, name, opts = {}) => {
   await p.locator(".file-row.is-done").nth(3).waitFor({ timeout: 90_000 });
   await p.getByText("已附上 3 頁").waitFor({ timeout: 60_000 });
   await shoot(p, "studio-zh", { wait: 1200 });
+  if (await p.getByTestId("pay-checkout").count()) await p.getByTestId("pay-checkout").click();
   await p.getByTestId("start-job").click();
   await p.waitForURL(/dev\/(checkout|newebpay)\//);
   await p.getByTestId("mock-pay").click();
@@ -49,6 +50,22 @@ const shoot = async (p, name, opts = {}) => {
   await shoot(p, "editor-ai-zh", { wait: 1800 });
   await p.goto(base + "/library");
   await shoot(p, "library-zh", { wait: 1200 });
+  await ctx.close();
+}
+
+// desktop, zh-TW: generate-then-pay preview (fresh client IP so the daily preview guard allows it)
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2, extraHTTPHeaders: { "cf-connecting-ip": `10.9.${Date.now() % 250}.${Math.floor(Math.random() * 250)}` } });
+  const p = await ctx.newPage();
+  await p.goto(base + "/");
+  await p.setInputFiles('[data-testid="file-input"]', wav());
+  await p.locator(".file-row.is-done").first().waitFor({ timeout: 90_000 });
+  await p.getByTestId("pay-preview").click();
+  await p.getByTestId("start-job").click();
+  await p.getByTestId("open-record").waitFor({ timeout: 90_000 });
+  await p.getByTestId("open-record").click();
+  await p.waitForSelector('[data-testid="unlock-bar"]');
+  await shoot(p, "record-preview-zh", { wait: 2200 });
   await ctx.close();
 }
 

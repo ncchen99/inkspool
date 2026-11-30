@@ -5,7 +5,10 @@ import { config, type Env } from "../env";
 import type { FolderDTO } from "../../shared/types";
 import { validateSlug } from "../../shared/slug";
 import { all, auditStmt, first, now, parseJson } from "../lib/db";
-import { badRequest, notFound, readJson } from "../lib/http";
+import { HttpError, badRequest, conflict, notFound, readJson, unavailable } from "../lib/http";
+import { payAdvice } from "../../shared/pricing";
+import { applyWalletOps } from "../lib/billing/wallet";
+import { paymentsAvailable, startCheckout } from "../lib/billing/charges";
 import { requireOwner, type Owner } from "../lib/auth/identity";
 import { cleanText } from "../lib/security/escape";
 import { randomId, base64urlDecode } from "../lib/security/crypto";
@@ -76,7 +79,7 @@ records.get("/api/records/:id", async (c) => {
   // one jobs read (shared with the DTO) and an indexed audit lookup, in parallel
   const [job, audit] = row.job_id
     ? await Promise.all([
-        first<{ receipt_json: string | null; payment_method: string | null; audio_deleted_at: number | null }>(c.env.DB, "SELECT receipt_json, payment_method, audio_deleted_at FROM jobs WHERE id = ?", row.job_id),
+        first<{ receipt_json: string | null; payment_method: string | null; audio_deleted_at: number | null; final_cost_micros: number | null }>(c.env.DB, "SELECT receipt_json, payment_method, audio_deleted_at, final_cost_micros FROM jobs WHERE id = ?", row.job_id),
         first<{ meta_json: string; created_at: number }>(c.env.DB, "SELECT meta_json, created_at FROM audit_logs WHERE target_type = 'job' AND target_id = ? AND action = 'audio.deleted' ORDER BY created_at DESC LIMIT 1", row.job_id),
       ])
     : [null, null];
@@ -85,7 +88,55 @@ records.get("/api/records/:id", async (c) => {
     receipt: parseJson(job?.receipt_json, null),
     paymentMethod: job?.payment_method ?? null,
     audioDeletion: audit ? { at: audit.created_at, ...parseJson<{ keys?: string[]; verified?: boolean }>(audit.meta_json, {}), keys: undefined } : null,
+    unlock: row.payment_status === "unpaid" ? unlockInfo(c.env, job?.final_cost_micros ?? 0) : null,
   });
+});
+
+/** What unlocking costs: the exact final cost, in the provider's currency (NewebPay: whole TWD, NT$30 minimum). */
+function unlockInfo(env: Env, totalMicros: number) {
+  const cfg = config(env);
+  return { totalMicros, pay: payAdvice(totalMicros, cfg.paymentProvider, cfg.usdTwdRate, cfg.rates) };
+}
+
+const UnlockBody = z.object({ payment: z.enum(["wallet", "checkout"]) });
+
+/** Pay the exact final cost of a generate-then-pay preview. Wallet: atomic debit + unlock. */
+records.post("/api/records/:id/unlock", async (c) => {
+  const owner = requireOwner(c);
+  const row = await ownedRecord(c.env, c.req.param("id"), owner);
+  if (row.payment_status !== "unpaid" || !row.job_id) throw conflict("這份紀錄已經解鎖了", "already_paid");
+  const { payment } = await readJson(c, UnlockBody);
+  const job = (await first<{ id: string; final_cost_micros: number | null }>(c.env.DB, "SELECT id, final_cost_micros FROM jobs WHERE id = ?", row.job_id))!;
+  const total = job.final_cost_micros ?? 0;
+  if (payment === "wallet") {
+    const user = c.get("identity").user;
+    if (!user) throw new HttpError(401, "login_required", "使用錢包需要先登入");
+    const [ok] = await applyWalletOps(
+      c.env.DB,
+      [{ userId: user.id, type: "debit", amountMicros: -total, description: `解鎖紀錄 ${row.id.slice(-6)}`, jobId: job.id, idempotencyKey: `unlock:${job.id}` }],
+      [
+        c.env.DB.prepare("UPDATE records SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'unpaid'").bind(now(), row.id),
+        c.env.DB.prepare("UPDATE jobs SET payment_method = 'wallet', payment_status = 'settled', updated_at = ? WHERE id = ?").bind(now(), job.id),
+        auditStmt(c.env.DB, { actorType: "user", actorId: user.id, action: "record.unlocked", targetType: "record", targetId: row.id, meta: { method: "wallet", total } }),
+      ],
+    );
+    if (!ok) throw new HttpError(402, "insufficient_balance", "錢包餘額不足，請先儲值或改用單次付款");
+    return c.json({ status: "paid" as const });
+  }
+  if (!paymentsAvailable(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
+  const info = unlockInfo(c.env, total);
+  const checkout = await startCheckout(c.env, {
+    owner,
+    kind: "job",
+    jobId: job.id,
+    amountCents: info.pay.amount,
+    email: c.get("identity").user?.email ?? null,
+    productName: "墨軸 Inkspool 紀錄解鎖",
+    description: "解鎖完整紀錄、下載、編輯與分享",
+    successPath: `/records/${row.id}?unlocked=1`,
+    cancelPath: `/records/${row.id}`,
+  });
+  return c.json({ status: "awaiting_payment" as const, checkoutUrl: checkout.url });
 });
 
 const PatchRecord = z.object({
@@ -300,7 +351,8 @@ records.delete("/api/folders/:id", async (c) => {
 records.get("/api/library/export.zip", async (c) => {
   const owner = requireOwner(c);
   const env = c.env;
-  const rows = await all<RecordRow>(env.DB, "SELECT * FROM records WHERE owner_type = ? AND owner_id = ? AND deleted_at IS NULL ORDER BY created_at", owner.type, owner.id);
+  // unpaid previews are never exported
+  const rows = await all<RecordRow>(env.DB, "SELECT * FROM records WHERE owner_type = ? AND owner_id = ? AND deleted_at IS NULL AND payment_status = 'paid' ORDER BY created_at", owner.type, owner.id);
   const folders = new Map((await all<{ id: string; name: string }>(env.DB, "SELECT id, name FROM folders WHERE owner_type = ? AND owner_id = ?", owner.type, owner.id)).map((f) => [f.id, f.name]));
   const entries: ZipEntry[] = [];
   const index: unknown[] = [];

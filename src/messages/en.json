@@ -54,7 +54,8 @@
     "storyDecision": "Decided",
     "storyCheck": "Check",
     "storyOffline": "Offline",
-    "replay": "Play again"
+    "replay": "Play again",
+    "sample": "See a sample record"
   },
   "drop": {
     "title": "Drop a recording here",
@@ -75,7 +76,7 @@
     "startWallet": "Reserve from wallet and start",
     "startCheckout": "Pay and start",
     "waitUploads": "Waiting for uploads",
-    "privacyNote": "Original audio is deleted right after transcription, with a timestamp",
+    "privacyNote": "Audio deleted after transcription",
     "removeFile": "Remove {name}",
     "uploadProgress": "{name} upload progress",
     "uploaded": "Uploaded",
@@ -94,7 +95,9 @@
     "kindPhoto": "Photo",
     "rejected": "{name}: {reason}",
     "optionsAria": "Cost and start",
-    "compactTitle": "New record"
+    "compactTitle": "New record",
+    "startPreview": "Make a preview",
+    "trustLine": "Audio deleted after transcription · Failed jobs are free"
   },
   "modes": {
     "editorial": {
@@ -147,7 +150,7 @@
     "enhanceOn": "On (recommended)",
     "enhanceOff": "Off (already mastered)",
     "byoaiTitle": "Use your own AI (asset pack)",
-    "byoaiBody": "Already pay for Claude or ChatGPT? We run the dual transcription and cross-check only, then you download the transcripts, report, slides, photos and a tuned prompt to paste into your AI. No Claude charge."
+    "byoaiBody": "Transcribe + cross-check only; paste the pack into your own AI."
   },
   "health": {
     "ok": "Volume is fine",
@@ -168,7 +171,7 @@
     "cap": "Cap",
     "capLong": "At most (quote cap)",
     "capOf": "cap {amount}",
-    "note": "You pay the actual cost after the run, never more than the cap. Failed jobs are free.",
+    "note": "Billed at actual cost; failures are free.",
     "actual": "Actual cost",
     "twd": "In TWD",
     "absorbed": "Usage went {amount} over the cap; Inkspool covered it.",
@@ -191,7 +194,9 @@
       "hosting": "R2 storage and short link",
       "tip": "Flat per record"
     },
-    "details": "Breakdown"
+    "details": "Breakdown",
+    "approx": "About {amount}",
+    "capShort": "At most {amount}"
   },
   "pay": {
     "methodAria": "Payment method",
@@ -206,7 +211,17 @@
     "floorTwd": "This record costs at most {cap}; a one-off payment is at least {min}",
     "floorTopupTwd": "Top up NT$100 instead",
     "floorLoginTwd": "Sign in and top up NT$100",
-    "creditNote": "Paid through NewebPay (cards, Apple Pay, Google Pay, Taiwan Pay). You pay the actual cost; anything above it becomes wallet balance"
+    "preview": "Preview first",
+    "previewShort": "pay if you like it",
+    "minShort": "One-off payments start at {min}",
+    "methodsAria": "Payment methods",
+    "card": "Card",
+    "newebpay": "NewebPay",
+    "previewOff": {
+      "too_long": "Recordings over 30 min are paid upfront",
+      "daily_limit": "Today's free preview is used",
+      "has_unpaid": "You have an unpaid preview"
+    }
   },
   "job": {
     "notFoundTitle": "Can’t open this job",
@@ -269,7 +284,7 @@
     "deleteTitle": "Delete this record?",
     "deleteBody": "The record, transcript, report and share link will all be deleted. This can’t be undone.",
     "packTitle": "Your asset pack is ready",
-    "packBody": "Both transcripts, the cross-check report, slide text, photos and a tuned prompt ({size}). Follow PROMPT.md to paste it into your AI.",
+    "packBody": "Transcripts, report and prompt ({size}).",
     "packDownload": "Download pack",
     "copyPrompt": "Copy prompt",
     "promptCopied": "Prompt copied",
@@ -548,7 +563,13 @@
     "no_etag": "Upload finished without confirmation, try again shortly",
     "bad_response": "Unexpected upload response, please retry",
     "part_failed": "Upload failed ({status}), please retry",
-    "email_not_allowed": "Please use a major email provider (such as Gmail, iCloud, Outlook, Yahoo, Proton, or an .edu address). Disposable emails aren't supported"
+    "email_not_allowed": "Please use a major email provider (such as Gmail, iCloud, Outlook, Yahoo, Proton, or an .edu address). Disposable emails aren't supported",
+    "PAYMENT_REQUIRED": "Pay to download, share or edit",
+    "preview_has_unpaid": "You have an unpaid preview. Unlock or delete it first",
+    "preview_daily_limit": "Today's free preview is used. You can pay upfront",
+    "preview_too_long": "Recordings over 30 minutes are paid upfront",
+    "preview_byoai": "Asset packs are paid upfront",
+    "already_paid": "Already unlocked"
   },
   "mascot": {
     "idle": "Moku is waiting for your recording",
@@ -605,5 +626,12 @@
     "cleanBody": "A clean layout that still takes its colours from your slides and photos. Lighter charts, lower cost",
     "crafted": "Rich & illustrated",
     "craftedBody": "Diagrams, frameworks and visual motifs from your slides redrawn as illustrations, with interactive charts"
+  },
+  "unlock": {
+    "aria": "Pay to unlock",
+    "chip": "Preview",
+    "note": "Includes misc. overhead. Unlocks the full record",
+    "cta": "Pay to unlock",
+    "done": "Unlocked. Download, edit and share away"
   }
 }

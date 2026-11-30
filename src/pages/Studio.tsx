@@ -9,7 +9,7 @@ import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage,
 import { api, ApiError, errorText } from "../lib/api";
 import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob } from "../lib/upload";
 import { enhanceAudioFile, type HealthMsg } from "../lib/audioEnhance";
-import { Link, useRouter } from "../lib/router";
+import { useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDuration, KIND_RULES } from "../../shared/files";
@@ -60,9 +60,10 @@ export function Studio() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [preview, setPreview] = useState<{ eligible: boolean; reason: string | null } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [paymentChoice, setPayment] = useState<"wallet" | "checkout" | null>(null);
+  const [paymentChoice, setPayment] = useState<"preview" | "wallet" | "checkout" | null>(null);
   /** bumps when uploads that are not file rows (PDF page images) finish, so the quote refreshes */
   const [assetRev, setAssetRev] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -183,8 +184,9 @@ export function Studio() {
     const timer = setTimeout(async () => {
       try {
         await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
-        const q = await api<{ quote: Quote }>(`/api/jobs/${job.id}/quote`);
+        const q = await api<{ quote: Quote; preview?: { eligible: boolean; reason: string | null } }>(`/api/jobs/${job.id}/quote`);
         setQuote(q.quote);
+        setPreview(q.preview ?? null);
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) return;
         toast({ tone: "error", text: errorText(e, tRef.current) });
@@ -195,7 +197,10 @@ export function Studio() {
 
   const balance = me?.user?.walletBalanceMicros ?? 0;
   const walletOk = !!(quote && me?.user && balance >= quote.capMicros);
-  const payment: "wallet" | "checkout" = walletOk ? (paymentChoice ?? "wallet") : "checkout";
+  const previewOk = !!preview?.eligible;
+  // default: preview first when allowed, else the wallet when it covers the cap, else one-off checkout
+  const payment: "preview" | "wallet" | "checkout" =
+    paymentChoice === "preview" && previewOk ? "preview" : paymentChoice === "wallet" && walletOk ? "wallet" : paymentChoice === "checkout" ? "checkout" : previewOk ? "preview" : walletOk ? "wallet" : "checkout";
   const paymentsOff = payment === "checkout" && me != null && !me.features.stripe;
   const twd = quote?.pay?.currency === "twd";
 
@@ -205,7 +210,7 @@ export function Studio() {
   const totalAudioMs = items.filter((i) => i.kind === "audio").reduce((a, i) => a + (i.durationMs ?? 0), 0);
   const mokuState: MokuState = dragging ? "listening" : busy ? "listening" : items.some((i) => i.state === "error") ? "error" : audioDone ? "ready" : "idle";
 
-  const start = async (method: "wallet" | "checkout") => {
+  const start = async (method: "preview" | "wallet" | "checkout") => {
     if (!job) return;
     setStarting(true);
     try {
@@ -274,6 +279,9 @@ export function Studio() {
             </h1>
             <p className="studio-sub">{t("hero.sub")}</p>
             {dropZone}
+            <a className="sample-link" href="/sample/" target="_blank" rel="noopener" data-testid="sample-link">
+              {t("hero.sample")} →
+            </a>
             <ul className="trust-strip" aria-label={t("trust.aria")}>
               {TRUST.map((k) => (
                 <li key={k} title={t(`trust.${k}Body`)}>
@@ -446,16 +454,26 @@ export function Studio() {
               {quote && audioDone ? <QuoteLedger quote={quote} rate={me?.usdTwdRate ?? 32} transcriptMode={mode === "transcript" && !byoai} /> : <p className="muted">{t("studio.costPending")}</p>}
               {quote && audioDone && (
                 <div className="pay">
-                  {me?.user ? (
+                  {previewOk || me?.user ? (
                     <div className="pay-choice" role="radiogroup" aria-label={t("pay.methodAria")}>
-                      <label className={payment === "wallet" ? "is-on" : ""}>
+                      {previewOk && (
+                        <label className={payment === "preview" ? "is-on" : ""} data-testid="pay-preview">
+                          <input type="radio" name="pay" checked={payment === "preview"} onChange={() => setPayment("preview")} />
+                          <span>
+                            {t("pay.preview")} <small>{t("pay.previewShort")}</small>
+                          </span>
+                        </label>
+                      )}
+                      {me?.user && (
+                      <label className={payment === "wallet" ? "is-on" : ""} data-testid="pay-wallet">
                         <input type="radio" name="pay" checked={payment === "wallet"} disabled={balance < quote.capMicros} onChange={() => setPayment("wallet")} />
                         <span>
                           {t("pay.wallet")} <span className="mono">{formatUsd(balance)}</span>
                           {balance < quote.capMicros && <small>{t("pay.walletShort")}</small>}
                         </span>
                       </label>
-                      <label className={payment === "checkout" ? "is-on" : ""}>
+                      )}
+                      <label className={payment === "checkout" ? "is-on" : ""} data-testid="pay-checkout">
                         <input type="radio" name="pay" checked={payment === "checkout"} onChange={() => setPayment("checkout")} />
                         <span>
                           {t("pay.checkout")} <span className="mono">{quote.pay ? formatPayAmount(quote.pay.currency, quote.pay.amount) : formatUsd(quote.stripe.checkoutCents * 10_000)}</span>
@@ -464,26 +482,26 @@ export function Studio() {
                     </div>
                   ) : null}
                   {payment === "checkout" && (quote.pay?.belowFloor ?? quote.stripe.belowFloor) && !paymentsOff && (
-                    <div className="floor-note">
-                      <p>{twd ? t("pay.floorTwd", { cap: formatUsd(quote.capMicros), min: formatPayAmount("twd", quote.pay!.floor) }) : t("pay.floor", { cap: formatUsd(quote.capMicros) })}</p>
-                      <p>
-                        {me?.user ? <Link to="/wallet?return=/">{t(twd ? "pay.floorTopupTwd" : "pay.floorTopup")}</Link> : <Link to="/login?redirect=/wallet">{t(twd ? "pay.floorLoginTwd" : "pay.floorLogin")}</Link>}
-                        {t("pay.floorSep")}
-                        {t("pay.floorAfter")}
-                      </p>
-                    </div>
+                    <p className="pay-line">{t("pay.minShort", { min: quote.pay ? formatPayAmount(quote.pay.currency, quote.pay.floor) : "US$0.50" })}</p>
                   )}
+                  {!previewOk && preview?.reason && preview.reason !== "byoai" && <p className="pay-line">{t(`pay.previewOff.${preview.reason}`)}</p>}
                   {paymentsOff && (
                     <p className="alert alert-info" role="note" data-testid="payments-off">
                       {t("unavailable.payments")}
                     </p>
                   )}
                   <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy || paymentsOff} onClick={() => void start(payment)} data-testid="start-job">
-                    {busy ? t("studio.waitUploads") : payment === "wallet" ? t("studio.startWallet") : t("studio.startCheckout")}
+                    {busy ? t("studio.waitUploads") : payment === "preview" ? t("studio.startPreview") : payment === "wallet" ? t("studio.startWallet") : t("studio.startCheckout")}
                   </Button>
-                  {payment === "checkout" && twd && <p className="start-note">{t("pay.creditNote")}</p>}
+                  {twd && payment !== "wallet" && (
+                    <ul className="pay-methods" aria-label={t("pay.methodsAria")}>
+                      {["Apple Pay", "Google Pay", t("pay.card"), t("pay.newebpay")].map((m) => (
+                        <li key={m}>{m}</li>
+                      ))}
+                    </ul>
+                  )}
                   <p className="start-note">
-                    <IconShield size={16} /> {t("studio.privacyNote")}
+                    <IconShield size={15} /> {t("studio.trustLine")}
                   </p>
                 </div>
               )}

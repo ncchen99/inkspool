@@ -816,3 +816,66 @@
 .field-warn {
   color: var(--amber-ink);
 }
+
+/* quiet text button: same visual weight as the icon-only ghost buttons beside it */
+.quiet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 0.88rem/1 var(--font-sans);
+  cursor: pointer;
+}
+.quiet-btn:hover,
+.quiet-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+}
+/* ✦ AI 修改: warm floating action button, bottom-right of the record */
+.ai-fab {
+  position: fixed;
+  right: max(var(--s-5), env(safe-area-inset-right));
+  bottom: max(var(--s-5), env(safe-area-inset-bottom));
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--action);
+  color: var(--on-action);
+  font: 600 0.95rem/1 var(--font-sans);
+  box-shadow: 0 10px 28px -10px rgb(196 64 31 / 0.6), var(--shadow-1);
+  cursor: pointer;
+  transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.ai-fab:hover {
+  transform: translateY(-2px);
+  background: var(--action-hover);
+}
+@media (max-width: 640px) {
+  /* compact icon pill above the mobile bottom action bar */
+  .ai-fab {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    right: var(--s-3);
+    height: 44px;
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  .ai-fab-label {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-fab {
+    transition: none;
+  }
+}

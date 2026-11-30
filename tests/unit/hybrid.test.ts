@@ -64,9 +64,11 @@ describe("hybrid writer pricing", () => {
     expect(usesWriter({ writer: "gemini", mode: "editorial", byoai: true })).toBe(false);
   });
   it("bills the writer's exact tokens on the receipt", () => {
-    const r = finalize({ sonioxDurationsMs: [60_000], hosted: false, writer: { model: "gemini-2.5-flash", inputTokens: 20_000, outputTokens: 8_000 }, claude: [] }, 10_000_000);
+    const r = finalize({ sonioxDurationsMs: [60_000], hosted: false, writer: { model: "gemini-3.8-flash", inputTokens: 20_000, outputTokens: 8_000 }, claude: [] }, 10_000_000);
     const w = r.lines.find((l) => l.item === "writer")!;
-    expect(w.amountMicros).toBe(Math.round(20_000 * 0.3 + 8_000 * 2.5));
+    expect(w.amountMicros).toBe(Math.round(20_000 * 0.75 + 8_000 * 3.75)); // priced per model
+    const lite = finalize({ sonioxDurationsMs: [60_000], hosted: false, writer: { model: "gemini-3.5-flash-lite", inputTokens: 20_000, outputTokens: 8_000 }, claude: [] }, 10_000_000);
+    expect(lite.lines.find((l) => l.item === "writer")!.amountMicros).toBe(Math.round(20_000 * 0.3 + 8_000 * 2.5));
   });
 });
 
@@ -105,6 +107,21 @@ describe("GeminiManuscriptWriter", () => {
   it("fails cleanly (so the pipeline falls back to Claude-only)", async () => {
     const stub = fetchStub([[/generateContent/, () => new Response("nope", { status: 500 })]]);
     await expect(new GeminiManuscriptWriter("k", "gemini-2.5-flash", stub.fetch as typeof fetch).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
+  });
+  it("falls back to the next model when the preferred one is overloaded or retired", async () => {
+    let n = 0;
+    const stub = fetchStub([[/generateContent/, (req) => {
+      n++;
+      if (req.url.includes("gemini-3.8-flash")) return new Response("busy", { status: 503 });
+      return json({ candidates: [{ content: { parts: [{ text: "# 稿" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
+    }]]);
+    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch).write(await genInput(), 8_000);
+    expect(n).toBe(2);
+    expect(m.usage.model).toBe("gemini-3.5-flash-lite"); // billed at the model that actually wrote
+    // a non-retryable failure (bad request) doesn't burn through the chain
+    const bad = fetchStub([[/generateContent/, () => new Response("bad", { status: 400 })]]);
+    await expect(new GeminiManuscriptWriter("k", ["a", "b"], bad.fetch as typeof fetch).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
+    expect(bad.calls).toHaveLength(1);
   });
   it("the mock writer is deterministic and reports usage", async () => {
     const m = await new MockManuscriptWriter().write(await genInput());

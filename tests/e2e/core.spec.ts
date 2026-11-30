@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createRecord, wavFile } from "./helpers";
+import { choosePayNow, createRecord, wavFile } from "./helpers";
 
 test("guest: upload → mode → mock pipeline → preview → download HTML → share link", async ({ page, context }) => {
   await page.goto("/");
@@ -13,6 +13,7 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
   await expect(page.locator(".ledger")).toContainText("雜支");
   await page.locator(".mode-card", { hasText: "詳細會議紀錄" }).click();
+  await choosePayNow(page);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();

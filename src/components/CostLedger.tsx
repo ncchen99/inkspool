@@ -20,20 +20,27 @@ function useLineText() {
 export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Quote; rate: number; transcriptMode?: boolean }) {
   const { t, locale } = useI18n();
   const text = useLineText();
+  const twd = quote.pay ? quote.pay.currency === "twd" : locale === "zh-TW";
+  const twdCeil = (micros: number) => Math.ceil(Math.round((micros / 1_000_000) * rate * 100) / 100);
   return (
     <div className="ledger" aria-label={t("ledger.aria")}>
+      {/* one number: the estimate in the currency people pay in; the cap is a small aside */}
       <div className="ledger-total">
-        <span>{t("ledger.estimate")}</span>
-        <span className="num ledger-big">{formatUsd(quote.estimateMicros)}</span>
-      </div>
-      <div className="ledger-sub">
-        <span>{t("ledger.capLong")}</span>
-        <span className="num">
-          {formatUsd(quote.capMicros)} {locale === "zh-TW" && <small>{formatTwd(quote.capMicros, rate)}</small>}
-        </span>
+        <span className="num ledger-big">{twd ? t("ledger.approx", { amount: `NT$${twdCeil(quote.estimateMicros)}` }) : formatUsd(quote.estimateMicros)}</span>
+        <small className="num ledger-cap">{t("ledger.capShort", { amount: twd ? `NT$${twdCeil(quote.capMicros)}` : formatUsd(quote.capMicros) })}</small>
       </div>
       <details className="ledger-details" data-testid="ledger-details">
         <summary>{t("ledger.details")}</summary>
+        <div className="ledger-sub">
+          <span>{t("ledger.estimate")}</span>
+          <span className="num">{formatUsd(quote.estimateMicros)}</span>
+        </div>
+        <div className="ledger-sub">
+          <span>{t("ledger.capLong")}</span>
+          <span className="num">
+            {formatUsd(quote.capMicros)} {locale === "zh-TW" && <small>{formatTwd(quote.capMicros, rate)}</small>}
+          </span>
+        </div>
         <ul className="ledger-lines">
           {quote.lines.map((l) => {
             const meta = l.item === "claude" ? { inputTokens: quote.claude?.inputTokens, outputTokens: quote.claude?.outputEstimate } : l.item === "writer" ? { inputTokens: quote.writer?.inputTokens, outputTokens: quote.writer?.outputEstimate } : { minutes: quote.audioMinutes };
@@ -52,8 +59,8 @@ export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Qu
             );
           })}
         </ul>
+        <p className="ledger-note">{t("ledger.note")}</p>
       </details>
-      <p className="ledger-note">{t("ledger.note")}</p>
     </div>
   );
 }

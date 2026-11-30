@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
 import { config, type Env } from "../env";
+import { consumePreviewAllowance, previewBlockedReason } from "../lib/records/paywall";
 import { payAdvice, quote, type Quote, type Receipt } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type JobStatus, type UploadDTO, type UploadKind } from "../../shared/types";
 import { KIND_RULES, MAX_TOTAL_AUDIO_BYTES, MAX_TOTAL_AUDIO_MS, PART_SIZE, extensionOf, safeFilename } from "../../shared/files";
@@ -285,10 +286,12 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
 jobs.get("/api/jobs/:id/quote", async (c) => {
   const job = await ownedJob(c.env, c.req.param("id"), requireOwner(c));
   const { quote: q, durationMs } = await computeQuote(c.env, job);
-  return c.json({ quote: q, audioDurationMs: durationMs, usdTwdRate: config(c.env).usdTwdRate });
+  const owner = requireOwner(c);
+  const blocked = await previewBlockedReason(c.env, owner, { durationMs, byoai: !!job.byoai, ipHash: c.get("identity").ipHash });
+  return c.json({ quote: q, audioDurationMs: durationMs, usdTwdRate: config(c.env).usdTwdRate, preview: { eligible: !blocked, reason: blocked } });
 });
 
-const StartBody = z.object({ payment: z.enum(["wallet", "checkout"]) });
+const StartBody = z.object({ payment: z.enum(["wallet", "checkout", "preview"]) });
 
 jobs.post("/api/jobs/:id/start", async (c) => {
   const owner = requireOwner(c);
@@ -307,6 +310,17 @@ jobs.post("/api/jobs/:id/start", async (c) => {
   if (durationMs > MAX_TOTAL_AUDIO_MS) throw badRequest("錄音總長超過 6 小時，請分成兩份處理", "too_long");
   await c.env.DB.prepare("UPDATE jobs SET quote_json = ?, quote_micros = ?, audio_duration_ms = ?, updated_at = ? WHERE id = ? AND status = 'draft'").bind(JSON.stringify(q), q.capMicros, durationMs, now(), job.id).run();
   const locked = (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!;
+
+  if (payment === "preview") {
+    // generate first, pay to unlock: ≤ 30 min, one unpaid record at a time, one preview per IP per 24 h
+    const blocked = await previewBlockedReason(c.env, owner, { durationMs, byoai: !!job.byoai, ipHash: c.get("identity").ipHash });
+    if (blocked) throw new HttpError(blocked === "has_unpaid" ? 409 : 403, `preview_${blocked}`, blocked === "has_unpaid" ? "你還有一份未付款的預覽，先解鎖或刪除它" : blocked === "too_long" ? "超過 30 分鐘的錄音需要先付款" : blocked === "daily_limit" ? "今天的免費預覽已用完，可以先付款" : "這個版型需要先付款");
+    if (!(await consumePreviewAllowance(c.env, c.get("identity").ipHash))) throw new HttpError(403, "preview_daily_limit", "今天的免費預覽已用完，可以先付款");
+    await c.env.DB.prepare("UPDATE jobs SET preview = 1, payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now(), job.id).run();
+    await transition(c.env.DB, job.id, "draft", "queued", "先整理預覽，完成後付款解鎖");
+    await dispatchJob(c.env, c.executionCtx, job.id);
+    return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });
+  }
 
   if (payment === "wallet") {
     const user = c.get("identity").user;

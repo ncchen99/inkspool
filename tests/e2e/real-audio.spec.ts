@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { choosePayNow } from "./helpers";
 
 /**
  * Real phone recording through the browser pipeline: Web Audio decode → shared DSP in a Web Worker
@@ -28,6 +29,7 @@ test("real m4a: audio conditioning → upload → full flow", async ({ page }) =
   if (/人聲增強/.test(name)) expect(healthText).not.toMatch(/無法解碼|原檔/);
 
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
+  await choosePayNow(page);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();

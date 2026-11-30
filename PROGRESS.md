@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 9 complete; Phase 10 (A/B benchmark) next
-- **Overall Status**: Phase 1–8 complete; live at https://inkspool.app (Phase 8 deploy goes out with Phase 9 §4)
+- **Current Phase**: Phase 9B complete; Phase 10 (A/B benchmark) in progress
+- **Overall Status**: Phase 1–9B complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -18,6 +18,7 @@
 - [x] **Phase 7**: Brand & UX Overhaul (Design Review Subagent + web references, Cute Mascot via ChatGPT in Chrome, `zh-tw-writing` copy tightening + SVG storytelling + hero animation, zero periods on headings, full `zh-TW`/`en` bilingual i18n, PM real PDF/PPTX/feature audit in `docs/PM_AUDIT_REPORT.md`) + `inkspool.app` Domain, Email Service, API Keys & Live Deploy (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
 - [x] **Phase 8**: Mascot Mouth Fix (Moku v2.1 — committed `c4f850b`), MIT License, Web Analytics CSP Allowlist & Deep Performance/Security Audit (`docs/PHASE8_MASCOT_AND_PERF_SEC_SPEC.md`)
 - [x] **Phase 9**: Record/Editor UI Distillation (2nd-Reviewer critique, icon-only secondary controls, calm chrome), Craft Tier (`樸素一點` / `精緻一點`), Gemini-Prose + Claude-Design Hybrid Pipeline & Live Chrome API Keys + E2E (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
+- [x] **Phase 9B**: Pay-after-preview gate (one unpaid preview per owner, ≤30 min, 1/IP/24h, 402 on every gated route, server-side truncated view), divider-free file list, single View↔Edit toggle + quiet 分享 + floating ✦ AI 修改, 看成品範例 sample record, copy diet (`docs/PHASE9B_PAY_AFTER_PREVIEW_AND_UI_REFINEMENTS.md`)
 - [ ] **Phase 10**: A/B Quality Benchmark (Same real recording `10月16日 下午1-25.m4a`: Local `recording-to-notes-page` Skill vs. Live Inkspool Platform → 6-dimension rubric comparison + PM 2nd-Reviewer screenshot review → prompt/design optimization loop; personal outputs gitignored in `benchmarks/`, see `docs/PHASE10_AB_QUALITY_BENCHMARK_PLAN.md`)
 
 ## Phase 1 deliverables (done)
@@ -113,6 +114,16 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 9B deliverables (done) — 204 Vitest · 12 Playwright E2E · typecheck · lint · build · npm audit 0 · secret scan clean
+| § | What shipped |
+|---|---|
+| 1 File list | One rounded surface per file group, hover tint, no `border-bottom` dividers |
+| 2 Record/editor chrome | One `mode-toggle` button (檢視 ↔ 編輯), 分享 as a `quiet-btn`, ✦ AI 修改 as a bottom-right `.ai-fab` (icon pill on phones) |
+| 3 Generate, then pay | `migrations/0005_record_paywall.sql` (`records.payment_status`, `jobs.preview`); `worker/lib/records/paywall.ts`: eligibility (≤30 min audio, not BYOAI, no other unpaid record, 1 preview per IP per 24 h via `rate_limits`), `paywallMiddleware` (402 `PAYMENT_REQUIRED` for owners on download/pack/prompt/report/transcript/host/editor/content/checkpoint/assets/revisions/chat/republish/edit/print; non-owners still 404), `/r/:id/view` serves the first ~35% cut at a block boundary + frosted fade + copy/print/context-menu deterrents. Unlock via wallet (atomic debit + flip, idempotent) or checkout/NewebPay (`?unlocked=1`); overpayment credited back. Auto-host skipped for unpaid records; export.zip skips them. Studio defaults to 先整理預覽 when eligible; Record shows a 預覽 chip and the unlock bar. Tests: `tests/integration/paywall.test.ts` (5), NewebPay unlock, `tests/e2e/preview.spec.ts` |
+| 4 Landing + copy | `public/sample/index.html` is a real two-stage render of a fictional book-club transcript (`scripts/sample/book-club-transcript.json`, `scripts/render-record.ts`), served under the user-HTML sandbox CSP; 「看成品範例 →」 link under the drop zone. Cost card: one `約 NT$X` + small `上限 NT$Y`, line items folded into 明細; payment badges (Apple Pay · Google Pay · 信用卡 · 藍新) replace the long paragraph; one-line trust footer; helper texts cut to ≤18 characters |
+| Fixes found on the way | Sanitizer kept dropping the `/` of self-closing SVG tags, so `<rect …/>` swallowed its siblings and charts rendered empty (fixed + regression test). `gemini-2.5-flash` is closed to new projects: STT now uses `gemini-3.5-flash-lite`; the writer tries `gemini-3.8-flash` then falls back to `gemini-3.5-flash-lite` on 404/429/5xx/timeout, each priced per model (`GEMINI_RATES`) |
+| Ops | Email Routing verified (`support@`, `billing@` → owner, enabled). Screenshots refreshed (+ `record-preview-zh`), NewebPay store images re-exported |
+
 ## Phase 9 progress (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
 | § | Status | What shipped |
 |---|---|---|
@@ -172,15 +183,16 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 ## Missing API Keys / User Actions Needed
 - `SONIOX_API_KEY`: ✅ present (`~/.config/soniox/env`); live adapter verified
 - **Live site**: https://inkspool.app (deployed 2026-11-30). Add keys to `~/.config/inkspool/secrets.env`, then rerun `SKIP_CHECK=1 ./scripts/deploy.sh`
-- `ANTHROPIC_API_KEY`: ❌ needed for Claude generation + AI revisions (BYOAI mode works without it)
+- `ANTHROPIC_API_KEY`: ✅ live
+- `GEMINI_API_KEY`: ✅ live — ⚠️ **enable billing on the AI Studio project `inkspool`**: on the free tier Google may use prompts for training, which is not acceptable for user recordings. `gemini-3.8-flash` list price doubles on 2027-01-01 (update `GEMINI_RATES`)
 - `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: ❌ needed for payments (webhook endpoint `/api/webhooks/stripe`)
-- `GEMINI_API_KEY` or `DEEPGRAM_API_KEY`: ⚠️ recommended (otherwise Soniox-only, not billed for a secondary engine)
 - Email sender: ✅ Cloudflare Email Service on `inkspool.app`
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: optional
 - Stripe webhook endpoint `https://inkspool.app/api/webhooks/stripe` (4 checkout events), test mode first
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-11-30 23:59`: Phase 9B complete — pay-after-preview, UI refinements, sample record, copy diet; migration 0005.
 - `2026-11-30 00:10`: Phase 6 complete — inkspool-* D1/R2/KV provisioned and migrated, dry-run deploy verified, README + DEPLOY_CHECKLIST + deploy script.
 - `2026-11-29 23:45`: Phase 5 complete — audit fixes, full suite green, live Soniox smoke test.
 - `2026-11-29 23:10`: Phase 4.6 complete — client-side speech conditioning, verified on the real recording.

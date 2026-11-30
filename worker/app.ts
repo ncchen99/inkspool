@@ -5,6 +5,7 @@ import { HttpError } from "./lib/http";
 import { identityMiddleware, type Identity } from "./lib/auth/identity";
 import { csrfMiddleware } from "./lib/security/csrf";
 import { rateLimit, shareLimit } from "./lib/security/ratelimit";
+import { paywallMiddleware } from "./lib/records/paywall";
 import { appCsp, SECURITY_HEADERS } from "./lib/security/csp";
 import { log } from "./lib/security/redact";
 import { auth } from "./routes/auth";
@@ -48,6 +49,8 @@ export function createApp() {
   app.use("/api/slugs/check", shareLimit());
   app.use("/api/*", csrfMiddleware);
   app.use("/dev/*", csrfMiddleware);
+  // unpaid preview records: exports, sharing and the editor answer 402 (Phase 9B §3)
+  app.use("*", paywallMiddleware);
 
   app.route("/", auth);
   app.route("/", jobs);

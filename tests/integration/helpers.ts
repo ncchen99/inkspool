@@ -7,6 +7,8 @@ export const ORIGIN = "http://localhost:5173";
 export class Browser {
   cookies = new Map<string, string>();
   csrf = "";
+  /** optional client IP (sent as cf-connecting-ip, like Cloudflare does) */
+  constructor(readonly ip?: string) {}
 
   cookieHeader() {
     return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
@@ -26,6 +28,7 @@ export class Browser {
   async fetch(path: string, init: RequestInit & { json?: unknown; noCsrf?: boolean; origin?: string | null } = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.cookies.size) headers.set("cookie", this.cookieHeader());
+    if (this.ip) headers.set("cf-connecting-ip", this.ip);
     const method = (init.method ?? (init.json !== undefined ? "POST" : "GET")).toUpperCase();
     if (method !== "GET" && method !== "HEAD") {
       if (init.origin !== null) headers.set("origin", init.origin ?? ORIGIN);

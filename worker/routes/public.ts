@@ -3,7 +3,8 @@ import type { AppEnv } from "../app";
 import { config } from "../env";
 import { first, now } from "../lib/db";
 import { ownerOf } from "../lib/auth/identity";
-import { getRecordRow } from "../lib/records/store";
+import { buildRecordHtml, getRecordRow, loadSource } from "../lib/records/store";
+import { PREVIEW_GUARD, previewTail, truncateArticle } from "../lib/records/paywall";
 import { resolveSlug, kvKey } from "../lib/records/hosting";
 import { userHtmlHeaders } from "../lib/security/csp";
 import { escapeHtml } from "../lib/security/escape";
@@ -113,6 +114,17 @@ async function ownedHtml(c: Context<AppEnv>, id: string): Promise<string | null>
 
 /** Owner preview, loaded inside <iframe sandbox="allow-scripts allow-popups"> by the app. Streamed. */
 publicRoutes.get("/r/:id/view", async (c) => {
+  const owner = ownerOf(c.get("identity"));
+  const rec = await getRecordRow(c.env, c.req.param("id"));
+  if (owner && rec && rec.owner_type === owner.type && rec.owner_id === owner.id && (rec as { payment_status?: string }).payment_status === "unpaid") {
+    // Unpaid preview: only the truncated article is ever built and sent (Phase 9B §3)
+    const source = await loadSource(c.env, rec.id);
+    if (!source) return notFoundPage("找不到這份記錄，可能需要先登入。");
+    const html = (await buildRecordHtml(c.env, { ...source, article: truncateArticle(source.article) }, { noindex: true }))
+      .replace(/<\/head>/i, `${PREVIEW_GUARD}</head>`)
+      .replace(/<\/body>/i, `${previewTail(source.lang)}</body>`);
+    return new Response(html, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
+  }
   const obj = await ownedHtmlObject(c, c.req.param("id"));
   if (!obj) return notFoundPage("找不到這份記錄，可能需要先登入。");
   return new Response(obj.body, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });

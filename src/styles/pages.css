@@ -1709,3 +1709,108 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* unpaid preview: one slim bar with the exact amount and one action */
+.doc-unpaid {
+  position: relative;
+}
+.unlock-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(var(--s-4), env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-2);
+  max-width: calc(100vw - 24px);
+}
+.unlock-copy {
+  display: grid;
+  line-height: 1.25;
+}
+.unlock-copy strong {
+  font-size: 1.15rem;
+}
+.unlock-copy small {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+.unlock-bar .btn {
+  border-radius: 999px;
+}
+
+/* quote card diet (Phase 9B §4.3) */
+.ledger-total {
+  align-items: baseline;
+  gap: var(--s-3);
+}
+.ledger-cap {
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+.ledger-details .ledger-sub {
+  font-size: 0.85rem;
+}
+.pay-line {
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  margin: 0;
+}
+.pay-methods {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pay-methods li {
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--ink-muted);
+  font-size: 0.74rem;
+}
+.pay-choice small {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  margin-left: 4px;
+}
+
+/* studio file list: one cohesive surface, no repeated divider lines (Phase 9B §1) */
+.file-list {
+  border-top: 0;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  border-radius: var(--r-3);
+  padding: var(--s-1) var(--s-2);
+}
+.file-row {
+  border-bottom: 0;
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-2);
+}
+.file-row:hover {
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+.file-list + .file-list {
+  margin-top: var(--s-2);
+}
+
+.sample-link {
+  justify-self: start;
+  color: var(--vermilion-ink);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--vermilion-ink) 35%, transparent);
+}
+.sample-link:hover {
+  border-bottom-color: var(--vermilion-ink);
+}

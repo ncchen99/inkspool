@@ -37,8 +37,11 @@ interface PayRow {
 
 const ID = /^pay_[a-z2-9]{20}$/;
 
-function successPath(pay: PayRow): string {
-  return pay.kind === "job" && pay.job_id ? `/jobs/${pay.job_id}?paid=1` : "/wallet?topup=success";
+/** Where the payer lands after success: the unlocked record for a preview, the job, or the wallet. */
+async function successPath(env: Env, pay: PayRow): Promise<string> {
+  if (pay.kind !== "job" || !pay.job_id) return "/wallet?topup=success";
+  const job = await first<{ preview: number; record_id: string | null }>(env.DB, "SELECT preview, record_id FROM jobs WHERE id = ?", pay.job_id);
+  return job?.preview && job.record_id ? `/records/${job.record_id}?unlocked=1` : `/jobs/${pay.job_id}?paid=1`;
 }
 function cancelPath(pay: PayRow): string {
   return pay.kind === "job" && pay.job_id ? `/jobs/${pay.job_id}?cancelled=1` : "/wallet?topup=cancelled";
@@ -108,7 +111,7 @@ newebpay.get("/api/billing/newebpay/checkout/:paymentId", async (c) => {
   const owner = ownerOf(c.get("identity"));
   const pay = ID.test(id) ? await first<PayRow>(c.env.DB, "SELECT * FROM payments WHERE id = ? AND provider = 'newebpay'", id) : null;
   if (!pay || !owner || pay.owner_type !== owner.type || pay.owner_id !== owner.id) throw notFound("找不到這筆付款");
-  if (pay.status !== "pending") return c.redirect(pay.status === "paid" ? successPath(pay) : cancelPath(pay), 303);
+  if (pay.status !== "pending") return c.redirect(pay.status === "paid" ? await successPath(c.env, pay) : cancelPath(pay), 303);
   const app = cfg.appUrl;
   const form = await buildMpgForm(
     {
@@ -160,7 +163,7 @@ newebpay.post("/api/billing/newebpay/return", async (c) => {
   });
   if (!r.pay) return c.redirect("/library", 303);
   const paid = (await first<{ status: string }>(c.env.DB, "SELECT status FROM payments WHERE id = ?", r.pay.id))?.status;
-  return c.redirect(paid === "paid" || paid === "partially_refunded" || paid === "refunded" ? successPath(r.pay) : cancelPath(r.pay), 303);
+  return c.redirect(paid === "paid" || paid === "partially_refunded" || paid === "refunded" ? await successPath(c.env, r.pay) : cancelPath(r.pay), 303);
 });
 
 // ───────────────────────────── mock gateway (INKSPOOL_MOCK_EXTERNAL=1 only) ─────────────────────────────
@@ -203,5 +206,5 @@ newebpay.post("/dev/newebpay/:paymentId/:action", async (c) => {
     cfg.newebpay.keys,
   );
   await handleNewebpayNotify(c.env, c.executionCtx, signed);
-  return c.redirect(ok ? successPath(pay) : cancelPath(pay), 303);
+  return c.redirect(ok ? await successPath(c.env, pay) : cancelPath(pay), 303);
 });

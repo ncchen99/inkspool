@@ -54,7 +54,8 @@
     "storyDecision": "決定",
     "storyCheck": "需確認",
     "storyOffline": "離線 HTML",
-    "replay": "再播一次"
+    "replay": "再播一次",
+    "sample": "看成品範例"
   },
   "drop": {
     "title": "把錄音拖進來",
@@ -75,7 +76,7 @@
     "startWallet": "從錢包預留並開始",
     "startCheckout": "付款並開始",
     "waitUploads": "等檔案上傳完",
-    "privacyNote": "原始錄音轉錄完立即刪除，並記下刪除時間",
+    "privacyNote": "原始錄音轉完即刪",
     "removeFile": "移除 {name}",
     "uploadProgress": "{name} 上傳進度",
     "uploaded": "上傳完成",
@@ -94,7 +95,9 @@
     "kindPhoto": "照片",
     "rejected": "{name}：{reason}",
     "optionsAria": "費用與開始",
-    "compactTitle": "新紀錄"
+    "compactTitle": "新紀錄",
+    "startPreview": "先整理預覽",
+    "trustLine": "音檔轉完即刪・失敗不收費"
   },
   "modes": {
     "editorial": {
@@ -147,7 +150,7 @@
     "enhanceOn": "開（建議）",
     "enhanceOff": "關（已處理過的錄音）",
     "byoaiTitle": "自行使用 AI（素材包）",
-    "byoaiBody": "已訂閱 Claude 或 ChatGPT？只做雙引擎轉錄與比對，下載逐字稿、比對報告、簡報、照片和調好的提示詞，自己貼給 AI 排版。不收 Claude 費用。"
+    "byoaiBody": "只轉錄比對，自己貼給 AI 排版"
   },
   "health": {
     "ok": "音量正常",
@@ -168,7 +171,7 @@
     "cap": "上限",
     "capLong": "最多（報價上限）",
     "capOf": "上限 {amount}",
-    "note": "跑完只收實際金額，不超過上限。沒完成不收費。",
+    "note": "只收實際用量，失敗不收費",
     "actual": "實際費用",
     "twd": "台幣參考",
     "absorbed": "實際用量超過上限 {amount}，這部分由墨軸吸收。",
@@ -191,7 +194,9 @@
       "hosting": "R2 儲存與短網址",
       "tip": "每份固定"
     },
-    "details": "明細"
+    "details": "明細",
+    "approx": "約 {amount}",
+    "capShort": "上限 {amount}"
   },
   "pay": {
     "methodAria": "付款方式",
@@ -206,7 +211,17 @@
     "floorTwd": "這份最多 {cap}，單次付款最低 {min}",
     "floorTopupTwd": "改成儲值 NT$100",
     "floorLoginTwd": "登入後儲值 NT$100",
-    "creditNote": "透過藍新金流付款（信用卡、Apple Pay、Google Pay、台灣 Pay）。跑完只收實際金額，多付的部分轉為錢包餘額"
+    "preview": "先整理預覽",
+    "previewShort": "滿意再付",
+    "minShort": "單次付款最低 {min}",
+    "methodsAria": "付款方式",
+    "card": "信用卡",
+    "newebpay": "藍新",
+    "previewOff": {
+      "too_long": "超過 30 分鐘的錄音要先付款",
+      "daily_limit": "今天的免費預覽用完了",
+      "has_unpaid": "還有一份未付款的預覽"
+    }
   },
   "job": {
     "notFoundTitle": "打不開這個工作",
@@ -269,7 +284,7 @@
     "deleteTitle": "刪除這份紀錄？",
     "deleteBody": "紀錄、逐字稿、比對報告和分享網址會一起刪除，無法復原。",
     "packTitle": "素材包準備好了",
-    "packBody": "內含兩份逐字稿、比對報告、簡報文字、照片和調好的提示詞（{size}）。下載後照 PROMPT.md 的步驟貼給你的 AI。",
+    "packBody": "逐字稿、比對報告與提示詞（{size}）",
     "packDownload": "下載素材包",
     "copyPrompt": "複製提示詞",
     "promptCopied": "提示詞已複製",
@@ -548,7 +563,13 @@
     "no_etag": "上傳完成但沒有收到確認碼，請稍後再試",
     "bad_response": "上傳回應格式錯誤，請重試",
     "part_failed": "上傳失敗（{status}），請重試",
-    "email_not_allowed": "目前僅支援常見信箱（如 Gmail、iCloud、Outlook、Yahoo、Proton 或學校 .edu 信箱），暫不支援免洗信箱"
+    "email_not_allowed": "目前僅支援常見信箱（如 Gmail、iCloud、Outlook、Yahoo、Proton 或學校 .edu 信箱），暫不支援免洗信箱",
+    "PAYMENT_REQUIRED": "付款後才能下載、分享或編輯",
+    "preview_has_unpaid": "還有一份未付款的預覽，先解鎖或刪除它",
+    "preview_daily_limit": "今天的免費預覽用完了，可以先付款",
+    "preview_too_long": "超過 30 分鐘的錄音要先付款",
+    "preview_byoai": "素材包要先付款",
+    "already_paid": "已經解鎖了"
   },
   "mascot": {
     "idle": "Moku 在等你的錄音",
@@ -605,5 +626,12 @@
     "cleanBody": "版面乾淨，配色仍取自簡報和照片；圖表從簡，費用較低",
     "crafted": "精緻一點",
     "craftedBody": "把簡報的圖解、框架和視覺母題畫成插圖，配互動圖表"
+  },
+  "unlock": {
+    "aria": "付款解鎖",
+    "chip": "預覽",
+    "note": "含雜支・付款後解鎖完整內容",
+    "cta": "付款解鎖並下載",
+    "done": "已解鎖，可以下載、編輯和分享了"
   }
 }

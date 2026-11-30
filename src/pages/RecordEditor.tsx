@@ -272,9 +272,6 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           </div>
         </div>
         <div className="doc-bar-end">
-          <Button variant={aiOpen ? "primary" : "secondary"} icon={<IconSparkle size={16} />} onClick={() => setAiOpen((v) => !v)} aria-pressed={aiOpen} data-testid="ai-toggle">
-            {t("editor.aiRevise")}
-          </Button>
           {record.hostedSlug && unpublished && (
             <Button variant="secondary" icon={<IconUpload size={18} />} onClick={() => void republish()} data-testid="republish">
               {t("editor.republish")}
@@ -284,16 +281,11 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
             <IconHistory size={18} />
           </button>
           {slots.actions}
-          <div className="mode-pill" role="radiogroup" aria-label={t("editor.modeAria")}>
-            <button role="radio" aria-checked={mode === "view"} className={mode === "view" ? "is-on" : ""} onClick={() => switchMode("view")} title={t("editor.view")}>
-              <IconEye size={15} />
-              <span className="mode-label">{t("editor.view")}</span>
-            </button>
-            <button role="radio" aria-checked={mode === "edit"} className={mode === "edit" ? "is-on" : ""} onClick={() => switchMode("edit")} title={t("editor.edit")} data-testid="mode-edit">
-              <IconEdit size={15} />
-              <span className="mode-label">{t("editor.edit")}</span>
-            </button>
-          </div>
+          {/* one toggle: shows the mode you can switch TO */}
+          <button className="quiet-btn mode-toggle" onClick={() => switchMode(mode === "view" ? "edit" : "view")} aria-pressed={mode === "edit"} data-testid={mode === "view" ? "mode-edit" : "mode-view"}>
+            {mode === "view" ? <IconEdit size={16} /> : <IconEye size={16} />}
+            <span>{mode === "view" ? t("editor.edit") : t("editor.view")}</span>
+          </button>
         </div>
       </header>
 
@@ -381,6 +373,12 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           referrerPolicy="no-referrer"
           data-testid={mode === "edit" ? "editor-frame" : "record-frame"}
         />
+        {!aiOpen && (
+          <button className="ai-fab" onClick={() => setAiOpen(true)} aria-label={t("editor.aiRevise")} data-testid="ai-toggle">
+            <IconSparkle size={18} />
+            <span className="ai-fab-label">{t("editor.aiRevise")}</span>
+          </button>
+        )}
         {aiOpen && (
           <AiPanel
             recordId={record.id}

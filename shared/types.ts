@@ -113,6 +113,8 @@ export interface RecordDTO {
   jobId: string | null;
   audioDeletedAt: number | null;
   hasOg: boolean;
+  /** 'unpaid' = generate-then-pay preview, locked until paid */
+  paymentStatus: "unpaid" | "paid";
   createdAt: number;
   updatedAt: number;
 }

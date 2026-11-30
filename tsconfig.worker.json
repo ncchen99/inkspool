@@ -5,5 +5,5 @@
     "types": ["./worker/worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"],
     "jsx": "react-jsx"
   },
-  "include": ["worker", "shared", "tests/unit", "tests/integration", "tests/fixtures"]
+  "include": ["worker", "shared", "tests/unit", "tests/integration", "tests/integration-newebpay", "tests/fixtures", "scripts/render-record.ts", "scripts/bench-r2.ts"]
 }

@@ -28,7 +28,13 @@ export function wavFile(seconds = 3, rate = 16000): string {
   return p;
 }
 
-/** Guest flow: upload → pay (mock Stripe) → wait for the record. Returns the record URL path. */
+/** Pick "pay now" explicitly: the free preview is the default while this browser/IP is eligible. */
+export async function choosePayNow(page: Page): Promise<void> {
+  const radio = page.getByTestId("pay-checkout");
+  if (await radio.count()) await radio.click();
+}
+
+/** Guest flow: upload → pay (mock checkout) → wait for the record. Returns the record URL path. */
 export async function createRecord(page: Page, opts: { title?: string; file?: string } = {}): Promise<string> {
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', opts.file ?? wavFile(3));
@@ -38,6 +44,7 @@ export async function createRecord(page: Page, opts: { title?: string; file?: st
     await page.getByLabel("活動名稱").fill(opts.title);
   }
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
+  await choosePayNow(page);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();

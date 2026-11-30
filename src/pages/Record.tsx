@@ -12,6 +12,7 @@ import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { dateFormatter, useI18n } from "../lib/i18n";
 import { formatBytes } from "../../shared/files";
+import { formatPayAmount, formatUsd, type PayAdvice } from "../../shared/pricing";
 import type { Receipt } from "../../shared/pricing";
 import type { FolderDTO, RecordDTO } from "../../shared/types";
 
@@ -20,6 +21,43 @@ interface RecordResponse {
   receipt: Receipt | null;
   paymentMethod: string | null;
   audioDeletion: { at: number; verified?: boolean } | null;
+  /** present while the record is an unpaid generate-then-pay preview */
+  unlock?: { totalMicros: number; pay: PayAdvice } | null;
+}
+
+/** Slim bottom bar on an unpaid preview: the exact amount and one action. */
+function UnlockBar({ recordId, unlock, onUnlocked }: { recordId: string; unlock: { totalMicros: number; pay: PayAdvice }; onUnlocked: () => void }) {
+  const { t } = useI18n();
+  const { me, refresh } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const wallet = !!me?.user && me.user.walletBalanceMicros >= unlock.totalMicros;
+  const unlockNow = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ status: string; checkoutUrl?: string }>(`/api/records/${recordId}/unlock`, { json: { payment: wallet ? "wallet" : "checkout" } });
+      if (r.checkoutUrl) window.location.assign(r.checkoutUrl);
+      else {
+        void refresh();
+        toast({ tone: "success", text: t("unlock.done") });
+        onUnlocked();
+      }
+    } catch (e) {
+      toast({ tone: "error", text: errorText(e, t) });
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="unlock-bar" role="region" aria-label={t("unlock.aria")} data-testid="unlock-bar">
+      <span className="unlock-copy">
+        <strong className="num">{wallet ? formatUsd(unlock.totalMicros, { precise: true }) : formatPayAmount(unlock.pay.currency, unlock.pay.amount)}</strong>
+        <small>{t("unlock.note")}</small>
+      </span>
+      <Button variant="primary" loading={busy} disabled={!wallet && !me?.features.stripe} onClick={() => void unlockNow()} data-testid="unlock-btn">
+        {t("unlock.cta")}
+      </Button>
+    </div>
+  );
 }
 
 /** Dropdown menu. `iconOnly` renders a borderless 32 px ghost button with the label as tooltip + aria-label. */
@@ -68,7 +106,7 @@ export interface EditorSlots {
 
 export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO, setRecord: (r: RecordDTO) => void, slots: EditorSlots) => ReactNode }) {
   const { me } = useSession();
-  const { navigate } = useRouter();
+  const { navigate, search } = useRouter();
   const { t, locale } = useI18n();
   const toast = useToast();
   const [data, setData] = useState<RecordResponse | null>(null);
@@ -81,6 +119,13 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   const [prompt, setPrompt] = useState<string | null>(null);
   const dateFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
 
+  const [rev, setRev] = useState(0);
+  useEffect(() => {
+    if (search.get("unlocked") === "1") {
+      toast({ tone: "success", text: t("unlock.done") });
+      navigate(`/records/${id}`, { replace: true });
+    }
+  }, [search, id, navigate, toast, t]);
   useEffect(() => {
     api<RecordResponse>(`/api/records/${id}`)
       .then(setData)
@@ -88,7 +133,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
     api<{ folders: FolderDTO[] }>("/api/folders")
       .then((r) => setFolders(r.folders))
       .catch(() => undefined);
-  }, [id]);
+  }, [id, rev]);
 
   useEffect(() => {
     if (data?.record.kind === "pack")
@@ -155,7 +200,8 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
     </div>
   );
 
-  const actions = (
+  const unpaid = r.paymentStatus === "unpaid" && !!data.unlock;
+  const actions = unpaid ? null : (
     <>
       <Menu label={t("record.download")} icon={<IconDownload size={18} />} testId="download-menu" iconOnly>
         {(close) => (
@@ -182,9 +228,10 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
         )}
       </Menu>
       {r.kind === "html" && (
-        <Button variant="secondary" icon={<IconLink size={18} />} onClick={() => setShare(true)} data-testid="share-btn">
-          {r.hostedSlug ? t("record.shareSettings") : t("record.share")}
-        </Button>
+        <button className="quiet-btn" onClick={() => setShare(true)} data-testid="share-btn">
+          <IconLink size={16} />
+          <span>{r.hostedSlug ? t("record.shareSettings") : t("record.share")}</span>
+        </button>
       )}
       <Menu label={t("record.more")} icon={<IconMore size={18} />} testId="more-menu" iconOnly>
         {(close) => (
@@ -221,7 +268,22 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
 
   return (
     <Shell wide>
-      {editor && r.kind === "html" ? (
+      {unpaid ? (
+        <div className="doc doc-unpaid">
+          <header className="doc-bar">
+            <div className="doc-bar-start">
+              <h1 className="doc-title">
+                <Phrase>{r.title}</Phrase>
+              </h1>
+              <div className="doc-meta">
+                <span className="quiet-chip is-static" data-testid="preview-chip">{t("unlock.chip")}</span>
+              </div>
+            </div>
+          </header>
+          <iframe className="doc-frame" title={r.title} src={`/r/${r.id}/view`} sandbox="allow-scripts" referrerPolicy="no-referrer" data-testid="record-frame" />
+          <UnlockBar recordId={r.id} unlock={data.unlock!} onUnlocked={() => setRev((n) => n + 1)} />
+        </div>
+      ) : editor && r.kind === "html" ? (
         editor(r, setRecord, { meta, actions, openShare: () => setShare(true), openReport: () => setReport(true) })
       ) : (
         <div className="doc">

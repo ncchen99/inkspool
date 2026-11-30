@@ -32,10 +32,13 @@ export interface ClaudeRate {
 export interface Rates {
   /** Soniox async STT: USD 0.10 / hour (soniox.com/pricing, checked 2026-11). */
   sonioxPerMinute: number;
-  /** Gemini 2.5 Flash audio input USD 1.00 / 1M tokens; audio = 32 tokens/s (ai.google.dev/pricing). */
+  /**
+   * Secondary-STT model (default gemini-3.5-flash-lite): audio and text input USD 0.30 / 1M tokens,
+   * output 2.50 / 1M; audio = 32 tokens/s (aistudio.google.com/docs/pricing, checked 2026-11-30).
+   * gemini-2.5-flash is no longer offered to new projects.
+   */
   geminiAudioPerToken: number;
   geminiTextPerToken: number;
-  /** Gemini 2.5 Flash output USD 2.50 / 1M tokens (thinking disabled for transcription). */
   geminiOutputPerToken: number;
   geminiAudioTokensPerSecond: number;
   /** Max audio span per Gemini request so the transcript fits the 65k output-token limit. */
@@ -54,7 +57,7 @@ export interface Rates {
 
 export const DEFAULT_RATES: Rates = {
   sonioxPerMinute: (0.1 / 60) * MICROS_PER_USD,
-  geminiAudioPerToken: 1.0,
+  geminiAudioPerToken: 0.3,
   geminiTextPerToken: 0.3,
   geminiOutputPerToken: 2.5,
   geminiAudioTokensPerSecond: 32,
@@ -74,6 +77,21 @@ export const DEFAULT_RATES: Rates = {
 };
 
 export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
+
+/** Gemini list prices per model, µ$ per token (USD per 1M). Paid tier: prompts are not used for training. */
+export const GEMINI_RATES: Record<string, { input: number; audio: number; output: number }> = {
+  // through 2026-12-31; Google lists 1.50 / 7.50 from 2027-01-01 — update before then
+  "gemini-3.8-flash": { input: 0.75, audio: 0.75, output: 3.75 },
+  "gemini-3.5-flash-lite": { input: 0.3, audio: 0.3, output: 2.5 },
+  "gemini-2.5-flash": { input: 0.3, audio: 1.0, output: 2.5 },
+};
+/** Stage-1 manuscript writer: preferred model first, then the fallback used when it is overloaded. */
+export const WRITER_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
+
+/** Unknown Gemini models are priced at the most expensive known rate, so a quote is never understated. */
+export function geminiRate(model: string | undefined): { input: number; audio: number; output: number } {
+  return (model && GEMINI_RATES[model]) || Object.values(GEMINI_RATES).reduce((a, b) => (b.output > a.output ? b : a));
+}
 
 export function claudeRate(model: string, rates: Rates = DEFAULT_RATES): ClaudeRate {
   const exact = rates.claude[model];
@@ -103,6 +121,8 @@ export interface QuoteInput {
   craftLevel?: CraftLevel;
   /** default "none" (Claude-only) */
   writer?: WriterEngine;
+  /** stage-1 model the quote is priced at (default WRITER_MODELS[0]) */
+  writerModel?: string;
 }
 
 export type LineItem =
@@ -297,7 +317,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       (a, d) => a + geminiCostMicros(d, rates, Math.ceil((d / 60_000) * 500)),
       0,
     );
-    lines.push({ item: "gemini", label: "對照轉錄（Gemini 2.5 Flash）", detail: `${formatMinutes(minutes)} 音訊`, estimateMicros: g, capMicros: gCap });
+    lines.push({ item: "gemini", label: "對照轉錄（Gemini）", detail: `${formatMinutes(minutes)} 音訊`, estimateMicros: g, capMicros: gCap });
   } else if (input.secondary === "deepgram") {
     const d = input.audioDurationsMs.reduce((a, x) => a + deepgramCostMicros(x, rates), 0);
     lines.push({ item: "deepgram", label: "對照轉錄（Deepgram Nova-3）", detail: `${formatMinutes(minutes)} × US$0.0052/分`, estimateMicros: d, capMicros: d });
@@ -307,13 +327,14 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   let writer: Quote["writer"];
   if (usesWriter(input)) {
     const w = writerTokens(input, minutes);
+    const wr = geminiRate(input.writerModel ?? WRITER_MODELS[0]);
     writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
     lines.push({
       item: "writer",
-      label: "文字撰寫（Gemini 2.5 Flash）",
+      label: "文字撰寫（Gemini）",
       detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
-      estimateMicros: Math.round(w.input * rates.geminiTextPerToken + w.outEstimate * rates.geminiOutputPerToken),
-      capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * rates.geminiTextPerToken + w.outMax * rates.geminiOutputPerToken),
+      estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
+      capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
     });
   }
   if (!input.byoai) {
@@ -439,7 +460,7 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
     const g = actual.gemini;
     lines.push({
       item: "gemini",
-      label: "對照轉錄（Gemini 2.5 Flash）",
+      label: "對照轉錄（Gemini）",
       detail: `${formatTokens(g.audioTokens)} 音訊 + ${formatTokens(g.textTokens)} 文字 → ${formatTokens(g.outputTokens)} 輸出 tokens`,
       meta: { minutes: sonioxMs / 60_000, inputTokens: g.audioTokens + g.textTokens, outputTokens: g.outputTokens },
       amountMicros: Math.round(
@@ -460,10 +481,10 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
     const w = actual.writer;
     lines.push({
       item: "writer",
-      label: "文字撰寫（Gemini 2.5 Flash）",
+      label: "文字撰寫（Gemini）",
       detail: `${formatTokens(w.inputTokens)} 輸入 + ${formatTokens(w.outputTokens)} 輸出 tokens`,
       meta: { inputTokens: w.inputTokens, outputTokens: w.outputTokens, model: w.model },
-      amountMicros: Math.round(w.inputTokens * rates.geminiTextPerToken + w.outputTokens * rates.geminiOutputPerToken),
+      amountMicros: Math.round(w.inputTokens * geminiRate(w.model).input + w.outputTokens * geminiRate(w.model).output),
     });
   }
   for (const c of actual.claude ?? []) {

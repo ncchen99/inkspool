@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
 import { expect, test, type Page } from "@playwright/test";
-import { wavFile } from "./helpers";
+import { choosePayNow, wavFile } from "./helpers";
 
 /**
  * Phase 7 §5 PM feature reality audit: real multi-page PDF, real PPTX with speaker notes and an
@@ -25,6 +25,7 @@ async function uploadAll(page: Page) {
 
 async function payAndOpen(page: Page) {
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
+  await choosePayNow(page);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();

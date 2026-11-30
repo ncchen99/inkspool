@@ -1,5 +1,5 @@
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
+import { DEFAULT_RATES, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
 import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys } from "./lib/billing/newebpay";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
@@ -141,9 +141,9 @@ export function config(env: Env): Config {
     sessionSecret,
     secondary,
     writer: env.HYBRID_WRITER !== "0" && (mock || !!env.GEMINI_API_KEY) ? "gemini" : "none",
-    writerModel: env.WRITER_MODEL || env.GEMINI_MODEL || "gemini-2.5-flash",
+    writerModel: env.WRITER_MODEL || WRITER_MODELS[0],
     claudeModel: env.CLAUDE_MODEL || "claude-opus-5-5",
-    geminiModel: env.GEMINI_MODEL || "gemini-2.5-flash",
+    geminiModel: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     deepgramModel: env.DEEPGRAM_MODEL || "nova-3",
     sonioxModel: env.SONIOX_MODEL || "stt-async-v6",
     usdTwdRate: Number.isFinite(rate) && rate > 0 ? rate : 32,
