@@ -1,3 +1,4 @@
+import { GeminiManuscriptWriter, MockManuscriptWriter, type ManuscriptWriter } from "./generation/hybrid";
 import { ConfigError, config, type Env } from "../env";
 import { DeepgramProvider } from "./stt/deepgram";
 import { GeminiProvider } from "./stt/gemini";
@@ -44,6 +45,14 @@ export function generator(env: Env): HtmlGenerator {
   if (cfg.mock) return new MockGenerator();
   if (!env.ANTHROPIC_API_KEY) throw new ConfigError("ANTHROPIC_API_KEY 未設定，只能使用素材包模式");
   return new ClaudeGenerator(env.ANTHROPIC_API_KEY);
+}
+
+/** Stage-1 manuscript writer for the hybrid pipeline, or null for Claude-only generation. */
+export function manuscriptWriter(env: Env): ManuscriptWriter | null {
+  const cfg = config(env);
+  if (cfg.writer !== "gemini") return null;
+  if (cfg.mock) return new MockManuscriptWriter();
+  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, cfg.writerModel) : null;
 }
 
 export function canGenerate(env: Env): boolean {

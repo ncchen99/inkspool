@@ -63,6 +63,8 @@ export function Studio() {
   const [dragging, setDragging] = useState(false);
   const [starting, setStarting] = useState(false);
   const [paymentChoice, setPayment] = useState<"wallet" | "checkout" | null>(null);
+  /** bumps when uploads that are not file rows (PDF page images) finish, so the quote refreshes */
+  const [assetRev, setAssetRev] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const enhanceRef = useRef(true);
   useEffect(() => {
@@ -157,6 +159,7 @@ export function Studio() {
               const j = await ensureJob();
               for (let i = 0; i < pages.length; i++) await uploadBlob(j.id, "slide_image", `${file.name.replace(/\.pdf$/i, "")}-p${String(i + 1).padStart(2, "0")}.webp`, pages[i]!, () => undefined);
               patch(key, { detail: { key: "studio.pdfPagesDone", vars: { n: pages.length } } });
+              setAssetRev((n) => n + 1);
             } catch {
               patch(key, { detail: { key: "studio.pdfTextOnly" } });
             }
@@ -188,7 +191,7 @@ export function Studio() {
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [job, mode, byoai, options, context, uploadedCount, toast]);
+  }, [job, mode, byoai, options, context, uploadedCount, assetRev, toast]);
 
   const balance = me?.user?.walletBalanceMicros ?? 0;
   const walletOk = !!(quote && me?.user && balance >= quote.capMicros);
@@ -375,6 +378,23 @@ export function Studio() {
                 })}
               </div>
             </section>
+
+            {mode !== "transcript" && !byoai && (
+              <section aria-labelledby="craft-title" className="craft">
+                <h2 id="craft-title" className="section-title">
+                  {t("craft.title")}
+                </h2>
+                <div className="craft-options" role="radiogroup" aria-label={t("craft.aria")}>
+                  {(["clean", "crafted"] as const).map((c) => (
+                    <label key={c} className={`craft-option${options.craftLevel === c ? " is-on" : ""}`} data-testid={`craft-${c}`}>
+                      <input type="radio" name="craft" value={c} checked={options.craftLevel === c} onChange={() => setOptions({ ...options, craftLevel: c })} />
+                      <span className="craft-name">{t(`craft.${c}`)}</span>
+                      <span className="craft-body">{t(`craft.${c}Body`)}</span>
+                    </label>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <section className="disclosure">
               <button className="disclosure-toggle" aria-expanded={contextOpen} onClick={() => setContextOpen((v) => !v)}>

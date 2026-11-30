@@ -92,6 +92,7 @@ export async function enhanceAudioFile(file: File, previewMs: number | null): Pr
   // decoded PCM and the mono copy are never both alive while the DSP runs
   const mono = monoFromBuffer(decoded);
   const sampleRate = decoded.sampleRate;
+  // eslint-disable-next-line no-useless-assignment -- release the AudioBuffer before awaiting the worker
   decoded = null;
   const res = await call<{ ok: boolean; error?: string; before: Diagnostics; after: Diagnostics; wav: Uint8Array; durationMs: number }>({ op: "enhance", channels: [mono], sampleRate }, [mono.buffer]);
   if (!res.ok) return { kind: "original", reason: { key: "health.failed" } };

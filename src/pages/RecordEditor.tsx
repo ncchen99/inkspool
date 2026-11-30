@@ -272,31 +272,33 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           </div>
         </div>
         <div className="doc-bar-end">
-          <Button variant={aiOpen ? "primary" : "secondary"} icon={<IconSparkle size={18} />} onClick={() => setAiOpen((v) => !v)} data-testid="ai-toggle">
-            {aiOpen ? t("editor.chatClose") : t("editor.chatOpen")}
+          <Button variant={aiOpen ? "primary" : "secondary"} icon={<IconSparkle size={16} />} onClick={() => setAiOpen((v) => !v)} aria-pressed={aiOpen} data-testid="ai-toggle">
+            {t("editor.aiRevise")}
           </Button>
           {record.hostedSlug && unpublished && (
             <Button variant="secondary" icon={<IconUpload size={18} />} onClick={() => void republish()} data-testid="republish">
               {t("editor.republish")}
             </Button>
           )}
-          <Button variant="quiet" icon={<IconHistory size={18} />} onClick={() => setHistoryOpen(true)} aria-label={t("editor.history")} data-testid="history-btn">
-            <span className="hide-sm">{t("editor.history")}</span>
-          </Button>
+          <button className="ghost-btn" onClick={() => setHistoryOpen(true)} aria-label={t("editor.history")} title={t("editor.history")} data-testid="history-btn">
+            <IconHistory size={18} />
+          </button>
           {slots.actions}
           <div className="mode-pill" role="radiogroup" aria-label={t("editor.modeAria")}>
-            <button role="radio" aria-checked={mode === "view"} className={mode === "view" ? "is-on" : ""} onClick={() => switchMode("view")}>
-              <IconEye size={16} /> {t("editor.view")}
+            <button role="radio" aria-checked={mode === "view"} className={mode === "view" ? "is-on" : ""} onClick={() => switchMode("view")} title={t("editor.view")}>
+              <IconEye size={15} />
+              <span className="mode-label">{t("editor.view")}</span>
             </button>
-            <button role="radio" aria-checked={mode === "edit"} className={mode === "edit" ? "is-on" : ""} onClick={() => switchMode("edit")} data-testid="mode-edit">
-              <IconEdit size={16} /> {t("editor.edit")}
+            <button role="radio" aria-checked={mode === "edit"} className={mode === "edit" ? "is-on" : ""} onClick={() => switchMode("edit")} title={t("editor.edit")} data-testid="mode-edit">
+              <IconEdit size={15} />
+              <span className="mode-label">{t("editor.edit")}</span>
             </button>
           </div>
         </div>
       </header>
 
       {mode === "edit" && (
-        <div className="format-bar" role="toolbar" aria-label={t("editor.formatAria")}>
+        <div className="format-bar" role="toolbar" aria-label={t("editor.formatAria")} title={t("editor.hint")}>
           <Menu label={headings.find((h) => h.level === 2)?.text.slice(0, 10) || t("editor.sections")} testId="toc-menu">
             {(close) =>
               headings.length ? (
@@ -345,7 +347,6 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           <ToolButton label={t("editor.redo")} onClick={() => exec("redo")}>
             <IconRedo size={18} />
           </ToolButton>
-          <span className="tb-hint">{t("editor.hint")}</span>
           <input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => e.target.files?.[0] && (void uploadImage(e.target.files[0]), (e.target.value = ""))} />
         </div>
       )}
@@ -602,9 +603,8 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
         {messages === null && <Spinner />}
         {messages?.length === 0 && (
           <li className="ai-empty">
-            <p>{t("ai.empty")}</p>
-            <p className="muted small">{t("ai.emptyNote")}</p>
-          </li>
+            <p>{t("ai.emptyShort")}</p>
+            </li>
         )}
         {messages?.map((m) => (
           <li key={m.id} className={`ai-msg is-${m.role}${m.status === "failed" ? " is-failed" : ""}`}>

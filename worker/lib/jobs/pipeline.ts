@@ -1,9 +1,10 @@
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, type ActualUsage, type Mode, type Quote } from "../../../shared/pricing";
+import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
-import { generator, primaryProvider, secondaryProvider } from "../providers";
+import { generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
+import type { WriterUsage } from "../generation/hybrid";
 import { mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
 import { ProviderError, type AudioSource, type ProviderHandle, type STTProvider, type TranscribeOptions, type Transcript } from "../stt/types";
 import { signUrlParams, randomId } from "../security/crypto";
@@ -389,11 +390,11 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     });
     void manifest;
 
-    const usage = await step.do("generate", async () => {
+    const generated = await step.do("generate", async (): Promise<GenerationResult> => {
       const j = await loadJob(env, jobId);
       if (j.status === "cross_checking") await transition(env.DB, jobId, "cross_checking", "generating", j.byoai ? "整理素材包" : undefined);
       const existing = await getRecordRow(env, recordId);
-      if (existing) return (await getJson<ModelUsage[]>(env, work(jobId, "usage.json"))) ?? [];
+      if (existing) return normaliseResult(await getJson<GenerationResult | ModelUsage[]>(env, work(jobId, "usage.json")));
       const p = (await loadMerged(env, jobId, "primary", audio.length))!;
       const s = secondaryOk ? await loadMerged(env, jobId, "secondary", audio.length) : null;
       const report = (await getJson<DiscrepancyReport>(env, work(jobId, "report.json")))!;
@@ -409,10 +410,12 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
       const p = await loadMerged(env, jobId, "primary", audio.length);
       const s = secondaryOk ? await loadMerged(env, jobId, "secondary", audio.length) : null;
       const q = parseJson<Quote | null>(j.quote_json, null);
+      const result = normaliseResult(generated);
       const actual: ActualUsage = {
         sonioxDurationsMs: [p?.durationMs ?? 0],
         hosted: options.host,
-        claude: usage.map((u) => ({ model: u.model, usage: u.usage })),
+        claude: result.claude.map((u) => ({ model: u.model, usage: u.usage })),
+        ...(result.writer ? { writer: result.writer } : {}),
       };
       if (s?.usage.kind === "gemini") actual.gemini = { audioTokens: s.usage.audioTokens, textTokens: s.usage.textTokens, outputTokens: s.usage.outputTokens };
       else if (s && config(env).secondary === "deepgram") actual.deepgramDurationMs = s.durationMs;
@@ -422,7 +425,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         env.DB.prepare("INSERT INTO cost_events (id, job_id, item, quantity, unit, unit_cost_micros, amount_micros, meta_json, created_at) VALUES (?, ?, ?, 1, 'line', ?, ?, ?, ?)").bind(
           randomId("cost"),
           jobId,
-          l.item === "claude" ? "claude_output" : l.item,
+          l.item === "claude" ? (result.writer ? "claude_design" : "claude_output") : l.item === "writer" ? "gemini_writing" : l.item,
           l.amountMicros,
           l.amountMicros,
           JSON.stringify({ label: l.label, detail: l.detail }),
@@ -467,6 +470,17 @@ export async function failJob(env: Env, jobId: string, code: string, message: st
   if (listed.objects.length) await env.STORAGE.delete(listed.objects.map((o) => o.key));
 }
 
+/** What the generate step returns (and caches in usage.json). Old runs stored a bare ModelUsage[]. */
+export interface GenerationResult {
+  claude: ModelUsage[];
+  writer?: WriterUsage;
+}
+
+export function normaliseResult(r: GenerationResult | ModelUsage[] | null | undefined): GenerationResult {
+  if (!r) return { claude: [] };
+  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}) };
+}
+
 async function generateRecord(
   env: Env,
   a: {
@@ -480,7 +494,7 @@ async function generateRecord(
     assets: AssetManifest;
     speakerNames: Map<string, string>;
   },
-): Promise<ModelUsage[]> {
+): Promise<GenerationResult> {
   const cfg = config(env);
   const lang = a.options.language === "en" ? "en" : "zh-Hant";
   const t = now();
@@ -513,7 +527,7 @@ async function generateRecord(
     ]);
     const title = cleanText(a.context.title, 120) || "錄音素材包";
     await insertRecord(env, a, { kind: "pack", title, summary: `雙引擎逐字稿、比對報告與提示詞（${a.report.counts.high} 處需要確認）`, tags: ["素材包"], size, lang });
-    return [];
+    return { claude: [] };
   }
 
   const gen = generator(env);
@@ -529,8 +543,27 @@ async function generateRecord(
     slidesText: a.options.useSlides ? a.assets.slidesMarkdown : null,
     images,
     model: cfg.claudeModel,
-    maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity),
+    maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity, a.options.craftLevel ?? "crafted"),
   };
+  // Stage 1 (hybrid): Gemini writes the manuscript. Any failure falls back to Claude-only; a failed
+  // writer call is never billed.
+  let writerUsage: WriterUsage | undefined;
+  const writer = a.job.mode !== "transcript" ? manuscriptWriter(env) : null;
+  if (writer && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai })) {
+    try {
+      const w = writerTokens(
+        { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false },
+        a.primary.durationMs / 60_000,
+      );
+      const m = await writer.write(input, w.outMax);
+      input.manuscript = m.text;
+      writerUsage = m.usage;
+      await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text });
+    } catch (err) {
+      log("warn", "writer.failed", { jobId: a.job.id, error: String(err) });
+      await jobEvent(env.DB, a.job.id, "generating", "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
+    }
+  }
   let article: string;
   let style = "";
   let meta;
@@ -563,7 +596,7 @@ async function generateRecord(
   const size = await writeStandalone(env, a.recordId, source);
   await insertRecord(env, a, { kind: "html", title: meta.title, summary: meta.summary, tags: meta.tags, size, lang, eventDate: source.eventDate });
   await ensureInitialRevision(env, a.recordId);
-  return usage;
+  return { claude: usage, ...(writerUsage ? { writer: writerUsage } : {}) };
 }
 
 async function insertRecord(

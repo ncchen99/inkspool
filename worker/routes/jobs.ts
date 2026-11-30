@@ -75,6 +75,7 @@ const OptionsSchema = z.object({
   language: z.enum(["zh-TW", "en", "auto"]).default("zh-TW"),
   host: z.boolean().default(false),
   enhanceAudio: z.boolean().default(true),
+  craftLevel: z.enum(["clean", "crafted"]).default("crafted"),
 });
 const ContextSchema = z.object({
   title: z.string().max(400).default(""),
@@ -264,6 +265,8 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
       secondary: cfg.secondary,
       host: options.host,
       model: cfg.claudeModel,
+      craftLevel: options.craftLevel,
+      writer: cfg.writer,
     },
     cfg.rates,
   );

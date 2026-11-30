@@ -946,21 +946,21 @@
 .doc-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-3) var(--s-5);
+  gap: var(--s-2) var(--s-5);
   align-items: center;
   justify-content: space-between;
-  padding: var(--s-3) clamp(var(--s-4), 3vw, var(--s-6));
+  padding: var(--s-2) clamp(var(--s-4), 3vw, var(--s-6));
   border-bottom: 1px solid var(--rule);
   background: var(--paper);
 }
 .doc-bar-start {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   flex: 1 1 320px;
 }
 .doc-title {
-  font-size: var(--step-2);
+  font-size: var(--step-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -982,7 +982,7 @@
 .doc-bar-end {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-2);
+  gap: 4px;
   align-items: center;
 }
 .doc-frame {
@@ -1666,5 +1666,46 @@
   }
   .doc-meta .badge {
     font-size: 0.72rem;
+  }
+}
+
+/* craft tier: two quiet radio cards under the modes */
+.craft-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+.craft-option {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-2);
+  cursor: pointer;
+}
+.craft-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.craft-option.is-on {
+  border-color: var(--ink);
+  box-shadow: inset 3px 0 0 var(--vermilion);
+}
+.craft-option:has(input:focus-visible) {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.craft-name {
+  font-weight: 600;
+}
+.craft-body {
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+}
+@media (max-width: 640px) {
+  .craft-options {
+    grid-template-columns: 1fr;
   }
 }

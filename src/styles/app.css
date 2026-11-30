@@ -758,3 +758,58 @@
     display: none;
   }
 }
+
+/* borderless icon-only secondary actions (history, download, more): 32 px hit target, tooltip via title */
+.ghost-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.ghost-btn:hover,
+.ghost-btn[aria-expanded="true"] {
+  background: var(--surface);
+  color: var(--ink);
+}
+/* quiet metadata: icons and compact chips instead of loud pills */
+.meta-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--ink-muted);
+  cursor: help;
+}
+.meta-icon.meta-sage {
+  color: var(--sage-ink);
+}
+.quiet-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 0.76rem/1 var(--font-sans);
+  cursor: pointer;
+}
+.quiet-chip svg {
+  color: var(--amber-ink);
+}
+.quiet-chip:hover {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+}
+.quiet-chip.is-static {
+  cursor: default;
+}

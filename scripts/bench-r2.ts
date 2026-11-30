@@ -1,9 +1,7 @@
-// Phase 8 perf benchmarks (docs/PERF_AND_SEC_AUDIT_R2.md). Run:
+// Phase 8 perf benchmarks (docs/PERF_AND_SEC_AUDIT_R2.md). First: git show c4f850b:worker/lib/pack/zip.ts > /tmp/bench-r2/zip-before.ts. Run:
 //   npx esbuild scripts/bench-r2.ts --bundle --platform=node --format=esm --outfile=/tmp/bench-r2/b.mjs && node --expose-gc /tmp/bench-r2/b.mjs
 import { zipStream } from "../worker/lib/pack/zip";
 import { enhanceSpeech, downmix } from "../shared/audioDsp";
-// @ts-expect-error resolved by the bench runner (old implementation from git, see header)
-import { zipStream as zipBefore } from "/tmp/bench-r2/zip-before.ts";
 
 const MB = 1024 * 1024;
 const gc = (globalThis as { gc?: () => void }).gc ?? (() => undefined);
@@ -43,8 +41,11 @@ function peakArrayBuffers(fn: () => void): { ms: number; peakMB: number } {
   return { ms: Math.round(ms), peakMB: Math.round((peak - base) / MB) };
 }
 
+// the pre-Phase-8 implementation, extracted from git (see docs/PERF_AND_SEC_AUDIT_R2.md)
+const beforePath: string = "/tmp/bench-r2/zip-before.ts";
+const { zipStream: zipBefore } = (await import(beforePath)) as { zipStream: typeof zipStream };
 const out: Record<string, unknown> = {};
-out.zipBufferedBeforeMB = (await stalledZip(zipBefore as typeof zipStream, 200 * MB)) / MB;
+out.zipBufferedBeforeMB = (await stalledZip(zipBefore, 200 * MB)) / MB;
 out.zipBufferedAfterMB = (await stalledZip(zipStream, 200 * MB)) / MB;
 
 const minutes = 10;

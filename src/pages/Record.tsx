@@ -5,8 +5,8 @@ import { Phrase } from "../components/Phrase";
 import { ReceiptLedger } from "../components/CostLedger";
 import { ShareDrawer } from "../components/ShareDrawer";
 import { ReportDrawer } from "../components/ReportDrawer";
-import { Badge, Button, Confirm, Drawer, Empty, Spinner, useToast } from "../components/ui";
-import { IconAlert, IconChevronDown, IconCopy, IconDownload, IconFolder, IconLink, IconPrint, IconShield, IconTrash } from "../components/icons";
+import { Button, Confirm, Drawer, Empty, Spinner, useToast } from "../components/ui";
+import { IconAlert, IconChevronDown, IconCopy, IconDownload, IconFolder, IconLink, IconMore, IconPrint, IconShield, IconTrash } from "../components/icons";
 import { api, ApiError, errorText } from "../lib/api";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -22,7 +22,8 @@ interface RecordResponse {
   audioDeletion: { at: number; verified?: boolean } | null;
 }
 
-export function Menu({ label, icon, children, testId }: { label: string; icon?: ReactNode; children: (close: () => void) => ReactNode; testId?: string }) {
+/** Dropdown menu. `iconOnly` renders a borderless 32 px ghost button with the label as tooltip + aria-label. */
+export function Menu({ label, icon, children, testId, iconOnly = false }: { label: string; icon?: ReactNode; children: (close: () => void) => ReactNode; testId?: string; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -38,11 +39,17 @@ export function Menu({ label, icon, children, testId }: { label: string; icon?: 
   }, [open]);
   return (
     <div className="menu" ref={ref}>
-      <button className="btn btn-secondary btn-md" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid={testId}>
-        {icon}
-        <span>{label}</span>
-        <IconChevronDown size={16} />
-      </button>
+      {iconOnly ? (
+        <button className="ghost-btn" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen((v) => !v)} data-testid={testId}>
+          {icon}
+        </button>
+      ) : (
+        <button className="btn btn-secondary btn-md" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid={testId}>
+          {icon}
+          <span>{label}</span>
+          <IconChevronDown size={16} />
+        </button>
+      )}
       {open && (
         <div className="menu-pop" role="menu">
           {children(() => setOpen(false))}
@@ -134,23 +141,23 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
     <div className="doc-meta">
       <span>{dateFmt.format(r.createdAt)}</span>
       {data.audioDeletion && (
-        <Badge tone="sage" icon={<IconShield size={14} />}>
-          {t("record.audioDeleted", { date: dateFmt.format(data.audioDeletion.at) })}
-        </Badge>
+        <span className="meta-icon meta-sage" role="img" tabIndex={0} title={t("record.audioDeleted", { date: dateFmt.format(data.audioDeletion.at) })} aria-label={t("record.audioDeleted", { date: dateFmt.format(data.audioDeletion.at) })} data-testid="audio-deleted-indicator">
+          <IconShield size={15} />
+        </span>
       )}
       {r.discrepancyCount > 0 && (
-        <button className="badge badge-amber badge-btn" onClick={() => setReport(true)}>
-          <IconAlert size={14} />
-          {t("record.needCheck", { n: r.discrepancyCount })}
+        <button className="quiet-chip" onClick={() => setReport(true)} title={t("record.needCheck", { n: r.discrepancyCount })} aria-label={t("record.needCheck", { n: r.discrepancyCount })} data-testid="need-check">
+          <IconAlert size={13} />
+          <span className="num">{r.discrepancyCount}</span>
         </button>
       )}
-      {r.shortUrl && <Badge tone={r.visibility === "public" ? "cobalt" : "ink"}>{r.visibility === "public" ? t("record.public") : t("record.shared")}</Badge>}
+      {r.shortUrl && <span className="quiet-chip is-static">{r.visibility === "public" ? t("record.public") : t("record.shared")}</span>}
     </div>
   );
 
   const actions = (
     <>
-      <Menu label={t("record.download")} icon={<IconDownload size={18} />} testId="download-menu">
+      <Menu label={t("record.download")} icon={<IconDownload size={18} />} testId="download-menu" iconOnly>
         {(close) => (
           <>
             {r.kind === "html" && (
@@ -179,7 +186,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
           {r.hostedSlug ? t("record.shareSettings") : t("record.share")}
         </Button>
       )}
-      <Menu label={t("record.more")} testId="more-menu">
+      <Menu label={t("record.more")} icon={<IconMore size={18} />} testId="more-menu" iconOnly>
         {(close) => (
           <>
             <button role="menuitem" className="menu-item" onClick={() => (close(), setReport(true))}>

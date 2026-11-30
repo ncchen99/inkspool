@@ -5,11 +5,11 @@ import { CropMarks } from "./ui";
 
 function useLineText() {
   const { t, locale } = useI18n();
-  return (item: LineItem, meta: { minutes?: number; inputTokens?: number; outputTokens?: number; model?: string }, transcriptMode = false) => {
-    const label = item === "claude" ? t(transcriptMode ? "ledger.item.claudeIndex" : "ledger.item.claude") + (meta.model && !meta.model.startsWith("claude-opus-5-5") ? ` · ${meta.model}` : "") : t(`ledger.item.${item}`);
+  return (item: LineItem, meta: { minutes?: number; inputTokens?: number; outputTokens?: number; model?: string }, transcriptMode = false, hybrid = false) => {
+    const label = item === "claude" ? t(transcriptMode ? "ledger.item.claudeIndex" : hybrid ? "ledger.item.claudeDesign" : "ledger.item.claude") + (meta.model && !meta.model.startsWith("claude-opus-5-5") ? ` · ${meta.model}` : "") : t(`ledger.item.${item}`);
     let detail = "";
     if ((item === "soniox" || item === "gemini" || item === "deepgram") && meta.minutes != null) detail = t("ledger.detail.audio", { duration: formatMinutesL(locale, meta.minutes) });
-    else if (item === "claude" && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });
+    else if ((item === "claude" || item === "writer") && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });
     else if (item === "hosting") detail = t("ledger.detail.hosting");
     else if (item === "tip") detail = t("ledger.detail.tip");
     return { label, detail };
@@ -36,8 +36,8 @@ export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Qu
         <summary>{t("ledger.details")}</summary>
         <ul className="ledger-lines">
           {quote.lines.map((l) => {
-            const meta = l.item === "claude" ? { inputTokens: quote.claude?.inputTokens, outputTokens: quote.claude?.outputEstimate } : { minutes: quote.audioMinutes };
-            const { label, detail } = text(l.item, meta, transcriptMode);
+            const meta = l.item === "claude" ? { inputTokens: quote.claude?.inputTokens, outputTokens: quote.claude?.outputEstimate } : l.item === "writer" ? { inputTokens: quote.writer?.inputTokens, outputTokens: quote.writer?.outputEstimate } : { minutes: quote.audioMinutes };
+            const { label, detail } = text(l.item, meta, transcriptMode, !!quote.writer);
             return (
               <li key={l.item}>
                 <span className="ledger-label">
@@ -66,7 +66,7 @@ export function ReceiptLedger({ receipt, rate, paidVia }: { receipt: Receipt; ra
       <CropMarks />
       <ul className="ledger-lines">
         {receipt.lines.map((l, i) => {
-          const { label, detail } = text(l.item, l.meta ?? {});
+          const { label, detail } = text(l.item, l.meta ?? {}, false, receipt.lines.some((x) => x.item === "writer"));
           return (
             <li key={`${l.item}-${i}`}>
               <span className="ledger-label">

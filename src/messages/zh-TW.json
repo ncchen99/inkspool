@@ -181,7 +181,9 @@
       "claude": "排版與繪圖（Claude）",
       "claudeIndex": "標題與目錄（Claude）",
       "hosting": "分享網址與託管",
-      "tip": "墨軸維運費"
+      "tip": "雜支",
+      "writer": "文字撰寫（Gemini）",
+      "claudeDesign": "排版設計（Claude）"
     },
     "detail": {
       "audio": "{duration} 音訊",
@@ -382,13 +384,12 @@
       "vermilion": "朱紅",
       "cobalt": "鈷藍",
       "sage": "綠"
-    }
+    },
+    "aiRevise": "AI 修改"
   },
   "ai": {
     "title": "請 AI 修改",
     "panelAria": "請 AI 持續修改",
-    "empty": "選一段文字或圖表再按「請 AI 修改」，就只改那一段；沒選的話，會改整份文件。",
-    "emptyNote": "每次修改都存成新版本，可一鍵還原。手動編輯免費。",
     "scopeSelected": "針對選取的段落",
     "scopeSelectedQuote": "針對選取的段落：「{text}」",
     "toDocument": "改成整份文件",
@@ -409,7 +410,8 @@
       "addendum": "補上會後補充",
       "chapter2": "第二章再精簡",
       "table": "加一張比較表"
-    }
+    },
+    "emptyShort": "選一段再請 AI 改，沒選就改整份；每次都會存成新版本"
   },
   "history": {
     "title": "版本紀錄",
@@ -554,7 +556,7 @@
     "offline": "離線 HTML",
     "offlineBody": "下載的紀錄不用網路也打得開，隨時能一鍵匯出全部",
     "payg": "用多少付多少",
-    "paygBody": "逐項列出實際成本，每份加 US$0.10 維運費，沒有訂閱",
+    "paygBody": "逐項列出實際成本，沒有訂閱，不會自動續費",
     "cap": "先報上限",
     "capBody": "開始前就知道最多多少錢，跑完只收實際金額，沒完成不收",
     "noAudio": "錄音不留",
@@ -588,5 +590,13 @@
     "audio_missing": "找不到上傳的音檔，請重新上傳，沒有扣款",
     "internal": "處理過程出錯，沒有扣款",
     "duration_mismatch": "音檔實際長度和檔案標頭不符，已停止處理，沒有扣款"
+  },
+  "craft": {
+    "title": "視覺精緻度",
+    "aria": "視覺精緻度",
+    "clean": "樸素一點",
+    "cleanBody": "版面乾淨，配色仍取自簡報和照片；圖表從簡，費用較低",
+    "crafted": "精緻一點",
+    "craftedBody": "把簡報的圖解、框架和視覺母題畫成插圖，配互動圖表"
   }
 }

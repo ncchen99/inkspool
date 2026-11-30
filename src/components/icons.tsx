@@ -41,6 +41,7 @@ export const IconShield = (p: P) => (<Svg {...p}><path d="M12 3.5 19 6v5.5c0 4.2
 export const IconAlert = (p: P) => (<Svg {...p}><path d="M12 4 21 19.5H3z" /><path d="M12 10v4.5M12 17h.01" /></Svg>);
 export const IconInfo = (p: P) => (<Svg {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></Svg>);
 export const IconArrowRight = (p: P) => (<Svg {...p}><path d="M4.5 12h15M14 6.5l5.5 5.5-5.5 5.5" /></Svg>);
+export const IconMore = (p: P) => (<Svg {...p}><circle cx="5.5" cy="12" r="1.1" fill="currentColor" /><circle cx="12" cy="12" r="1.1" fill="currentColor" /><circle cx="18.5" cy="12" r="1.1" fill="currentColor" /></Svg>);
 export const IconMenu = (p: P) => (<Svg {...p}><path d="M4 7h16M4 12h16M4 17h16" /></Svg>);
 export const IconEye = (p: P) => (<Svg {...p}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.75" /></Svg>);
 export const IconDoc = (p: P) => (<Svg {...p}><path d="M6 3.5h8l4.5 4.5v12.5H6z" /><path d="M14 3.5V8h4.5M9 12h6M9 15.5h6" /></Svg>);

@@ -113,6 +113,18 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 9 progress (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
+| § | Status | What shipped |
+|---|---|---|
+| 1 UI distillation | ✅ | Record/editor header: `AI 修改` + `分享` are the only text buttons; 版本紀錄 / 下載 / 更多 are borderless 32 px icon buttons with tooltips; audio-deleted pill → shield icon with tooltip, 「5 處需要確認」 → quiet `⚠ 5` chip; compact icon-led 檢視/編輯; 36 px tinted format bar without the helper text (moved to tooltip); one-line AI drawer intro; low-contrast chips |
+| 2 Craft tier | ✅ | `craftLevel: clean \| crafted` in `JobOptions` (schema default crafted), Studio selector under the modes, `CRAFT_FACTOR` on Claude output budget (clean ≥ 25% cheaper on the layout line, live quote), prompt instructions for both (clean still adapts palette from slides/photos) |
+| 3 Hybrid pipeline | ✅ | `worker/lib/generation/hybrid.ts`: Gemini manuscript writer (zh-tw-writing principles, thinking budget 1024) → Claude designs from the manuscript (preserve prose, no raw transcripts). Falls back to Claude-only without `GEMINI_API_KEY`, with `HYBRID_WRITER=0`, or if the writer fails (never billed). Quote/receipt line `writer`, `cost_events` `gemini_writing` + `claude_design` (migration `0003_hybrid_cost_items.sql`). Unit + integration tests |
+| 5 Pricing copy | ✅ | US$0.10 line renamed 「雜支」 / "Misc. overhead"; landing/FAQ no longer explain it |
+| 6 Mascot via ChatGPT | ⏳ | |
+| 4 Live keys + deploy | ⏳ | |
+
+Also fixed while testing: the studio quote now refreshes after PDF page images finish uploading.
+
 ## Phase 8 deliverables (done) — see `docs/PERF_AND_SEC_AUDIT_R2.md`
 | Item | Result |
 |---|---|

@@ -1,4 +1,4 @@
-import type { ChartDensity, Depth, Mode, Quote, Receipt, SecondaryEngine } from "./pricing";
+import type { ChartDensity, CraftLevel, Depth, Mode, Quote, Receipt, SecondaryEngine } from "./pricing";
 
 export type OwnerType = "user" | "guest";
 export type UploadKind = "audio" | "slides" | "slide_image" | "photo";
@@ -25,6 +25,8 @@ export interface JobOptions {
   host: boolean;
   /** client-side speech conditioning before upload (docs/AUDIO_ENHANCEMENT_SPEC.md) */
   enhanceAudio: boolean;
+  /** 樸素一點 (clean) vs 精緻一點 (crafted) */
+  craftLevel: CraftLevel;
 }
 
 export const DEFAULT_JOB_OPTIONS: JobOptions = {
@@ -35,6 +37,7 @@ export const DEFAULT_JOB_OPTIONS: JobOptions = {
   language: "zh-TW",
   host: false,
   enhanceAudio: true,
+  craftLevel: "crafted",
 };
 
 export interface JobContext {

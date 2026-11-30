@@ -1,5 +1,5 @@
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, ratesFromEnv, type Rates } from "../shared/pricing";
+import { DEFAULT_RATES, ratesFromEnv, type Rates, type WriterEngine } from "../shared/pricing";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
 export interface Env {
@@ -30,6 +30,10 @@ export interface Env {
   SESSION_SECRET?: string;
   SONIOX_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  /** "0" disables the Gemini manuscript stage (Claude-only generation) */
+  HYBRID_WRITER?: string;
+  /** model for the manuscript stage (default GEMINI_MODEL) */
+  WRITER_MODEL?: string;
   DEEPGRAM_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   STRIPE_SECRET_KEY?: string;
@@ -53,6 +57,9 @@ export interface Config {
   insecureLocal: boolean;
   sessionSecret: string;
   secondary: SecondaryEngine;
+  /** stage-1 manuscript writer for the two-stage pipeline; "none" = Claude-only */
+  writer: WriterEngine;
+  writerModel: string;
   claudeModel: string;
   geminiModel: string;
   deepgramModel: string;
@@ -105,6 +112,8 @@ export function config(env: Env): Config {
     insecureLocal,
     sessionSecret,
     secondary,
+    writer: env.HYBRID_WRITER !== "0" && (mock || !!env.GEMINI_API_KEY) ? "gemini" : "none",
+    writerModel: env.WRITER_MODEL || env.GEMINI_MODEL || "gemini-2.5-flash",
     claudeModel: env.CLAUDE_MODEL || "claude-opus-5-5",
     geminiModel: env.GEMINI_MODEL || "gemini-2.5-flash",
     deepgramModel: env.DEEPGRAM_MODEL || "nova-3",

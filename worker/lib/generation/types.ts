@@ -24,6 +24,8 @@ export interface GenerationInput {
   images: GenerationImage[];
   model: string;
   maxTokens: number;
+  /** stage-1 manuscript from the hybrid writer; when present Claude designs instead of writing */
+  manuscript?: string | null;
 }
 
 export interface ModelUsage {

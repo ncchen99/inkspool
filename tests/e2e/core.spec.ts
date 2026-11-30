@@ -11,7 +11,7 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await expect(page.getByText("自行使用 AI（素材包）")).toBeVisible();
   await expect(page.getByText("人聲增強與降噪")).toBeVisible();
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
-  await expect(page.locator(".ledger")).toContainText("墨軸維運費");
+  await expect(page.locator(".ledger")).toContainText("雜支");
   await page.locator(".mode-card", { hasText: "詳細會議紀錄" }).click();
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/checkout\//);

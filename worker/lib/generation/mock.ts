@@ -122,7 +122,9 @@ export class MockGenerator implements HtmlGenerator {
       for (const im of slideImages) body.push(`<figure><img src="{{asset:${im.id}}}" alt="${escapeHtml(im.label)}"><figcaption>${escapeHtml(im.label)}</figcaption></figure>`);
     }
     body.push(`<h2 id="progress">進度</h2><h3>這次定下來的</h3><ul>${decided.map((s) => li(s, names)).join("")}</ul><h3>提到要做的事</h3><ul>${tasks.map((s) => li(s, names)).join("")}</ul><details><summary>待解決的問題（${open.length}）</summary><ul>${open.map((s) => li(s, names)).join("")}</ul></details>`);
-    body.push(`<h2 id="about">關於這份記錄</h2><p>${input.secondary ? `錄音由兩個轉錄引擎各轉一次再交叉比對${agreement ? `，一致率 ${agreement}` : ""}。` : "這次只有一份逐字稿，沒有對照引擎。"}這份頁面是墨軸的測試模式產生的示範內容。</p>`);
+    const pipelineNote = input.manuscript ? "文字由 Gemini 撰寫，Claude 排版設計。" : "文字與排版都由 Claude 完成。";
+    const craftNote = (input.options.craftLevel ?? "crafted") === "clean" ? "視覺：樸素一點。" : "視覺：精緻一點。";
+    body.push(`<h2 id="about">關於這份記錄</h2><p>${input.secondary ? `錄音由兩個轉錄引擎各轉一次再交叉比對${agreement ? `，一致率 ${agreement}` : ""}。` : "這次只有一份逐字稿，沒有對照引擎。"}<span data-testid="pipeline-note">${pipelineNote}${craftNote}</span>這份頁面是墨軸的測試模式產生的示範內容。</p>`);
     if (highs.length) {
       body.push(`<h2 id="unsure">沒把握的地方</h2><ul>${highs.map((d) => `<li><span class="ts">${formatTimestamp(d.startMs)}</span> ${escapeHtml(categoryLabel(d.category))}：主轉錄是「<mark class="unsure">${escapeHtml(d.primary)}</mark>」，對照轉錄是「${escapeHtml(d.secondary || "（沒有）")}」。哪個才對？</li>`).join("")}</ul>`);
     }

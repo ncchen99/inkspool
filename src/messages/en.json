@@ -181,7 +181,9 @@
       "claude": "Typesetting and charts (Claude)",
       "claudeIndex": "Title and contents (Claude)",
       "hosting": "Share link and hosting",
-      "tip": "Inkspool fee"
+      "tip": "Misc. overhead",
+      "writer": "Writing (Gemini)",
+      "claudeDesign": "Layout & design (Claude)"
     },
     "detail": {
       "audio": "{duration} of audio",
@@ -382,13 +384,12 @@
       "vermilion": "Vermilion",
       "cobalt": "Cobalt",
       "sage": "Green"
-    }
+    },
+    "aiRevise": "AI edit"
   },
   "ai": {
     "title": "Ask AI",
     "panelAria": "Revise with AI",
-    "empty": "Select a paragraph or chart and tap “Ask AI” to change just that part; with nothing selected, the whole document is revised.",
-    "emptyNote": "Every revision is saved as a version you can undo. Manual edits are free.",
     "scopeSelected": "Selected passage",
     "scopeSelectedQuote": "Selected passage: “{text}”",
     "toDocument": "Revise whole document instead",
@@ -409,7 +410,8 @@
       "addendum": "Add an addendum",
       "chapter2": "Tighten chapter 2",
       "table": "Add a comparison table"
-    }
+    },
+    "emptyShort": "Select a passage for AI to revise, or leave it unselected to revise the whole record. Each change is a new version"
   },
   "history": {
     "title": "Version history",
@@ -554,7 +556,7 @@
     "offline": "Offline HTML",
     "offlineBody": "Downloaded records open without a connection, and you can export everything in one click",
     "payg": "Pay as you go",
-    "paygBody": "Every cost itemised, plus US$0.10 per record to keep the lights on. No subscription",
+    "paygBody": "Every cost itemised. No subscription, no auto-renewal",
     "cap": "Capped upfront",
     "capBody": "See the maximum before you start, pay only the actual cost, nothing if it fails",
     "noAudio": "Audio deleted",
@@ -588,5 +590,13 @@
     "audio_missing": "The uploaded audio is missing. Please upload it again; nothing was charged",
     "internal": "Something went wrong. Nothing was charged",
     "duration_mismatch": "The audio is much longer than its file header says, so processing stopped. Nothing was charged"
+  },
+  "craft": {
+    "title": "Visual craft",
+    "aria": "Visual craft",
+    "clean": "Clean & light",
+    "cleanBody": "A clean layout that still takes its colours from your slides and photos. Lighter charts, lower cost",
+    "crafted": "Rich & illustrated",
+    "craftedBody": "Diagrams, frameworks and visual motifs from your slides redrawn as illustrations, with interactive charts"
   }
 }

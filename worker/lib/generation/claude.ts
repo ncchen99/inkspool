@@ -3,7 +3,8 @@ import { formatMinutes } from "../../../shared/pricing";
 import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
-import { SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, type PromptOptions } from "./prompt";
+import { SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
+import { buildDesignUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -56,7 +57,22 @@ export function promptOptions(input: GenerationInput): PromptOptions {
 }
 
 export function buildEditorialContent(input: GenerationInput): Anthropic.Beta.Messages.BetaContentBlockParam[] {
-  const text = buildUserText({
+  // hybrid: design from Gemini's manuscript; otherwise Claude writes and designs (craft level either way)
+  const text = input.manuscript
+    ? buildDesignUserText({ ...input, manuscript: input.manuscript }, modeInstruction(promptOptions(input)))
+    : `${craftInstruction(input.options.craftLevel)}
+
+${buildClaudeOnlyText(input)}`;
+  const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = [{ type: "text", text }];
+  for (const img of input.images) {
+    blocks.push({ type: "text", text: `asset id: ${img.id}` });
+    blocks.push({ type: "image", source: { type: "base64", media_type: img.mime, data: img.base64 } });
+  }
+  return blocks;
+}
+
+function buildClaudeOnlyText(input: GenerationInput): string {
+  return buildUserText({
     options: promptOptions(input),
     context: input.context,
     speakerMap: input.speakerNames,
@@ -67,12 +83,6 @@ export function buildEditorialContent(input: GenerationInput): Anthropic.Beta.Me
     assets: input.images.map((i) => ({ id: i.id, kind: i.kind, label: i.label })),
     durationLabel: formatMinutes(input.primary.durationMs / 60_000),
   });
-  const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = [{ type: "text", text }];
-  for (const img of input.images) {
-    blocks.push({ type: "text", text: `asset id: ${img.id}` });
-    blocks.push({ type: "image", source: { type: "base64", media_type: img.mime, data: img.base64 } });
-  }
-  return blocks;
 }
 
 /**

@@ -39,7 +39,16 @@ test("editorial record uses PDF pages, PPTX text + speaker notes + picture, and 
   await uploadAll(page);
   await expect(page.locator(".ledger")).toBeVisible();
   await page.getByTestId("ledger-details").locator("summary").click();
-  await expect(page.locator(".ledger")).toContainText("排版與繪圖");
+  // two-stage pipeline: Gemini writes, Claude designs, each billed on its own line
+  await expect(page.locator(".ledger")).toContainText("文字撰寫");
+  await expect(page.locator(".ledger")).toContainText("排版設計");
+  // craft tier: 樸素一點 lowers the estimate shown on the card
+  await page.waitForTimeout(1200); // let the quote settle after the PDF page images
+  const crafted = await page.locator(".ledger-big").innerText();
+  await page.getByTestId("craft-clean").click();
+  await expect(page.locator(".ledger-big")).not.toHaveText(crafted, { timeout: 10_000 });
+  await page.getByTestId("craft-crafted").click();
+  await expect(page.locator(".ledger-big")).toHaveText(crafted, { timeout: 10_000 });
   await payAndOpen(page);
 
   const article = page.frameLocator('[data-testid="record-frame"]').locator("article.ink-record");

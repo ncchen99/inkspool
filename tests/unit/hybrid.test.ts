@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import { quote, finalize, outputEstimateFor, maxTokensFor, usesWriter, type QuoteInput } from "../../shared/pricing";
+import { GeminiManuscriptWriter, MockManuscriptWriter, WriterError, WRITER_SYSTEM, buildDesignUserText, buildWriterUserText, craftInstruction } from "../../worker/lib/generation/hybrid";
+import { buildEditorialContent } from "../../worker/lib/generation/claude";
+import { config } from "../../worker/env";
+import { reconcile } from "../../worker/lib/crossref/reconcile";
+import { MockSTTProvider } from "../../worker/lib/stt/mock";
+import { DEFAULT_JOB_OPTIONS } from "../../shared/types";
+import type { GenerationInput } from "../../worker/lib/generation/types";
+import { fetchStub, json } from "../fixtures/fetchStub";
+import { streamOf } from "../fixtures/builders";
+
+const base: QuoteInput = { audioDurationsMs: [3_600_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: true, slidePages: 20, slideImages: 10, photoCount: 2, secondary: "gemini", host: false };
+
+async function genInput(over: Partial<GenerationInput> = {}): Promise<GenerationInput> {
+  const src = { uploadId: "u", filename: "a.wav", mimeType: "audio/wav", sizeBytes: 3, durationMs: 240_000, open: async () => streamOf(new Uint8Array(3)) };
+  const o = { languageHints: [], terms: [], speakers: [], topic: "" };
+  const p = new MockSTTProvider("primary");
+  const s = new MockSTTProvider("secondary");
+  const primary = await p.collect(await p.submit(src, o));
+  const secondary = await s.collect(await s.submit(src, o));
+  const names = new Map([["1", "方方"], ["2", "念誠"]]);
+  return {
+    mode: "editorial",
+    options: { ...DEFAULT_JOB_OPTIONS },
+    context: { title: "讀書會規劃", speakers: "", terms: "", notes: "", eventDate: "2026-11-28" },
+    primary,
+    secondary,
+    report: reconcile(primary, secondary, { terms: [], speakerNames: names }),
+    speakerNames: names,
+    slidesText: "第 1 頁：議程（深綠配色）",
+    images: [],
+    model: "claude-opus-5-5",
+    maxTokens: 48_000,
+    ...over,
+  };
+}
+
+describe("craft tier pricing", () => {
+  it("樸素一點 costs visibly less than 精緻一點, and the quote shows it", () => {
+    expect(outputEstimateFor("editorial", "standard", "balanced", 60, "clean")).toBeLessThan(outputEstimateFor("editorial", "standard", "balanced", 60, "crafted"));
+    expect(maxTokensFor("editorial", "standard", "balanced", "clean")).toBeLessThan(maxTokensFor("editorial", "standard", "balanced", "crafted"));
+    const clean = quote({ ...base, craftLevel: "clean" });
+    const crafted = quote({ ...base, craftLevel: "crafted" });
+    const claudeLine = (q: ReturnType<typeof quote>) => q.lines.find((l) => l.item === "claude")!;
+    // the Claude (layout) line is where craft costs: clean is at least 25% cheaper there
+    expect(claudeLine(clean).estimateMicros).toBeLessThan(claudeLine(crafted).estimateMicros * 0.75);
+    expect(clean.estimateMicros).toBeLessThan(crafted.estimateMicros);
+    expect(clean.capMicros).toBeLessThan(crafted.capMicros);
+    expect(quote({ ...base, mode: "transcript", craftLevel: "clean" }).estimateMicros).toBe(quote({ ...base, mode: "transcript", craftLevel: "crafted" }).estimateMicros);
+  });
+});
+
+describe("hybrid writer pricing", () => {
+  it("adds a Gemini writing line and shrinks Claude's input to the manuscript", () => {
+    const solo = quote({ ...base, writer: "none" });
+    const hybrid = quote({ ...base, writer: "gemini" });
+    expect(solo.lines.map((l) => l.item)).not.toContain("writer");
+    expect(hybrid.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
+    expect(hybrid.claude!.inputTokens).toBeLessThan(solo.claude!.inputTokens);
+    expect(hybrid.writer!.inputTokens).toBeGreaterThan(0);
+    // transcript mode and BYOAI never run the writer
+    expect(usesWriter({ writer: "gemini", mode: "transcript", byoai: false })).toBe(false);
+    expect(usesWriter({ writer: "gemini", mode: "editorial", byoai: true })).toBe(false);
+  });
+  it("bills the writer's exact tokens on the receipt", () => {
+    const r = finalize({ sonioxDurationsMs: [60_000], hosted: false, writer: { model: "gemini-2.5-flash", inputTokens: 20_000, outputTokens: 8_000 }, claude: [] }, 10_000_000);
+    const w = r.lines.find((l) => l.item === "writer")!;
+    expect(w.amountMicros).toBe(Math.round(20_000 * 0.3 + 8_000 * 2.5));
+  });
+});
+
+describe("hybrid prompts", () => {
+  it("stage 1 carries the zh-tw-writing principles and the transcript; stage 2 preserves the manuscript", async () => {
+    const i = await genInput({ options: { ...DEFAULT_JOB_OPTIONS, craftLevel: "clean" } });
+    expect(WRITER_SYSTEM).toContain("不是 X，而是 Y");
+    expect(WRITER_SYSTEM).toContain("壓太乾");
+    expect(buildWriterUserText(i)).toContain("<transcript>");
+    const design = buildDesignUserText({ ...i, manuscript: "# 標題\n方方說三月十五號上線" }, "# 版型");
+    expect(design).toContain("<manuscript>");
+    expect(design).toContain("忠實保留撰稿人的句子");
+    expect(design).not.toContain("<transcript>");
+    expect(design).toContain(craftInstruction("clean"));
+    const blocks = buildEditorialContent({ ...i, manuscript: "# 標題" });
+    expect((blocks[0] as { text: string }).text).toContain("<manuscript>");
+    const solo = buildEditorialContent(i);
+    expect((solo[0] as { text: string }).text).toContain("<transcript>");
+    expect((solo[0] as { text: string }).text).toContain("樸素一點");
+  });
+});
+
+describe("GeminiManuscriptWriter", () => {
+  it("calls generateContent with the writer system prompt and counts thinking tokens", async () => {
+    const stub = fetchStub([[/generateContent/, () => json({ candidates: [{ content: { parts: [{ text: "想一下", thought: true }, { text: "# 讀書會\n內容" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 12_000, candidatesTokenCount: 3_000, thoughtsTokenCount: 500 } })]]);
+    const w = new GeminiManuscriptWriter("test-key", "gemini-2.5-flash", stub.fetch as typeof fetch);
+    const m = await w.write(await genInput(), 16_000);
+    expect(m.text).toBe("# 讀書會\n內容"); // thought parts excluded
+    expect(m.usage).toEqual({ model: "gemini-2.5-flash", inputTokens: 12_000, outputTokens: 3_500 });
+    const req = stub.calls[0]!;
+    expect(req.headers["x-goog-api-key"]).toBe("test-key");
+    const body = JSON.parse(req.body!);
+    expect(body.systemInstruction.parts[0].text).toBe(WRITER_SYSTEM);
+    expect(body.generationConfig.maxOutputTokens).toBe(16_000);
+  });
+  it("fails cleanly (so the pipeline falls back to Claude-only)", async () => {
+    const stub = fetchStub([[/generateContent/, () => new Response("nope", { status: 500 })]]);
+    await expect(new GeminiManuscriptWriter("k", "gemini-2.5-flash", stub.fetch as typeof fetch).write(await genInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
+  });
+  it("the mock writer is deterministic and reports usage", async () => {
+    const m = await new MockManuscriptWriter().write(await genInput());
+    expect(m.text).toContain("<design_notes>");
+    expect(m.usage.outputTokens).toBeGreaterThan(0);
+  });
+});
+
+describe("Claude-only fallback configuration", () => {
+  const env = { DB: {}, STORAGE: {}, SHORTLINKS: {}, APP_URL: "https://inkspool.example", SESSION_SECRET: "x".repeat(40) } as never;
+  it("runs Claude-only without a Gemini key, or when HYBRID_WRITER=0", () => {
+    expect(config({ ...(env as object) } as never).writer).toBe("none");
+    expect(config({ ...(env as object), GEMINI_API_KEY: "k" } as never).writer).toBe("gemini");
+    expect(config({ ...(env as object), GEMINI_API_KEY: "k", HYBRID_WRITER: "0" } as never).writer).toBe("none");
+  });
+});

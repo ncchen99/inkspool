@@ -16,6 +16,10 @@ export type SecondaryEngine = "gemini" | "deepgram" | "none";
 export type Mode = "editorial" | "minutes" | "transcript";
 export type Depth = "brief" | "standard" | "detailed";
 export type ChartDensity = "lean" | "balanced" | "rich";
+/** 樸素一點 (clean) keeps Claude's output lean; 精緻一點 (crafted) pays for bespoke SVG and illustration. */
+export type CraftLevel = "clean" | "crafted";
+/** Two-stage hybrid: Gemini writes the manuscript, Claude designs the HTML (docs/PHASE9…). */
+export type WriterEngine = "gemini" | "none";
 
 export interface ClaudeRate {
   /** µ$ per token (== USD per million tokens) */
@@ -95,12 +99,17 @@ export interface QuoteInput {
   secondary: SecondaryEngine;
   host: boolean;
   model?: string;
+  /** default "crafted" */
+  craftLevel?: CraftLevel;
+  /** default "none" (Claude-only) */
+  writer?: WriterEngine;
 }
 
 export type LineItem =
   | "soniox"
   | "gemini"
   | "deepgram"
+  | "writer"
   | "claude"
   | "hosting"
   | "tip";
@@ -119,6 +128,8 @@ export interface Quote {
   capMicros: number;
   audioMinutes: number;
   claude?: { model: string; inputTokens: number; outputEstimate: number; maxTokens: number };
+  /** stage-1 Gemini manuscript, when the hybrid pipeline runs */
+  writer?: { inputTokens: number; outputEstimate: number; maxTokens: number };
   stripe: StripeAdvice;
 }
 
@@ -165,22 +176,59 @@ export const INPUT_ESTIMATE = {
   capFactor: 1.15,
 };
 
-export function maxTokensFor(mode: Mode, depth: Depth, chart: ChartDensity): number {
+/**
+ * Output-token multipliers per craft level. `clean` skips bespoke SVG illustration and keeps charts
+ * light, which is most of the difference in HTML size; the prose itself is the same length.
+ */
+export const CRAFT_FACTOR: Record<CraftLevel, { estimate: number; max: number }> = {
+  clean: { estimate: 0.6, max: 0.72 },
+  crafted: { estimate: 1, max: 1 },
+};
+
+export function maxTokensFor(mode: Mode, depth: Depth, chart: ChartDensity, craft: CraftLevel = "crafted"): number {
   if (mode === "transcript") return TRANSCRIPT_MODE_BUDGET.max;
-  return Math.min(MAX_OUTPUT_TOKENS, GENERATION_BUDGET[mode][depth].max + CHART_EXTRA[chart].max);
+  return Math.min(MAX_OUTPUT_TOKENS, Math.round((GENERATION_BUDGET[mode][depth].max + CHART_EXTRA[chart].max) * CRAFT_FACTOR[craft].max));
 }
 
-function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity, minutes: number): number {
+export function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity, minutes: number, craft: CraftLevel = "crafted"): number {
   if (mode === "transcript") return TRANSCRIPT_MODE_BUDGET.estimate;
-  const base = GENERATION_BUDGET[mode][depth].estimate + CHART_EXTRA[chart].estimate;
-  return Math.min(base + Math.round(minutes * 40), maxTokensFor(mode, depth, chart));
+  const base = (GENERATION_BUDGET[mode][depth].estimate + CHART_EXTRA[chart].estimate) * CRAFT_FACTOR[craft].estimate;
+  return Math.min(Math.round(base + minutes * 40), maxTokensFor(mode, depth, chart, craft));
 }
 
-export function estimateClaudeInputTokens(input: QuoteInput, minutes: number): number {
+/** Stage-1 manuscript (Gemini) size: the prose of the record, without markup. Includes a small thinking budget. */
+export const WRITER_BUDGET: Record<Depth, { estimate: number; max: number }> = {
+  brief: { estimate: 5_000, max: 10_000 },
+  standard: { estimate: 8_000, max: 16_000 },
+  detailed: { estimate: 12_000, max: 24_000 },
+};
+export const WRITER_SYSTEM_TOKENS = 4_500;
+
+export function writerTokens(input: QuoteInput, minutes: number): { input: number; outEstimate: number; outMax: number } {
   const e = INPUT_ESTIMATE;
-  let tokens = e.systemPrompt + minutes * e.primaryPerMinute;
-  if (input.secondary !== "none" && input.mode !== "transcript") {
-    tokens += minutes * e.secondaryPerMinute + e.reportBase + minutes * e.reportPerMinute;
+  let tokens = WRITER_SYSTEM_TOKENS + minutes * e.primaryPerMinute;
+  if (input.secondary !== "none") tokens += e.reportBase + minutes * e.reportPerMinute;
+  if (input.useSlides) tokens += input.slidePages * e.slideTextPerPage;
+  const b = WRITER_BUDGET[input.depth];
+  return { input: Math.round(tokens), outEstimate: Math.round(b.estimate + minutes * 30), outMax: b.max + Math.round(minutes * 60) };
+}
+
+/** True when the two-stage pipeline runs for this job. */
+export function usesWriter(input: Pick<QuoteInput, "writer" | "mode" | "byoai">): boolean {
+  return input.writer === "gemini" && input.mode !== "transcript" && !input.byoai;
+}
+
+export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, manuscriptTokens?: number): number {
+  const e = INPUT_ESTIMATE;
+  let tokens = e.systemPrompt;
+  if (manuscriptTokens != null) {
+    // hybrid: Claude designs from Gemini's manuscript instead of reading both transcripts
+    tokens += manuscriptTokens + e.reportBase;
+  } else {
+    tokens += minutes * e.primaryPerMinute;
+    if (input.secondary !== "none" && input.mode !== "transcript") {
+      tokens += minutes * e.secondaryPerMinute + e.reportBase + minutes * e.reportPerMinute;
+    }
   }
   if (input.mode !== "transcript") {
     if (input.useSlides) tokens += input.slidePages * e.slideTextPerPage;
@@ -254,14 +302,28 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   }
 
   let claude: Quote["claude"];
+  let writer: Quote["writer"];
+  if (usesWriter(input)) {
+    const w = writerTokens(input, minutes);
+    writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
+    lines.push({
+      item: "writer",
+      label: "文字撰寫（Gemini 2.5 Flash）",
+      detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
+      estimateMicros: Math.round(w.input * rates.geminiTextPerToken + w.outEstimate * rates.geminiOutputPerToken),
+      capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * rates.geminiTextPerToken + w.outMax * rates.geminiOutputPerToken),
+    });
+  }
   if (!input.byoai) {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    const craft = input.craftLevel ?? "crafted";
     const r = claudeRate(model, rates);
-    const inTok = estimateClaudeInputTokens(input, minutes);
-    const outEst = outputEstimateFor(input.mode, input.depth, input.chartDensity, minutes);
-    const maxTok = maxTokensFor(input.mode, input.depth, input.chartDensity);
+    const inTok = estimateClaudeInputTokens(input, minutes, writer?.outputEstimate);
+    const inCapTok = writer ? estimateClaudeInputTokens(input, minutes, writer.maxTokens) : inTok;
+    const outEst = outputEstimateFor(input.mode, input.depth, input.chartDensity, minutes, craft);
+    const maxTok = maxTokensFor(input.mode, input.depth, input.chartDensity, craft);
     const est = Math.round(inTok * r.input + outEst * r.output);
-    const cap = Math.round(inTok * INPUT_ESTIMATE.capFactor * r.input + maxTok * r.output);
+    const cap = Math.round(inCapTok * INPUT_ESTIMATE.capFactor * r.input + maxTok * r.output);
     claude = { model, inputTokens: inTok, outputEstimate: outEst, maxTokens: maxTok };
     lines.push({
       item: "claude",
@@ -275,11 +337,11 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   if (input.host) {
     lines.push({ item: "hosting", label: "分享網址與託管", detail: "R2 儲存 + 短網址", estimateMicros: rates.hostingFlat, capMicros: rates.hostingFlat });
   }
-  lines.push({ item: "tip", label: "墨軸維運支持費", detail: "每份固定", estimateMicros: rates.tip, capMicros: rates.tip });
+  lines.push({ item: "tip", label: "雜支", detail: "每份固定", estimateMicros: rates.tip, capMicros: rates.tip });
 
   const estimateMicros = lines.reduce((a, l) => a + l.estimateMicros, 0);
   const capMicros = lines.reduce((a, l) => a + l.capMicros, 0);
-  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, stripe: stripeAdvice(capMicros, rates) };
+  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, writer, stripe: stripeAdvice(capMicros, rates) };
 }
 
 export function microsToCentsCeil(micros: number): number {
@@ -306,6 +368,8 @@ export interface ActualUsage {
   sonioxDurationsMs: number[];
   gemini?: { audioTokens: number; textTokens: number; outputTokens: number };
   deepgramDurationMs?: number;
+  /** stage-1 manuscript written by Gemini (hybrid pipeline) */
+  writer?: { model: string; inputTokens: number; outputTokens: number };
   claude?: { model: string; usage: ClaudeUsage }[];
   hosted: boolean;
 }
@@ -360,6 +424,16 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       amountMicros: deepgramCostMicros(actual.deepgramDurationMs, rates),
     });
   }
+  if (actual.writer) {
+    const w = actual.writer;
+    lines.push({
+      item: "writer",
+      label: "文字撰寫（Gemini 2.5 Flash）",
+      detail: `${formatTokens(w.inputTokens)} 輸入 + ${formatTokens(w.outputTokens)} 輸出 tokens`,
+      meta: { inputTokens: w.inputTokens, outputTokens: w.outputTokens, model: w.model },
+      amountMicros: Math.round(w.inputTokens * rates.geminiTextPerToken + w.outputTokens * rates.geminiOutputPerToken),
+    });
+  }
   for (const c of actual.claude ?? []) {
     const u = c.usage;
     lines.push({
@@ -373,7 +447,7 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
   if (actual.hosted) {
     lines.push({ item: "hosting", label: "分享網址與託管", detail: "R2 儲存 + 短網址", amountMicros: rates.hostingFlat });
   }
-  lines.push({ item: "tip", label: "墨軸維運支持費", detail: "每份固定", amountMicros: rates.tip });
+  lines.push({ item: "tip", label: "雜支", detail: "每份固定", amountMicros: rates.tip });
   const subtotalMicros = lines.reduce((a, l) => a + l.amountMicros, 0);
   const totalMicros = Math.min(subtotalMicros, capMicros);
   return { lines, subtotalMicros, totalMicros, capMicros, absorbedMicros: subtotalMicros - totalMicros };
