@@ -39,7 +39,7 @@ export async function createRecord(page: Page, opts: { title?: string; file?: st
   }
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId("start-job").click();
-  await page.waitForURL(/\/dev\/checkout\//);
+  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });

@@ -55,6 +55,9 @@
     "DEEPGRAM_MODEL": "nova-3",
     "SONIOX_MODEL": "stt-async-v6",
     "USD_TWD_RATE": "32.0",
-    "EMAIL_FROM": "Inkspool <noreply@inkspool.app>"
+    "EMAIL_FROM": "Inkspool <noreply@inkspool.app>",
+    // 藍新金流 MPG 2.0 (TWD). Keys are secrets; NEWEBPAY_ENV can be overridden by scripts/deploy.sh.
+    "PAYMENT_PROVIDER": "newebpay",
+    "NEWEBPAY_ENV": "sandbox"
   }
 }

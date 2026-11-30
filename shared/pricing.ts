@@ -131,6 +131,8 @@ export interface Quote {
   /** stage-1 Gemini manuscript, when the hybrid pipeline runs */
   writer?: { inputTokens: number; outputEstimate: number; maxTokens: number };
   stripe: StripeAdvice;
+  /** provider-aware checkout advice (added by the Worker, which knows the payment provider) */
+  pay?: PayAdvice;
 }
 
 export interface StripeAdvice {
@@ -360,6 +362,36 @@ export function stripeAdvice(capMicros: number, rates: Rates = DEFAULT_RATES): S
 }
 
 export const TOPUP_OPTIONS_CENTS = [300, 500, 1000] as const;
+
+export type PaymentProvider = "newebpay" | "stripe";
+
+/** NewebPay（藍新金流）: whole-TWD charges, no fixed fee, so a small friendly minimum. */
+export const NEWEBPAY_PRICING = { minChargeTwd: 30, topupOptionsTwd: [100, 300, 500] as const };
+
+/** What a one-off checkout charges, in the provider's currency (TWD whole dollars or USD cents). */
+export interface PayAdvice {
+  provider: PaymentProvider;
+  currency: "twd" | "usd";
+  /** minor units: whole TWD, or USD cents */
+  amount: number;
+  floor: number;
+  belowFloor: boolean;
+  topupOptions: number[];
+}
+
+export function payAdvice(capMicros: number, provider: PaymentProvider, usdTwdRate: number, rates: Rates = DEFAULT_RATES): PayAdvice {
+  if (provider === "newebpay") {
+    const twd = Math.ceil(Math.round((capMicros / MICROS_PER_USD) * usdTwdRate * 100) / 100);
+    const floor = NEWEBPAY_PRICING.minChargeTwd;
+    return { provider, currency: "twd", amount: Math.max(twd, floor), floor, belowFloor: twd < floor, topupOptions: [...NEWEBPAY_PRICING.topupOptionsTwd] };
+  }
+  const s = stripeAdvice(capMicros, rates);
+  return { provider, currency: "usd", amount: s.checkoutCents, floor: s.floorCents, belowFloor: s.belowFloor, topupOptions: s.topupOptionsCents };
+}
+
+export function formatPayAmount(currency: "twd" | "usd", amount: number): string {
+  return currency === "twd" ? `NT$${amount.toLocaleString("en-US")}` : `US$${(amount / 100).toFixed(amount % 100 === 0 ? 0 : 2)}`;
+}
 
 // ───────────────────────── receipt ─────────────────────────
 

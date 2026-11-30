@@ -1,14 +1,15 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
-import type { Env } from "../env";
-import { TOPUP_OPTIONS_CENTS } from "../../shared/pricing";
+import { config, type Env } from "../env";
+import { NEWEBPAY_PRICING, TOPUP_OPTIONS_CENTS } from "../../shared/pricing";
+import { twdToMicros } from "../lib/billing/newebpay";
 import type { LedgerEntryDTO } from "../../shared/types";
 import { all, auditStmt, first, now } from "../lib/db";
 import { HttpError, badRequest, readJson, unavailable } from "../lib/http";
 import { requireUser } from "../lib/auth/identity";
 import { verifyStripeSignature } from "../lib/billing/stripe";
-import { paymentGateway, refundJob, startCheckout, webhookSecret } from "../lib/billing/charges";
+import { paymentsAvailable, refundJob, startCheckout, webhookSecret } from "../lib/billing/charges";
 import { credit } from "../lib/billing/wallet";
 import { settleOwed } from "../lib/editor/billing";
 import { transition } from "../lib/jobs/state";
@@ -27,10 +28,17 @@ billing.get("/api/wallet", async (c) => {
   const fresh = await first<{ wallet_balance_micros: number }>(c.env.DB, "SELECT wallet_balance_micros FROM users WHERE id = ?", user.id);
   return c.json({
     balanceMicros: fresh?.wallet_balance_micros ?? 0,
-    topupOptionsCents: TOPUP_OPTIONS_CENTS,
+    ...topupOptions(c.env),
     ledger: rows.map((r): LedgerEntryDTO => ({ id: r.id, type: r.type, amountMicros: r.amount_micros, balanceAfterMicros: r.balance_after_micros, description: r.description, jobId: r.job_id, createdAt: r.created_at })),
   });
 });
+
+/** Top-up tiers in the active provider's currency: NT$100 / 300 / 500 (NewebPay) or US$3 / 5 / 10 (Stripe). */
+export function topupOptions(env: Env): { topupCurrency: "twd" | "usd"; topupOptionsCents: number[] } {
+  return config(env).paymentProvider === "newebpay"
+    ? { topupCurrency: "twd", topupOptionsCents: [...NEWEBPAY_PRICING.topupOptionsTwd] }
+    : { topupCurrency: "usd", topupOptionsCents: [...TOPUP_OPTIONS_CENTS] };
+}
 
 /** CSV cell: quote everything and neutralise spreadsheet formula injection. */
 export function csvCell(v: unknown): string {
@@ -56,8 +64,9 @@ const TopupBody = z.object({ cents: z.number().int(), returnTo: z.string().max(2
 billing.post("/api/wallet/topup", async (c) => {
   const user = requireUser(c);
   const { cents, returnTo } = await readJson(c, TopupBody);
-  if (!(TOPUP_OPTIONS_CENTS as readonly number[]).includes(cents)) throw badRequest("儲值金額只能是 US$3、US$5 或 US$10", "bad_amount");
-  if (!paymentGateway(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
+  const tiers = topupOptions(c.env);
+  if (!tiers.topupOptionsCents.includes(cents)) throw badRequest(tiers.topupCurrency === "twd" ? "儲值金額只能是 NT$100、NT$300 或 NT$500" : "儲值金額只能是 US$3、US$5 或 US$10", "bad_amount");
+  if (!paymentsAvailable(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
   const back = returnTo && /^\/(?!\/)[A-Za-z0-9/_\-?=&]*$/.test(returnTo) ? returnTo : "/wallet";
   const sep = back.includes("?") ? "&" : "?";
   const checkout = await startCheckout(c.env, {
@@ -65,7 +74,7 @@ billing.post("/api/wallet/topup", async (c) => {
     kind: "topup",
     amountCents: cents,
     email: user.email,
-    productName: `墨軸錢包儲值 US$${(cents / 100).toFixed(0)}`,
+    productName: tiers.topupCurrency === "twd" ? `墨軸錢包儲值 NT$${cents}` : `墨軸錢包儲值 US$${(cents / 100).toFixed(0)}`,
     description: "永不過期、不自動續費，每次只扣實際金額",
     successPath: `${back}${sep}topup=success`,
     cancelPath: `${back}${sep}topup=cancelled`,
@@ -108,10 +117,19 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
   }
   const marked = await env.DB.prepare("UPDATE payments SET status = 'paid', stripe_payment_intent_id = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(s.payment_intent, now(), pay.id).run();
   if ((marked.meta.changes ?? 0) !== 1) return "duplicate";
+  return fulfillPayment(env, ctx, { ...pay, currency: "usd" });
+}
 
+/**
+ * After a payment row moved pending → paid (exactly once): credit a top-up or start the paid job.
+ * Shared by Stripe and NewebPay. Amounts come from our own payment row, never from the provider.
+ */
+export async function fulfillPayment(env: Env, ctx: WaitUntil | null, pay: PaymentRow & { currency: string }): Promise<string> {
   if (pay.kind === "topup") {
     if (pay.owner_type !== "user") return "ignored: guest topup";
-    await credit(env.DB, { userId: pay.owner_id, type: "topup", amountMicros: pay.amount_cents * 10_000, description: `儲值 US$${(pay.amount_cents / 100).toFixed(2)}`, paymentId: pay.id, idempotencyKey: `topup:${pay.id}` });
+    const twd = pay.currency === "twd";
+    const micros = twd ? twdToMicros(pay.amount_cents, config(env).usdTwdRate) : pay.amount_cents * 10_000;
+    await credit(env.DB, { userId: pay.owner_id, type: "topup", amountMicros: micros, description: twd ? `儲值 NT$${pay.amount_cents}` : `儲值 US$${(pay.amount_cents / 100).toFixed(2)}`, paymentId: pay.id, idempotencyKey: `topup:${pay.id}` });
     await settleOwed(env, pay.owner_id);
     return "wallet credited";
   }

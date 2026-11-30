@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
 import { config, type Env } from "../env";
-import { quote, type Quote, type Receipt } from "../../shared/pricing";
+import { payAdvice, quote, type Quote, type Receipt } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type JobStatus, type UploadDTO, type UploadKind } from "../../shared/types";
 import { KIND_RULES, MAX_TOTAL_AUDIO_BYTES, MAX_TOTAL_AUDIO_MS, PART_SIZE, extensionOf, safeFilename } from "../../shared/files";
 import { all, auditStmt, first, now, parseJson } from "../lib/db";
@@ -18,7 +18,7 @@ import { base64urlDecode, hmacB64, randomId, timingSafeEqual } from "../lib/secu
 import { cleanMultiline, cleanText } from "../lib/security/escape";
 import { checkLimit } from "../lib/security/ratelimit";
 import { canGenerate, canTranscribe } from "../lib/providers";
-import { checkoutCentsForQuote, holdFromWallet, paymentGateway, startCheckout } from "../lib/billing/charges";
+import { checkoutCentsForQuote, holdFromWallet, paymentsAvailable, startCheckout } from "../lib/billing/charges";
 import { transition, TERMINAL } from "../lib/jobs/state";
 import { dispatchJob } from "../lib/jobs/runner";
 
@@ -245,6 +245,15 @@ jobs.get("/api/jobs/:id/events", async (c) => {
   return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
 });
 
+/** Expire a pending NewebPay payment older than its 15-minute trade limit; returns true if the job is back to draft. */
+async function expireStaleNewebpay(env: Env, jobId: string): Promise<boolean> {
+  const pending = await first<{ id: string; created_at: number }>(env.DB, "SELECT id, created_at FROM payments WHERE job_id = ? AND provider = 'newebpay' AND status = 'pending' ORDER BY created_at DESC LIMIT 1", jobId);
+  const paid = await first<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM payments WHERE job_id = ? AND status IN ('paid','partially_refunded')", jobId);
+  if (!pending || (paid?.n ?? 0) > 0 || now() - pending.created_at < 16 * 60_000) return false;
+  await env.DB.prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), pending.id).run();
+  return transition(env.DB, jobId, "awaiting_payment", "draft", "付款頁逾時，可以重新付款").then(() => true).catch(() => false);
+}
+
 async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; durationMs: number }> {
   const uploads = await all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status = 'complete'", job.id);
   const audio = uploads.filter((u) => u.kind === "audio");
@@ -270,7 +279,7 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
     },
     cfg.rates,
   );
-  return { quote: q, durationMs: durations.reduce((a, b) => a + b, 0) };
+  return { quote: { ...q, pay: payAdvice(q.capMicros, cfg.paymentProvider, cfg.usdTwdRate, cfg.rates) }, durationMs: durations.reduce((a, b) => a + b, 0) };
 }
 
 jobs.get("/api/jobs/:id/quote", async (c) => {
@@ -285,6 +294,8 @@ jobs.post("/api/jobs/:id/start", async (c) => {
   const owner = requireOwner(c);
   const job = await ownedJob(c.env, c.req.param("id"), owner);
   const { payment } = await readJson(c, StartBody);
+  // A NewebPay page that was abandoned (no notify after the 15-minute trade limit) can be retried.
+  if (job.status === "awaiting_payment" && (await expireStaleNewebpay(c.env, job.id))) job.status = "draft";
   if (job.status !== "draft") throw conflict("這個工作已經開始了");
   const pending = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM uploads WHERE job_id = ? AND status IN ('pending','uploading')", job.id);
   if ((pending?.n ?? 0) > 0) throw conflict("還有檔案沒上傳完", "uploads_pending");
@@ -307,8 +318,10 @@ jobs.post("/api/jobs/:id/start", async (c) => {
     return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });
   }
 
-  if (!paymentGateway(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
-  const amountCents = checkoutCentsForQuote(q);
+  if (!paymentsAvailable(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
+  const cfg = config(c.env);
+  // NewebPay: whole TWD, cap rounded up, NT$30 minimum. Stripe: USD cents, US$0.50 floor.
+  const amountCents = cfg.paymentProvider === "newebpay" ? payAdvice(q.capMicros, "newebpay", cfg.usdTwdRate, cfg.rates).amount : checkoutCentsForQuote(q);
   const checkout = await startCheckout(c.env, {
     owner,
     kind: "job",
@@ -316,7 +329,7 @@ jobs.post("/api/jobs/:id/start", async (c) => {
     amountCents,
     email: c.get("identity").user?.email ?? null,
     productName: "墨軸 Inkspool 記錄整理",
-    description: `${Math.max(1, Math.round(durationMs / 60_000))} 分鐘錄音（跑完只收實際金額，多付的自動退回）`,
+    description: `${Math.max(1, Math.round(durationMs / 60_000))} 分鐘錄音（跑完只收實際金額，多付的自動退回或轉為錢包餘額）`,
     successPath: `/jobs/${job.id}?paid=1`,
     cancelPath: `/jobs/${job.id}?cancelled=1`,
   });

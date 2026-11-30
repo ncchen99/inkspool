@@ -34,7 +34,7 @@ auth.get("/api/me", async (c) => {
     guest: id.guestId ? { id: id.guestId } : null,
     csrf: await csrfToken(c.env, id),
     mock: cfg.mock,
-    features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary },
+    features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary, paymentProvider: cfg.paymentProvider },
     usdTwdRate: cfg.usdTwdRate,
   };
   c.header("Cache-Control", "no-store");

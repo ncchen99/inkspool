@@ -4,7 +4,14 @@ import { all, auditStmt, first, now, parseJson } from "../db";
 import { randomId } from "../security/crypto";
 import { log } from "../security/redact";
 import { applyWalletOps } from "./wallet";
+import { twdToMicros } from "./newebpay";
 import { MockStripeGateway, StripeGateway, type PaymentGateway } from "./stripe";
+
+/** Can the active provider take a payment right now? */
+export function paymentsAvailable(env: Env): boolean {
+  const cfg = config(env);
+  return cfg.paymentProvider === "newebpay" ? !!cfg.newebpay : !!paymentGateway(env);
+}
 
 export function paymentGateway(env: Env): PaymentGateway | null {
   const cfg = config(env);
@@ -51,6 +58,7 @@ export async function startCheckout(
   env: Env,
   opts: { owner: { type: "user" | "guest"; id: string }; kind: "job" | "topup"; jobId?: string; amountCents: number; email?: string | null; productName: string; description: string; successPath: string; cancelPath: string },
 ): Promise<CheckoutStart> {
+  if (config(env).paymentProvider === "newebpay") return startNewebpayCheckout(env, opts);
   const gw = paymentGateway(env);
   if (!gw) throw new Error("payments not configured");
   const cfg = config(env);
@@ -74,6 +82,63 @@ export async function startCheckout(
   return { paymentId, url: session.url };
 }
 
+/**
+ * NewebPay: the payment row stores whole TWD (currency 'twd'); MerchantOrderNo is the payment id.
+ * The browser is sent to our own page that auto-posts the signed MPG form to the gateway.
+ * `amountCents` here means the provider's minor unit: whole New Taiwan dollars.
+ */
+async function startNewebpayCheckout(
+  env: Env,
+  opts: { owner: { type: "user" | "guest"; id: string }; kind: "job" | "topup"; jobId?: string; amountCents: number },
+): Promise<CheckoutStart> {
+  if (!config(env).newebpay) throw new Error("payments not configured");
+  const paymentId = randomId("pay");
+  const t = now();
+  await env.DB.prepare(
+    "INSERT INTO payments (id, owner_type, owner_id, kind, job_id, amount_cents, currency, provider, provider_order_no, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'twd', 'newebpay', ?, 'pending', ?, ?)",
+  )
+    .bind(paymentId, opts.owner.type, opts.owner.id, opts.kind, opts.jobId ?? null, opts.amountCents, paymentId, t, t)
+    .run();
+  if (opts.jobId) await env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'pending', updated_at = ? WHERE id = ?").bind(now(), opts.jobId).run();
+  return { paymentId, url: new URL(`/api/billing/newebpay/checkout/${paymentId}`, config(env).appUrl).toString() };
+}
+
+/**
+ * Give money back as Inkspool credit (NewebPay MPG has no partial refund): signed-in users get wallet
+ * balance; guests get owner credit that moves into the wallet when they sign in.
+ */
+export async function creditBack(env: Env, owner: { type: "user" | "guest"; id: string }, micros: number, description: string, idempotencyKey: string, jobId: string, paymentId: string, extra: D1PreparedStatement[] = []): Promise<boolean> {
+  if (micros <= 0) {
+    if (extra.length) await env.DB.batch(extra);
+    return true;
+  }
+  if (owner.type === "user") {
+    const [ok] = await applyWalletOps(env.DB, [{ userId: owner.id, type: "refund", amountMicros: micros, description, jobId, paymentId, idempotencyKey }], extra);
+    return !!ok;
+  }
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO owner_balances (owner_type, owner_id, owed_micros, credit_micros, updated_at) VALUES ('guest', ?, 0, ?, ?)
+       ON CONFLICT(owner_type, owner_id) DO UPDATE SET credit_micros = credit_micros + excluded.credit_micros, updated_at = excluded.updated_at`,
+    ).bind(owner.id, micros, now()),
+    ...extra,
+  ]);
+  return true;
+}
+
+/** Move a guest's credit into the user's wallet (called when the guest's work is claimed). */
+export async function moveGuestCredit(env: Env, guestId: string, userId: string): Promise<number> {
+  const row = await first<{ credit_micros: number }>(env.DB, "SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?", guestId);
+  const micros = row?.credit_micros ?? 0;
+  if (micros <= 0) return 0;
+  const [ok] = await applyWalletOps(
+    env.DB,
+    [{ userId, type: "refund", amountMicros: micros, description: "訪客時的付款餘額轉入錢包", idempotencyKey: `guest-credit:${guestId}:${userId}` }],
+    [env.DB.prepare("UPDATE owner_balances SET credit_micros = 0, updated_at = ? WHERE owner_type = 'guest' AND owner_id = ? AND credit_micros = ?").bind(now(), guestId, micros)],
+  );
+  return ok ? micros : 0;
+}
+
 interface PaymentRow {
   id: string;
   owner_type: "user" | "guest";
@@ -84,6 +149,8 @@ interface PaymentRow {
   stripe_payment_intent_id: string | null;
   status: string;
   refunded_cents: number;
+  provider: string;
+  currency: string;
 }
 
 /**
@@ -111,6 +178,18 @@ export async function settleJob(env: Env, jobId: string, receipt: Receipt): Prom
   }
   if (job.payment_method === "checkout") {
     const pay = await first<PaymentRow>(env.DB, "SELECT * FROM payments WHERE job_id = ? AND kind = 'job' AND status IN ('paid','partially_refunded') ORDER BY created_at DESC LIMIT 1", jobId);
+    if (pay?.provider === "newebpay") {
+      // paid whole TWD; the difference above the exact cost comes back as credit
+      const paidMicros = twdToMicros(pay.amount_cents - pay.refunded_cents, config(env).usdTwdRate);
+      const back = Math.max(0, paidMicros - total);
+      const backTwd = Math.floor((back / 1_000_000) * config(env).usdTwdRate);
+      await creditBack(env, { type: job.owner_type, id: job.owner_id }, back, `記錄工作 ${jobId.slice(-6)} 多付的部分轉為錢包餘額`, `settle-credit:${jobId}`, jobId, pay.id, [
+        env.DB.prepare("UPDATE jobs SET payment_status = 'settled', final_cost_micros = ?, updated_at = ? WHERE id = ?").bind(total, now(), jobId),
+        ...(back > 0 ? [env.DB.prepare("UPDATE payments SET refunded_cents = refunded_cents + ?, status = 'partially_refunded', updated_at = ? WHERE id = ?").bind(backTwd, now(), pay.id)] : []),
+        auditStmt(env.DB, { actorType: "system", action: "job.settled", targetType: "job", targetId: jobId, meta: { method: "newebpay", total, creditedMicros: back } }),
+      ]);
+      return;
+    }
     let refundCents = 0;
     if (pay?.stripe_payment_intent_id) {
       refundCents = checkoutRefundCents(pay.amount_cents - pay.refunded_cents, total, config(env).rates);
@@ -152,7 +231,14 @@ export async function refundJob(env: Env, jobId: string, reason: string): Promis
   }
   if (job.payment_method === "checkout") {
     const pays = await all<PaymentRow>(env.DB, "SELECT * FROM payments WHERE job_id = ? AND kind = 'job' AND status IN ('paid','partially_refunded')", jobId);
-    for (const pay of pays) {
+    for (const pay of pays.filter((p) => p.provider === "newebpay")) {
+      const remaining = pay.amount_cents - pay.refunded_cents;
+      if (remaining <= 0) continue;
+      await creditBack(env, { type: job.owner_type, id: job.owner_id }, twdToMicros(remaining, config(env).usdTwdRate), `記錄工作 ${jobId.slice(-6)} 沒有完成，付款轉為錢包餘額`, `fail-credit:${jobId}:${pay.id}`, jobId, pay.id, [
+        env.DB.prepare("UPDATE payments SET refunded_cents = amount_cents, status = 'refunded', updated_at = ? WHERE id = ?").bind(now(), pay.id),
+      ]);
+    }
+    for (const pay of pays.filter((p) => p.provider !== "newebpay")) {
       const remaining = pay.amount_cents - pay.refunded_cents;
       if (remaining <= 0 || !pay.stripe_payment_intent_id) continue;
       await paymentGateway(env)!.refund(pay.stripe_payment_intent_id, remaining, `fail:${jobId}:${pay.id}`);

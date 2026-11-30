@@ -1,4 +1,4 @@
-import type { ChartDensity, CraftLevel, Depth, Mode, Quote, Receipt, SecondaryEngine } from "./pricing";
+import type { ChartDensity, CraftLevel, Depth, Mode, PaymentProvider, Quote, Receipt, SecondaryEngine } from "./pricing";
 
 export type OwnerType = "user" | "guest";
 export type UploadKind = "audio" | "slides" | "slide_image" | "photo";
@@ -130,7 +130,8 @@ export interface MeDTO {
   guest: { id: string } | null;
   csrf: string;
   mock: boolean;
-  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine };
+  /** `stripe` = payments available with the active provider (name kept for compatibility) */
+  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine; paymentProvider?: PaymentProvider };
   usdTwdRate: number;
 }
 

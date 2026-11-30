@@ -11,6 +11,7 @@ import { auth } from "./routes/auth";
 import { jobs } from "./routes/jobs";
 import { records } from "./routes/records";
 import { billing } from "./routes/billing";
+import { newebpay } from "./routes/newebpay";
 import { publicRoutes } from "./routes/public";
 import { editor } from "./routes/editor";
 
@@ -53,6 +54,7 @@ export function createApp() {
   app.route("/", records);
   app.route("/", editor);
   app.route("/", billing);
+  app.route("/", newebpay);
   app.route("/", publicRoutes);
   return app;
 }

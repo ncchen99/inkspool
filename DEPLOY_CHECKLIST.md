@@ -31,6 +31,14 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 2. Run `SKIP_CHECK=1 ./scripts/deploy.sh`. It refuses to run unless the file is `chmod 600`, and it pipes every value to `wrangler secret put` on stdin.
 3. Run the smoke test below with the Stripe test card.
 
+## NewebPay（藍新金流）payments (Phase 9 §8)
+- Provider: `PAYMENT_PROVIDER=newebpay` (default; Stripe stays available with `PAYMENT_PROVIDER=stripe`). MPG 2.0, AES-256-CBC + uppercase SHA-256 TradeSha, byte-compatible with NewebPay's PHP reference (tests compare against OpenSSL).
+- Secrets (append to `~/.config/inkspool/secrets.env`, chmod 600; placeholders are already there): `NEWEBPAY_MERCHANT_ID`, `NEWEBPAY_HASH_KEY` (32 chars), `NEWEBPAY_HASH_IV` (16 chars). Var: `NEWEBPAY_ENV=sandbox` until the store is approved, then `production` (`NEWEBPAY_ENV=production ./scripts/deploy.sh`).
+- In the NewebPay merchant console: enable 信用卡, Apple Pay, Google Pay, 台灣 Pay (LINE Pay and ATM are optional: `NEWEBPAY_ENABLE_LINEPAY=1`, `NEWEBPAY_ENABLE_ATM=1`). Leave 超商代碼 / 超商條碼 off.
+- URLs Inkspool sends with every order (no console setup needed): NotifyURL `https://inkspool.app/api/webhooks/newebpay`, ReturnURL `https://inkspool.app/api/billing/newebpay/return`.
+- Pricing: one-off payments are the quote cap in TWD rounded up, NT$30 minimum; wallet top-ups NT$100 / 300 / 500. MPG has no partial refund, so anything paid above the exact cost (and failed jobs) is credited to the wallet (guests: on sign-in). Card refunds on request go through the NewebPay console.
+- Smoke test (sandbox): top up NT$100 with NewebPay's test card, check the wallet ledger shows 「儲值 NT$100」; run a short job with 單次付款 and check the receipt.
+
 ## You need to provide
 | Secret | Required | Where to get it |
 |---|---|---|

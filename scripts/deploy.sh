@@ -27,7 +27,7 @@ APP_URL="${APP_URL:-https://inkspool.app}"
 [[ "$APP_URL" =~ ^https://[^/]+$ ]] || fail "APP_URL must be https://host (no trailing slash)"
 [[ -n "${SONIOX_API_KEY:-}" ]] || fail "SONIOX_API_KEY is required"
 [[ -n "${ANTHROPIC_API_KEY:-}" ]] || echo "• no ANTHROPIC_API_KEY: Claude layouts and AI revisions disabled"
-[[ -n "${STRIPE_SECRET_KEY:-}" && -n "${STRIPE_WEBHOOK_SECRET:-}" ]] || echo "• no Stripe keys: payments disabled (UI shows a notice)"
+[[ -n "${NEWEBPAY_MERCHANT_ID:-}" && -n "${NEWEBPAY_HASH_KEY:-}" && -n "${NEWEBPAY_HASH_IV:-}" ]] || echo "• no NewebPay keys: payments disabled (UI shows a notice)"
 [[ -n "${GEMINI_API_KEY:-}${DEEPGRAM_API_KEY:-}" ]] || echo "• no GEMINI_API_KEY / DEEPGRAM_API_KEY: secondary engine disabled (Soniox-only, never billed)"
 
 [[ -n "${SKIP_CHECK:-}" ]] || npm run check
@@ -44,10 +44,10 @@ if ! grep -q '"SESSION_SECRET"' <<<"$existing"; then
   put SESSION_SECRET
   unset SESSION_SECRET
 fi
-for name in SONIOX_API_KEY ANTHROPIC_API_KEY STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT; do
+for name in SONIOX_API_KEY ANTHROPIC_API_KEY NEWEBPAY_MERCHANT_ID NEWEBPAY_HASH_KEY NEWEBPAY_HASH_IV STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT; do
   [[ -n "${!name:-}" ]] && put "$name"
 done
 
 npx wrangler d1 migrations apply inkspool-db --remote
-npx wrangler deploy --var "APP_URL:${APP_URL}" --var "INKSPOOL_MOCK_EXTERNAL:0"
+npx wrangler deploy --var "APP_URL:${APP_URL}" --var "INKSPOOL_MOCK_EXTERNAL:0" --var "NEWEBPAY_ENV:${NEWEBPAY_ENV:-sandbox}"
 echo "✓ deployed. Smoke test: curl -fsS ${APP_URL}/healthz"

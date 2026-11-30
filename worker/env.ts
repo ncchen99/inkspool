@@ -1,5 +1,6 @@
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, ratesFromEnv, type Rates, type WriterEngine } from "../shared/pricing";
+import { DEFAULT_RATES, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
+import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys } from "./lib/billing/newebpay";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
 export interface Env {
@@ -34,6 +35,15 @@ export interface Env {
   HYBRID_WRITER?: string;
   /** comma-separated extra sign-in email domains (e.g. a company domain) */
   EMAIL_ALLOWLIST_EXTRA?: string;
+  /** "newebpay" (default) or "stripe" */
+  PAYMENT_PROVIDER?: string;
+  NEWEBPAY_MERCHANT_ID?: string;
+  NEWEBPAY_HASH_KEY?: string;
+  NEWEBPAY_HASH_IV?: string;
+  /** "sandbox" (default) or "production" */
+  NEWEBPAY_ENV?: string;
+  NEWEBPAY_ENABLE_LINEPAY?: string;
+  NEWEBPAY_ENABLE_ATM?: string;
   /** model for the manuscript stage (default GEMINI_MODEL) */
   WRITER_MODEL?: string;
   DEEPGRAM_API_KEY?: string;
@@ -69,7 +79,10 @@ export interface Config {
   usdTwdRate: number;
   rates: Rates;
   emailFrom: string;
+  /** true when the active payment provider can take money (named for the original Stripe flag) */
   stripeEnabled: boolean;
+  paymentProvider: PaymentProvider;
+  newebpay: { keys: NewebpayKeys; env: NewebpayEnv; gatewayUrl: string; linePay: boolean; atm: boolean } | null;
   googleEnabled: boolean;
 }
 
@@ -108,6 +121,19 @@ export function config(env: Env): Config {
   if (!mock && secondary === "gemini" && !env.GEMINI_API_KEY) secondary = env.DEEPGRAM_API_KEY ? "deepgram" : "none";
   if (!mock && secondary === "deepgram" && !env.DEEPGRAM_API_KEY) secondary = env.GEMINI_API_KEY ? "gemini" : "none";
   const rate = Number(env.USD_TWD_RATE ?? "32");
+  const paymentProvider: PaymentProvider = (env.PAYMENT_PROVIDER ?? "newebpay").toLowerCase() === "stripe" ? "stripe" : "newebpay";
+  const nwpEnv: NewebpayEnv = env.NEWEBPAY_ENV === "production" ? "production" : "sandbox";
+  const nwpKeys: NewebpayKeys | null = env.NEWEBPAY_MERCHANT_ID && env.NEWEBPAY_HASH_KEY && env.NEWEBPAY_HASH_IV ? { merchantId: env.NEWEBPAY_MERCHANT_ID, hashKey: env.NEWEBPAY_HASH_KEY, hashIv: env.NEWEBPAY_HASH_IV } : mock ? MOCK_NEWEBPAY_KEYS : null;
+  const newebpay = nwpKeys
+    ? {
+        keys: nwpKeys,
+        env: nwpEnv,
+        // mock mode posts the MPG form to a local page that signs a real notify
+        gatewayUrl: mock && !env.NEWEBPAY_MERCHANT_ID ? new URL("/dev/newebpay/mpg", appUrl).toString() : NEWEBPAY_GATEWAY[nwpEnv],
+        linePay: env.NEWEBPAY_ENABLE_LINEPAY === "1",
+        atm: env.NEWEBPAY_ENABLE_ATM === "1",
+      }
+    : null;
   const cfg: Config = {
     mock,
     appUrl,
@@ -123,7 +149,9 @@ export function config(env: Env): Config {
     usdTwdRate: Number.isFinite(rate) && rate > 0 ? rate : 32,
     rates: { ...DEFAULT_RATES, ...ratesFromEnv(env as unknown as Record<string, unknown>) },
     emailFrom: env.EMAIL_FROM || "Inkspool <noreply@inkspool.app>",
-    stripeEnabled: mock || !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
+    stripeEnabled: mock || (paymentProvider === "newebpay" ? !!newebpay : !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET)),
+    paymentProvider,
+    newebpay,
     googleEnabled: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
   };
   cache.set(env, cfg);

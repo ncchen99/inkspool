@@ -13,7 +13,7 @@ import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDuration, KIND_RULES } from "../../shared/files";
-import { formatUsd, type Mode, type Quote } from "../../shared/pricing";
+import { formatPayAmount, formatUsd, type Mode, type Quote } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type UploadKind } from "../../shared/types";
 
 type ItemState = "preparing" | "uploading" | "done" | "error";
@@ -197,6 +197,7 @@ export function Studio() {
   const walletOk = !!(quote && me?.user && balance >= quote.capMicros);
   const payment: "wallet" | "checkout" = walletOk ? (paymentChoice ?? "wallet") : "checkout";
   const paymentsOff = payment === "checkout" && me != null && !me.features.stripe;
+  const twd = quote?.pay?.currency === "twd";
 
   const hasAudio = items.some((i) => i.kind === "audio");
   const busy = items.some((i) => i.state === "uploading" || i.state === "preparing");
@@ -457,16 +458,16 @@ export function Studio() {
                       <label className={payment === "checkout" ? "is-on" : ""}>
                         <input type="radio" name="pay" checked={payment === "checkout"} onChange={() => setPayment("checkout")} />
                         <span>
-                          {t("pay.checkout")} <span className="mono">{formatUsd(quote.stripe.checkoutCents * 10_000)}</span>
+                          {t("pay.checkout")} <span className="mono">{quote.pay ? formatPayAmount(quote.pay.currency, quote.pay.amount) : formatUsd(quote.stripe.checkoutCents * 10_000)}</span>
                         </span>
                       </label>
                     </div>
                   ) : null}
-                  {payment === "checkout" && quote.stripe.belowFloor && !paymentsOff && (
+                  {payment === "checkout" && (quote.pay?.belowFloor ?? quote.stripe.belowFloor) && !paymentsOff && (
                     <div className="floor-note">
-                      <p>{t("pay.floor", { cap: formatUsd(quote.capMicros) })}</p>
+                      <p>{twd ? t("pay.floorTwd", { cap: formatUsd(quote.capMicros), min: formatPayAmount("twd", quote.pay!.floor) }) : t("pay.floor", { cap: formatUsd(quote.capMicros) })}</p>
                       <p>
-                        {me?.user ? <Link to="/wallet?return=/">{t("pay.floorTopup")}</Link> : <Link to="/login?redirect=/wallet">{t("pay.floorLogin")}</Link>}
+                        {me?.user ? <Link to="/wallet?return=/">{t(twd ? "pay.floorTopupTwd" : "pay.floorTopup")}</Link> : <Link to="/login?redirect=/wallet">{t(twd ? "pay.floorLoginTwd" : "pay.floorLogin")}</Link>}
                         {t("pay.floorSep")}
                         {t("pay.floorAfter")}
                       </p>
@@ -480,6 +481,7 @@ export function Studio() {
                   <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy || paymentsOff} onClick={() => void start(payment)} data-testid="start-job">
                     {busy ? t("studio.waitUploads") : payment === "wallet" ? t("studio.startWallet") : t("studio.startCheckout")}
                   </Button>
+                  {payment === "checkout" && twd && <p className="start-note">{t("pay.creditNote")}</p>}
                   <p className="start-note">
                     <IconShield size={16} /> {t("studio.privacyNote")}
                   </p>

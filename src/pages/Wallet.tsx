@@ -7,7 +7,7 @@ import { api, errorText } from "../lib/api";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { dateFormatter, useI18n } from "../lib/i18n";
-import { formatTwd, formatUsd } from "../../shared/pricing";
+import { formatPayAmount, formatTwd, formatUsd } from "../../shared/pricing";
 import type { LedgerEntryDTO } from "../../shared/types";
 
 export function Wallet() {
@@ -15,7 +15,7 @@ export function Wallet() {
   const { search, navigate } = useRouter();
   const { t, locale } = useI18n();
   const toast = useToast();
-  const [data, setData] = useState<{ balanceMicros: number; topupOptionsCents: number[]; ledger: LedgerEntryDTO[] } | null>(null);
+  const [data, setData] = useState<{ balanceMicros: number; topupOptionsCents: number[]; topupCurrency?: "twd" | "usd"; ledger: LedgerEntryDTO[] } | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [celebrate] = useState(() => search.get("topup") === "success");
   const dateFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
@@ -96,11 +96,11 @@ export function Wallet() {
           <h2 id="topup-title" className="section-title">
             {t("wallet.topupTitle")}
           </h2>
-          <p className="muted">{t("wallet.topupBody")}</p>
+          <p className="muted">{t(data?.topupCurrency === "twd" ? "wallet.topupBodyTwd" : "wallet.topupBody")}</p>
           <div className="topup-options">
-            {(data?.topupOptionsCents ?? [300, 500, 1000]).map((c) => (
+            {(data?.topupOptionsCents ?? []).map((c) => (
               <Button key={c} variant="secondary" size="lg" icon={<IconWallet size={18} />} loading={busy === c} disabled={busy != null || !me.features.stripe} onClick={() => void topup(c)} data-testid={`topup-${c}`}>
-                US${c / 100}
+                {formatPayAmount(data?.topupCurrency ?? "usd", c)}
               </Button>
             ))}
           </div>

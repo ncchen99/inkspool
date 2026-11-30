@@ -202,7 +202,11 @@
     "floorTopup": "改成儲值 US$3",
     "floorLogin": "登入後儲值 US$3",
     "floorAfter": "之後每次只扣實際金額，不會過期。",
-    "floorSep": "，"
+    "floorSep": "，",
+    "floorTwd": "這份最多 {cap}，單次付款最低 {min}",
+    "floorTopupTwd": "改成儲值 NT$100",
+    "floorLoginTwd": "登入後儲值 NT$100",
+    "creditNote": "透過藍新金流付款（信用卡、Apple Pay、Google Pay、台灣 Pay）。跑完只收實際金額，多付的部分轉為錢包餘額"
   },
   "job": {
     "notFoundTitle": "打不開這個工作",
@@ -489,7 +493,8 @@
       "debit": "扣款",
       "refund": "退回",
       "adjustment": "調整"
-    }
+    },
+    "topupBodyTwd": "透過藍新金流付款，餘額永不過期、不自動續費"
   },
   "login": {
     "title": "登入墨軸",

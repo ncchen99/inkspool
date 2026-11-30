@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import { Browser, env, uploadFile, waitForJob, wavBytes } from "../integration/helpers";
+import { MOCK_NEWEBPAY_KEYS as K, decryptTradeInfo, signNotify, twdToMicros } from "../../worker/lib/billing/newebpay";
+
+/** NewebPay（藍新金流）MPG 2.0 end to end in mock mode: the real AES/TradeSha path, a local gateway. */
+
+const form = (fields: Record<string, string>) => ({ method: "POST", body: new URLSearchParams(fields).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+
+function hidden(html: string): Record<string, string> {
+  return Object.fromEntries([...html.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)">/g)].map((m) => [m[1]!, m[2]!.replace(/&amp;/g, "&")]));
+}
+
+async function startJob(b: Browser) {
+  const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "藍新測試" } } });
+  await uploadFile(b, job.id, "audio", "a.wav", wavBytes(2));
+  const q = await b.json<{ quote: { pay: { provider: string; currency: string; amount: number; floor: number } } }>(`/api/jobs/${job.id}/quote`);
+  const start = await b.json<{ status: string; checkoutUrl: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "checkout" } });
+  return { jobId: job.id, quote: q.body.quote, start: start.body };
+}
+
+/** Our checkout page → mock gateway (verifies TradeSha) → local pay page. Returns the payment id. */
+async function throughGateway(b: Browser, checkoutUrl: string): Promise<{ paymentId: string; fields: Record<string, string> }> {
+  const page = await b.fetch(new URL(checkoutUrl).pathname);
+  expect(page.status).toBe(200);
+  expect(page.headers.get("content-security-policy")).toContain("form-action http://localhost:5173");
+  const html = await page.text();
+  expect(html).toContain('action="http://localhost:5173/dev/newebpay/mpg"');
+  expect(html).toContain('<script src="/pay-submit.js">');
+  const fields = hidden(html);
+  const gw = await b.fetch("/dev/newebpay/mpg", form(fields));
+  expect(gw.status).toBe(303);
+  const paymentId = gw.headers.get("location")!.split("/").pop()!;
+  return { paymentId, fields };
+}
+
+describe("NewebPay MPG 2.0", () => {
+  it("guest pays a job in TWD (NT$30 minimum); the overpayment becomes credit that moves into the wallet on sign-in", async () => {
+    const b = new Browser();
+    await b.me();
+    const { jobId, quote, start } = await startJob(b);
+    expect(quote.pay).toMatchObject({ provider: "newebpay", currency: "twd", floor: 30 });
+    expect(quote.pay.amount).toBeGreaterThanOrEqual(30);
+    expect(start.status).toBe("awaiting_payment");
+    expect(new URL(start.checkoutUrl).pathname).toMatch(/^\/api\/billing\/newebpay\/checkout\/pay_[a-z2-9]{20}$/);
+
+    const { paymentId, fields } = await throughGateway(b, start.checkoutUrl);
+    const order = new URLSearchParams(await decryptTradeInfo(fields.TradeInfo!, K));
+    expect(Object.fromEntries(order)).toMatchObject({ MerchantOrderNo: paymentId, Amt: String(quote.pay.amount), CREDIT: "1", APPLEPAY: "1", ANDROIDPAY: "1", TAIWANPAY: "1", CVS: "0", BARCODE: "0", NotifyURL: "http://localhost:5173/api/webhooks/newebpay" });
+
+    const pay = await b.fetch(`/dev/newebpay/${paymentId}/pay`, { method: "POST" });
+    expect(pay.headers.get("location")).toBe(`/jobs/${jobId}?paid=1`);
+    const done = await waitForJob(b, jobId);
+    expect(done.status, done.errorMessage ?? "").toBe("completed");
+    const row = await env.DB.prepare("SELECT status, provider_trade_no, amount_cents, currency FROM payments WHERE id = ?").bind(paymentId).first<{ status: string; provider_trade_no: string; amount_cents: number; currency: string }>();
+    expect(row).toMatchObject({ currency: "twd", amount_cents: quote.pay.amount });
+    expect(row!.provider_trade_no).toMatch(/^MOCK/);
+
+    const job = await env.DB.prepare("SELECT payment_status, final_cost_micros, owner_id FROM jobs WHERE id = ?").bind(jobId).first<{ payment_status: string; final_cost_micros: number; owner_id: string }>();
+    expect(job!.payment_status).toBe("settled");
+    const credit = await env.DB.prepare("SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?").bind(job!.owner_id).first<{ credit_micros: number }>();
+    const expected = twdToMicros(quote.pay.amount, 32) - job!.final_cost_micros;
+    expect(credit!.credit_micros).toBe(expected);
+    expect(expected).toBeGreaterThan(0);
+
+    // sign in: the guest credit becomes wallet balance
+    await b.json("/api/auth/email/start", { json: { email: "nwp-guest@example.edu" } });
+    const mail = await b.json<{ mail: { body_text: string } }>("/api/dev/outbox?email=nwp-guest@example.edu");
+    await b.json("/api/auth/email/otp", { json: { email: "nwp-guest@example.edu", code: /驗證碼：(\d{6})/.exec(mail.body.mail.body_text)![1] } });
+    const w = await b.json<{ balanceMicros: number }>("/api/wallet");
+    expect(w.body.balanceMicros).toBe(expected);
+  });
+
+  it("NotifyURL rejects tampering and amount mismatches, and is idempotent", async () => {
+    const b = new Browser();
+    await b.me();
+    const { start } = await startJob(b);
+    const { paymentId } = await throughGateway(b, start.checkoutUrl);
+    const amt = (await env.DB.prepare("SELECT amount_cents FROM payments WHERE id = ?").bind(paymentId).first<{ amount_cents: number }>())!.amount_cents;
+    const result = (Amt: number) => ({ MerchantID: K.merchantId, Amt, TradeNo: "T123", MerchantOrderNo: paymentId, PaymentType: "CREDIT" });
+
+    // tampered TradeInfo → 400 before decryption, nothing changes
+    const good = await signNotify({ Status: "SUCCESS", Result: result(amt) }, K);
+    const tampered = { ...good, TradeInfo: good.TradeInfo.replace(/^./, (ch) => (ch === "0" ? "1" : "0")) };
+    expect((await b.fetch("/api/webhooks/newebpay", form(tampered))).status).toBe(400);
+    expect((await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(paymentId).first<{ status: string }>())!.status).toBe("pending");
+
+    // validly signed but the wrong amount → 400, payment failed, nothing credited
+    const { start: s2 } = await startJob(b);
+    const { paymentId: p2 } = await throughGateway(b, s2.checkoutUrl);
+    const wrong = await signNotify({ Status: "SUCCESS", Result: { ...result(1), MerchantOrderNo: p2 } }, K);
+    expect((await b.fetch("/api/webhooks/newebpay", form(wrong))).status).toBe(400);
+    expect((await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(p2).first<{ status: string }>())!.status).toBe("failed");
+
+    // the real notify, delivered twice (NotifyURL retry + ReturnURL): paid exactly once
+    const first = await b.fetch("/api/webhooks/newebpay", form(good));
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe("SUCCESS");
+    const ret = await b.fetch("/api/billing/newebpay/return", form(good));
+    expect(ret.status).toBe(303);
+    expect(ret.headers.get("location")).toMatch(/\?paid=1$/);
+    const audits = await env.DB.prepare("SELECT meta_json FROM audit_logs WHERE action = 'newebpay.notify' AND target_id = ?").bind(paymentId).all<{ meta_json: string }>();
+    expect(audits.results.map((r) => JSON.parse(r.meta_json).result)).toContain("job queued");
+    expect((await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(paymentId).first<{ status: string }>())!.status).not.toBe("pending");
+  });
+
+  it("wallet tops up in TWD tiers (NT$100 / 300 / 500)", async () => {
+    const b = new Browser();
+    await b.me();
+    await b.json("/api/auth/email/start", { json: { email: "nwp-wallet@example.edu" } });
+    const mail = await b.json<{ mail: { body_text: string } }>("/api/dev/outbox?email=nwp-wallet@example.edu");
+    await b.json("/api/auth/email/otp", { json: { email: "nwp-wallet@example.edu", code: /驗證碼：(\d{6})/.exec(mail.body.mail.body_text)![1] } });
+    await b.me(); // the CSRF token is bound to the new session
+    const w0 = await b.json<{ topupCurrency: string; topupOptionsCents: number[] }>("/api/wallet");
+    expect(w0.body).toMatchObject({ topupCurrency: "twd", topupOptionsCents: [100, 300, 500] });
+    expect((await b.json("/api/wallet/topup", { json: { cents: 1000 } })).status).toBe(400);
+    const t = await b.json<{ checkoutUrl: string }>("/api/wallet/topup", { json: { cents: 300 } });
+    const { paymentId } = await throughGateway(b, t.body.checkoutUrl);
+    const paid = await b.fetch(`/dev/newebpay/${paymentId}/pay`, { method: "POST" });
+    expect(paid.headers.get("location")).toBe("/wallet?topup=success");
+    const w = await b.json<{ balanceMicros: number; ledger: { type: string; description: string }[] }>("/api/wallet");
+    expect(w.body.balanceMicros).toBe(twdToMicros(300, 32));
+    expect(w.body.ledger[0]).toMatchObject({ type: "topup", description: "儲值 NT$300" });
+    // a replayed success notify can't credit twice
+    const replay = await signNotify({ Status: "SUCCESS", Result: { MerchantID: K.merchantId, Amt: 300, TradeNo: "T9", MerchantOrderNo: paymentId } }, K);
+    await b.fetch("/api/webhooks/newebpay", form(replay));
+    expect((await b.json<{ balanceMicros: number }>("/api/wallet")).body.balanceMicros).toBe(twdToMicros(300, 32));
+  });
+
+  it("the checkout page belongs to its owner, and a cancelled payment puts the job back to draft", async () => {
+    const b = new Browser();
+    await b.me();
+    const { jobId, start } = await startJob(b);
+    const other = new Browser();
+    await other.me();
+    expect((await other.fetch(new URL(start.checkoutUrl).pathname)).status).toBe(404);
+    const { paymentId } = await throughGateway(b, start.checkoutUrl);
+    const cancel = await b.fetch(`/dev/newebpay/${paymentId}/cancel`, { method: "POST" });
+    expect(cancel.headers.get("location")).toBe(`/jobs/${jobId}?cancelled=1`);
+    const j = await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(jobId).first<{ status: string }>();
+    expect(j!.status).toBe("draft");
+  });
+});

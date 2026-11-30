@@ -17,7 +17,11 @@ export const csrfMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (SAFE.has(c.req.method)) return next();
   const path = c.req.path;
   if (path === "/api/webhooks/stripe") return next();
+  // NewebPay posts these cross-site (server to server, and the payer's browser); both are verified by TradeSha
+  if (path === "/api/webhooks/newebpay" || path === "/api/billing/newebpay/return") return next();
   const cfg = config(c.env);
+  // mock stand-in for the external NewebPay gateway: receives the cross-site MPG form post (TradeSha-verified)
+  if (path === "/dev/newebpay/mpg" && cfg.mock) return next();
   const origin = c.req.header("origin");
   const site = c.req.header("sec-fetch-site");
   const sameOrigin = origin ? origin === cfg.appUrl.origin || origin === new URL(c.req.url).origin : site === "same-origin";

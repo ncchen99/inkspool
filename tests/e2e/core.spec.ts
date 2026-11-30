@@ -14,7 +14,7 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await expect(page.locator(".ledger")).toContainText("雜支");
   await page.locator(".mode-card", { hasText: "詳細會議紀錄" }).click();
   await page.getByTestId("start-job").click();
-  await page.waitForURL(/\/dev\/checkout\//);
+  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("audio-deleted")).toContainText("原始音檔已刪除");
@@ -111,7 +111,7 @@ test("library: folders, move, search, export all", async ({ page }) => {
 
 test("account: OTP login claims guest work, wallet top-up, wallet-paid job", async ({ page, request }) => {
   await createRecord(page, { title: "登入前的記錄" });
-  const email = `e2e-${Date.now()}@example.com`;
+  const email = `e2e-${Date.now()}@example.edu`;
   await page.goto("/login?redirect=/library");
   await page.getByTestId("login-email").fill(email);
   await page.getByRole("button", { name: "寄送登入連結" }).click();
@@ -125,10 +125,14 @@ test("account: OTP login claims guest work, wallet top-up, wallet-paid job", asy
 
   await page.goto("/wallet");
   await page.getByTestId("topup-300").click();
-  await page.waitForURL(/\/dev\/checkout\//);
+  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();
   await page.waitForURL(/\/wallet/);
-  await expect(page.getByTestId("wallet-balance")).toHaveText("US$3.00");
+  // NT$300 at the configured rate (≈ US$9.38) plus the guest job's overpayment credited at sign-in
+  await expect(page.getByTestId("wallet-balance")).toHaveText(/^US\$\d/);
+  const balance = Number((await page.getByTestId("wallet-balance").innerText()).replace(/[^\d.]/g, ""));
+  expect(balance).toBeGreaterThanOrEqual(9.375);
+  await expect(page.locator(".ledger-table")).toContainText("儲值 NT$300");
 
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', wavFile(2));

@@ -7,6 +7,7 @@ import { unauthorized } from "../http";
 import { hashIp, hmacB64, randomId, randomToken, sha256Hex, signValue, timingSafeEqual, verifySignedValue } from "../security/crypto";
 import { clearCookie, readCookie, writeCookie } from "./cookies";
 import { mergeOwedStatements } from "../editor/billing";
+import { moveGuestCredit } from "../billing/charges";
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const GUEST_TTL_S = 400 * 24 * 60 * 60;
@@ -133,6 +134,8 @@ export async function claimGuest(env: Env, guestId: string, userId: string, ipHa
   stmts.push(env.DB.prepare("UPDATE guests SET claimed_by_user_id = ?, claimed_at = ? WHERE id = ?").bind(userId, t, guestId));
   stmts.push(auditStmt(env.DB, { actorType: "user", actorId: userId, action: "guest.claimed", targetType: "guest", targetId: guestId, ipHash }));
   const results = await env.DB.batch(stmts);
+  // NewebPay overpayments / failed-job payments held as guest credit become wallet balance
+  await moveGuestCredit(env, guestId, userId);
   return results.slice(0, OWNED_TABLES.length).reduce((a, r) => a + (r.meta.changes ?? 0), 0);
 }
 

@@ -202,7 +202,11 @@
     "floorTopup": "Top up US$3 instead",
     "floorLogin": "Sign in and top up US$3",
     "floorAfter": "Then each record takes only its actual cost. Credit never expires.",
-    "floorSep": ", "
+    "floorSep": ", ",
+    "floorTwd": "This record costs at most {cap}; a one-off payment is at least {min}",
+    "floorTopupTwd": "Top up NT$100 instead",
+    "floorLoginTwd": "Sign in and top up NT$100",
+    "creditNote": "Paid through NewebPay (cards, Apple Pay, Google Pay, Taiwan Pay). You pay the actual cost; anything above it becomes wallet balance"
   },
   "job": {
     "notFoundTitle": "Can’t open this job",
@@ -489,7 +493,8 @@
       "debit": "Charge",
       "refund": "Refund",
       "adjustment": "Adjustment"
-    }
+    },
+    "topupBodyTwd": "Paid through NewebPay. Balance never expires and never auto-renews"
   },
   "login": {
     "title": "Sign in to Inkspool",
