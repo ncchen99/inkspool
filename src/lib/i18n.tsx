@@ -1,13 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import zhTW from "../messages/zh-TW.json";
-import en from "../messages/en.json";
 
 export type Locale = "zh-TW" | "en";
 export const LOCALES: Locale[] = ["zh-TW", "en"];
 const STORAGE_KEY = "inkspool-lang";
 
 type Dict = { [k: string]: string | Dict };
-const DICTS: Record<Locale, Dict> = { "zh-TW": zhTW as Dict, en: en as Dict };
 
 /** Flatten nested dictionaries into dotted keys (also used by the parity test). */
 export function flatten(d: Dict, prefix = "", out: Record<string, string> = {}): Record<string, string> {
@@ -19,7 +16,27 @@ export function flatten(d: Dict, prefix = "", out: Record<string, string> = {}):
   return out;
 }
 
-const FLAT: Record<Locale, Record<string, string>> = { "zh-TW": flatten(DICTS["zh-TW"]), en: flatten(DICTS.en) };
+/**
+ * Dictionaries are separate chunks: only the active locale is downloaded (main.tsx awaits it
+ * before the first render), and switching language fetches the other one on demand.
+ */
+const IMPORTERS: Record<Locale, () => Promise<{ default: unknown }>> = {
+  "zh-TW": () => import("../messages/zh-TW.json"),
+  en: () => import("../messages/en.json"),
+};
+const FLAT: Partial<Record<Locale, Record<string, string>>> = {};
+const pending: Partial<Record<Locale, Promise<void>>> = {};
+
+export function loadLocale(locale: Locale): Promise<void> {
+  if (FLAT[locale]) return Promise.resolve();
+  return (pending[locale] ??= IMPORTERS[locale]().then((m) => {
+    FLAT[locale] = flatten(m.default as Dict);
+  }));
+}
+
+export function isLocaleLoaded(locale: Locale): boolean {
+  return !!FLAT[locale];
+}
 
 export function detectLocale(): Locale {
   try {
@@ -35,12 +52,12 @@ export function detectLocale(): Locale {
 export type Vars = Record<string, string | number>;
 
 export function translate(locale: Locale, key: string, vars?: Vars): string {
-  const raw = FLAT[locale][key] ?? FLAT["zh-TW"][key] ?? key;
+  const raw = FLAT[locale]?.[key] ?? FLAT["zh-TW"]?.[key] ?? FLAT.en?.[key] ?? key;
   return vars ? raw.replace(/\{(\w+)\}/g, (m, name: string) => (name in vars ? String(vars[name]) : m)) : raw;
 }
 
 export function hasKey(key: string): boolean {
-  return key in FLAT["zh-TW"];
+  return LOCALES.some((l) => !!FLAT[l] && key in FLAT[l]!);
 }
 
 interface I18nState {
@@ -57,12 +74,12 @@ export function I18nProvider({ children, initial }: { children: ReactNode; initi
     document.documentElement.lang = locale === "zh-TW" ? "zh-Hant-TW" : "en";
   }, [locale]);
   const setLocale = useCallback((l: Locale) => {
-    setLocaleState(l);
     try {
       localStorage.setItem(STORAGE_KEY, l);
     } catch {
       /* storage blocked */
     }
+    void loadLocale(l).then(() => setLocaleState(l));
   }, []);
   const t = useCallback((key: string, vars?: Vars) => translate(locale, key, vars), [locale]);
   const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);

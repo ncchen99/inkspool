@@ -31,12 +31,15 @@ export function userHtmlCsp({ frameable, modals = true }: UserHtmlCspOptions): s
   ].join("; ");
 }
 
+/** Cloudflare Web Analytics (zone auto-injection). Allowed on the app shell only, never in user-HTML sandboxes. */
+export const CF_ANALYTICS = { script: "https://static.cloudflareinsights.com", connect: "https://cloudflareinsights.com" } as const;
+
 export function appCsp(opts: { dev: boolean; stripe: boolean }): string {
-  const connect = ["'self'", "https://*.r2.cloudflarestorage.com"];
+  const connect = ["'self'", "https://*.r2.cloudflarestorage.com", CF_ANALYTICS.connect];
   if (opts.dev) connect.push("ws:", "wss:");
   return [
     "default-src 'self'",
-    `script-src 'self'${opts.dev ? " 'unsafe-inline'" : ""}${opts.stripe ? " https://js.stripe.com" : ""}`,
+    `script-src 'self' ${CF_ANALYTICS.script}${opts.dev ? " 'unsafe-inline'" : ""}${opts.stripe ? " https://js.stripe.com" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",

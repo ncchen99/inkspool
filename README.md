@@ -21,6 +21,7 @@
   <img alt="Playwright" src="https://img.shields.io/badge/Playwright-11%20E2E%20passing-2E7D5B?style=flat-square&logo=playwright&logoColor=white">
   <img alt="i18n" src="https://img.shields.io/badge/i18n-%E7%B9%81%E4%B8%AD%20%7C%20EN-B23A1E?style=flat-square">
   <img alt="Pay as you go" src="https://img.shields.io/badge/pricing-pay%20as%20you%20go-C47A1E?style=flat-square">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-171614?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -160,4 +161,4 @@ any file).
 
 ## License
 
-No license has been chosen yet, so all rights are reserved by the author.
+[MIT](LICENSE) © 2026 ncchen99

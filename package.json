@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Inkspool（墨軸）— turn recordings into something worth sharing.",
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },

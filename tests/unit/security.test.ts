@@ -84,8 +84,23 @@ describe("config guards", () => {
   it("static assets ship a strict CSP without inline scripts", async () => {
     const { readFileSync } = await import("node:fs");
     const headers = readFileSync("public/_headers", "utf8");
-    expect(headers).toMatch(/script-src 'self';/);
+    // only 'self' plus Cloudflare Web Analytics: no inline scripts, no other third parties
+    expect(headers).toMatch(/script-src 'self' https:\/\/static\.cloudflareinsights\.com;/);
+    expect(headers).toMatch(/connect-src [^;]*https:\/\/cloudflareinsights\.com/);
     expect(headers).toContain("frame-ancestors 'none'");
     expect(readFileSync("index.html", "utf8")).not.toMatch(/<script>(?!\s*<\/script>)/);
+  });
+  it("Cloudflare Web Analytics is allowed on the app shell but never inside user-HTML sandboxes", async () => {
+    const csp = await import("../../worker/lib/security/csp");
+    const app = csp.appCsp({ dev: false, stripe: false });
+    expect(app).toContain("script-src 'self' https://static.cloudflareinsights.com");
+    expect(app).toMatch(/connect-src [^;]*https:\/\/cloudflareinsights\.com/);
+    expect(app).not.toContain("'unsafe-inline' https://static"); // still no inline script on the app
+    for (const frameable of [false, true]) {
+      const sandbox = csp.userHtmlCsp({ frameable });
+      expect(sandbox).toMatch(/^sandbox /);
+      expect(sandbox).not.toContain("cloudflareinsights");
+      expect(sandbox).toContain("connect-src 'none'");
+    }
   });
 });

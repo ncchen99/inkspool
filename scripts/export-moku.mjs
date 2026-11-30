@@ -59,7 +59,8 @@ const head = (s = "#F4EFE6") => `
   <ellipse cx="80" cy="102" rx="39" ry="30" fill="#FAF7F2"/>
   <circle cx="65" cy="96" r="7.5" fill="#171614"/><circle cx="95" cy="96" r="7.5" fill="#171614"/>
   <circle cx="67.5" cy="93.5" r="2.4" fill="#fff"/><circle cx="97.5" cy="93.5" r="2.4" fill="#fff"/>
-  <rect x="69" y="105" width="22" height="13" rx="6.5" fill="#2A2622"/>
+  <ellipse cx="80" cy="105" rx="5.6" ry="4" fill="#2A2622"/>
+  <path d="M73.5 111.5Q80 117.5 86.5 111.5" fill="none" stroke="#171614" stroke-width="2.8" stroke-linecap="round"/>
   <ellipse cx="52" cy="111" rx="7" ry="4" fill="#D94B2B" opacity=".4"/><ellipse cx="108" cy="111" rx="7" ry="4" fill="#D94B2B" opacity=".4"/>`;
 const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 38 112 106" role="img" aria-label="Inkspool">
   <style>.edge{display:none}@media (prefers-color-scheme: dark){.edge{display:inline}}</style>${head()}

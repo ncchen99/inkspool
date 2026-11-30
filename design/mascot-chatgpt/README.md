@@ -27,7 +27,8 @@ React component stays the single source of truth for every exported asset.
 |---|---|
 | Silhouette | One bean (body and head together) on a 160 × 160 grid. Reads at 24 px. |
 | Face | Cream "saddle" patch, solid dot eyes with one catch-light. v1's reel eyes looked mechanical and stared; dots read as friendly at every size. |
-| Lineage | Round ears and a nub snout keep the tapir. The audio and print-shop story moved into props (cassette, composing stick, printed sheet). |
+| Face (v2.1) | The v2 snout was a dark rounded rectangle under the eyes, which read as a hollow O mouth. v2.1 replaces it with a small button nose plus a mouth per state: a gentle smile (idle), a wider smile (ready), a soft slight smile (listening), a small focused curve (typesetting), an open D-smile with a tongue (celebrating) and a wobbly worried line (error). Props moved down onto the scarf so the cassette never reads as a second face. |
+| Lineage | Round ears and a small nose keep the tapir. The audio and print-shop story moved into props (cassette, composing stick, printed sheet). |
 | Colour | Sumi body, cream face, vermilion scarf and blush, cobalt misregistration plate. |
 | Dark mode | Never inverted. A cream sticker edge appears around the silhouette instead. |
 

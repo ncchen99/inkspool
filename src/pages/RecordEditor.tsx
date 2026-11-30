@@ -1,3 +1,4 @@
+import "../styles/editor.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RecordDTO } from "../../shared/types";
 import { formatTwd, formatUsd } from "../../shared/pricing";

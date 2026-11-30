@@ -4,13 +4,45 @@ import { I18nProvider, useI18n } from "./lib/i18n";
 import { ToastProvider, Empty } from "./components/ui";
 import { Shell } from "./components/Shell";
 import { Moku } from "./components/mascot/Moku";
+import { Spinner } from "./components/ui";
 import { Studio } from "./pages/Studio";
-import { JobPage } from "./pages/Job";
-import { RecordPage } from "./pages/Record";
-import { RecordEditor } from "./pages/RecordEditor";
-import { Library } from "./pages/Library";
-import { Wallet } from "./pages/Wallet";
-import { Login } from "./pages/Login";
+import { lazy, Suspense, useEffect } from "react";
+
+// The studio is the landing page and ships in the entry chunk; every other route is split out
+// and prefetched when the browser is idle, so first visits download only what the studio needs.
+const loaders = {
+  job: () => import("./pages/Job"),
+  record: () => import("./pages/Record"),
+  editor: () => import("./pages/RecordEditor"),
+  library: () => import("./pages/Library"),
+  wallet: () => import("./pages/Wallet"),
+  login: () => import("./pages/Login"),
+};
+const JobPage = lazy(() => loaders.job().then((m) => ({ default: m.JobPage })));
+const RecordPage = lazy(() => loaders.record().then((m) => ({ default: m.RecordPage })));
+const RecordEditor = lazy(() => loaders.editor().then((m) => ({ default: m.RecordEditor })));
+const Library = lazy(() => loaders.library().then((m) => ({ default: m.Library })));
+const Wallet = lazy(() => loaders.wallet().then((m) => ({ default: m.Wallet })));
+const Login = lazy(() => loaders.login().then((m) => ({ default: m.Login })));
+
+function RouteFallback() {
+  return (
+    <Shell>
+      <div className="center-pad">
+        <Spinner />
+      </div>
+    </Shell>
+  );
+}
+
+function usePrefetchRoutes() {
+  useEffect(() => {
+    const idle = (cb: () => void) => ("requestIdleCallback" in window ? window.requestIdleCallback(cb, { timeout: 4000 }) : setTimeout(cb, 1500));
+    idle(() => {
+      for (const load of Object.values(loaders)) void load().catch(() => undefined);
+    });
+  }, []);
+}
 
 function NotFound() {
   const { t } = useI18n();
@@ -25,6 +57,7 @@ function NotFound() {
 
 function Routes() {
   const { path } = useRouter();
+  usePrefetchRoutes();
   if (path === "/") return <Studio />;
   let m = match("/jobs/:id", path);
   if (m) return <JobPage key={m.id} id={m.id!} />;
@@ -42,7 +75,9 @@ export function App() {
       <RouterProvider>
         <SessionProvider>
           <ToastProvider>
-            <Routes />
+            <Suspense fallback={<RouteFallback />}>
+              <Routes />
+            </Suspense>
           </ToastProvider>
         </SessionProvider>
       </RouterProvider>
