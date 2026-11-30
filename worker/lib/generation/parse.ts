@@ -13,6 +13,7 @@ export const MetaSchema = z.object({
     .optional()
     .catch(null),
   speakers: z.record(z.string(), z.string().max(60)).optional().catch({}),
+  genre: z.enum(["meeting", "podcast", "lecture", "bookclub"]).optional().catch(undefined),
   chapters: z
     .array(z.object({ start: z.string().max(12), title: z.string().max(120) }))
     .max(80)

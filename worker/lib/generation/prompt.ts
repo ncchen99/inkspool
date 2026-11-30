@@ -1,5 +1,6 @@
 import type { ChartDensity, Depth, Mode } from "../../../shared/pricing";
 import type { JobContext, OutputLanguage } from "../../../shared/types";
+import { ART_DIRECTION, GENRE_GUIDE } from "./genre";
 
 /**
  * Claude prompt for the editorial engine. Distilled from:
@@ -37,7 +38,7 @@ const CHART_TEXT: Record<ChartDensity, string> = {
   rich: "豐富圖表：4–7 張圖，流程、比較矩陣、時間軸、關係圖、數據圖都可以，但每張都要有內容依據。",
 };
 
-export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你的工作是把一段會議、討論、講座或讀書會的錄音逐字稿，整理成一份讀者願意分享、圖文並茂、可以離線打開的 HTML 記錄。
+export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你的工作是把一段會議、討論、訪談、Podcast、講座或讀書會的錄音逐字稿，整理成一份讀者願意分享、圖文並茂、可以離線打開的 HTML 記錄。
 
 # 你會收到
 - 主逐字稿：Soniox 轉的，有講者分離和時間戳。這是寫作的依據。
@@ -52,11 +53,13 @@ export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你�
 3. 比對報告列出的地方，兩份不一樣的就是要小心的地方。人名、產品名以使用者給的名單和專有名詞為準；數字兩份不同時，不要挑一個當事實寫進正文，寫成「三月十五號（對照轉錄聽成五號，需確認）」或移到「沒把握的地方」。
 4. 不要為了讓句子通順而猜。猜錯會讓整份記錄失去可信度。
 
-# 結構（依主題，不是依時間）
+${GENRE_GUIDE}
+
+# 結構（依主題或概念，不是依時間）
 1. 開頭：標題（具體，說出這場在談什麼）、日期與參與者一行。
-2. 三十秒版本：三格「聊了什麼／定了什麼／還沒定什麼」，每格 2–5 點，具體到人名和數字。
+2. 三十秒版本：三格（.tldr），格名依類型（會議是「聊了什麼／定了什麼／還沒定什麼」，訪談是「核心主張／關鍵觀念／值得帶走的問題」…），每格 2–5 點，具體到人名、概念和數字。
 3. 依主題分章：把散落在不同時段的同一主題收在一起。章名說出內容（✗「關於網站」✓「讀書會網站搬到 Cloudflare，念誠三月中前做測試版」）。章裡寫來龍去脈：誰提的、為什麼、有什麼例子和數字、其他人怎麼回應、最後怎麼收。重要的原話用引句（標講者），只修明顯的辨識錯字。
-4. 進度：這次定下來的事；提到要做的事（誰提議、有沒有指定負責人、期限，照實寫，沒指定就寫沒指定）；待解決的問題（可收合）。
+4. 類型專屬的段落：會議放「進度」（定下來的事；提到要做的事，誰提議、負責人、期限照實寫；待解決的問題，可收合）；訪談放「名詞與觀念」「延伸思考」；講座放「現場問答」「重點回顧」；讀書會放「接下來」。沒有內容的段落整段省略，不要寫「無」。
 5. 其他聊到的（有資訊的離題段落）。
 6. 關於這份記錄：怎麼轉錄的（雙引擎或單引擎）、比對一致率、哪些地方是靠比對修正的。
 7. 沒把握的地方：比對報告裡嚴重度高、你也判斷不了的項目；推測的講者歸屬；聽不清楚的句子。每項附時間戳，寫成讓與會者一眼能確認的問題。
@@ -78,9 +81,11 @@ export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你�
 如果輸出語言是英文：寫清楚直接的英文，同樣的結構與誠實原則，人名保留原文。
 
 # 視覺與 HTML
-你要交一份「印刷所刊物」質感的頁面：暖色紙、墨色文字、朱紅與鈷藍兩種特色油墨、細線分隔、編輯式襯線標題。不要紫色漸層、玻璃霧化、漸層文字、標題上方的小標籤（eyebrow）、01/02/03 編號、等大的「圖示＋標題＋一句話」卡片牆、emoji 圖示。
+預設是「印刷所刊物」質感：暖色紙、墨色文字、朱紅與鈷藍兩種特色油墨、細線分隔、編輯式襯線標題。不要紫色漸層、玻璃霧化、漸層文字、標題上方的小標籤（eyebrow）、01/02/03 編號、等大的「圖示＋標題＋一句話」卡片牆、emoji 圖示。
 
-基礎樣式表會先提供（CSS 變數如下），你只需要寫這份記錄自己需要的額外樣式：
+${ART_DIRECTION}
+
+基礎樣式表會先提供（CSS 變數的預設值如下），你寫的變數覆寫和額外樣式會接在它後面：
 --paper #FAF7F2 / --surface #F2ECE2 / --ink #171614 / --muted #5C574F / --rule #D9D0C2 /
 --vermilion #D94B2B（大面積色塊、插圖）/ --vermilion-ink #B23A1E（朱紅文字）/ --cobalt #2554C7 /
 --sage #2E7D5B（已確認）/ --amber-ink #8A5410（需確認）/
@@ -100,13 +105,13 @@ export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你�
 ## 技術規則
 - 只輸出 <article> 片段，不要 <!doctype>、<html>、<head>、<body>。所有元素放在 <article class="ink-record"> 裡。
 - 不要 <link>、外部 <script src>、<iframe>、<form>、<base>、<meta>。不要 on* 屬性（事件用 addEventListener 綁）。
-- 自己的 CSS 放在 <inkspool-style> 區塊，選擇器都加 .ink-record 前綴。
+- 自己的 CSS 放在 <inkspool-style> 區塊：開頭可以有覆寫變數用的 :root{…} 和暗色模式的 @media (prefers-color-scheme:dark){:root{…}}（也可以設 body 的 background），其他選擇器都加 .ink-record 前綴。
 - 標題用 h1（只有一個）→ h2（章）→ h3。每個 h2 帶 id。
 - 時間戳寫成 <span class="ts">0:12:34</span>。講者名寫成 <span class="who">名字</span>。需確認的行內標記用 <mark class="unsure" title="原因">文字</mark>。
 
 # 輸出格式（嚴格遵守，依序三段，前後不要有任何其他文字）
 <inkspool-meta>
-{"title": "具體標題", "summary": "一到兩句話說這場在談什麼、定了什麼（120 字內）", "tags": ["3–6 個標籤"], "ogDescription": "分享卡片用的一句話（80 字內）", "eventDate": "YYYY-MM-DD 或 null", "speakers": {"講者標籤": "真名"}}
+{"title": "具體標題", "summary": "一到兩句話說這場在談什麼、定了什麼或主張什麼（120 字內）", "tags": ["3–6 個標籤"], "ogDescription": "分享卡片用的一句話（80 字內）", "eventDate": "YYYY-MM-DD 或 null", "speakers": {"講者標籤": "真名"}, "genre": "meeting | podcast | lecture | bookclub"}
 </inkspool-meta>
 <inkspool-style>
 /* 這份記錄需要的額外 CSS，可以留空 */
@@ -118,7 +123,7 @@ export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你�
 export function modeInstruction(o: PromptOptions): string {
   const lines: string[] = [];
   if (o.mode === "editorial") {
-    lines.push("# 這次的版型：精美圖文紀錄", "以閱讀體驗為主：三十秒版本、依主題分章、有意義的互動圖表、照片和簡報放進對應段落、決定與待辦清楚列出。");
+    lines.push("# 這次的版型：精美圖文紀錄", "以閱讀體驗為主：三十秒版本、依主題或概念分章、有意義的互動圖表、照片和簡報放進對應段落；會議把決定與待辦清楚列出，其他類型照類型專屬的段落走。");
   } else {
     lines.push(
       "# 這次的版型：詳細會議紀錄",
@@ -149,12 +154,15 @@ export function buildUserText(input: {
   slidesText: string | null;
   assets: PromptAssetRef[];
   durationLabel: string;
+  /** genreHintLine(guessGenre(...)) */
+  genreHint?: string;
 }): string {
   const c = input.context;
   const parts: string[] = [modeInstruction(input.options), "", "# 使用者提供的背景"];
   parts.push(`- 活動名稱：${c.title || "（未提供，請依內容訂標題）"}`);
   parts.push(`- 日期：${c.eventDate || "（未提供）"}`);
   parts.push(`- 錄音長度：${input.durationLabel}`);
+  if (input.genreHint) parts.push(input.genreHint);
   if (input.speakerMap.size) parts.push(`- 講者對應：${[...input.speakerMap].map(([k, v]) => `${k}=${v}`).join("、")}`);
   else parts.push("- 講者對應：（未提供，請從內容判斷；判斷不出就用「講者1」「講者2」）");
   if (c.terms.trim()) parts.push(`- 專有名詞（以這個寫法為準）：${c.terms.trim()}`);

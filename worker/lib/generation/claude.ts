@@ -3,6 +3,7 @@ import { formatMinutes } from "../../../shared/pricing";
 import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
+import { genreHintLine, guessGenre } from "./genre";
 import { SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
 import { buildDesignUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
@@ -81,6 +82,7 @@ function buildClaudeOnlyText(input: GenerationInput): string {
     reportMarkdown: reportToMarkdown(input.report, input.speakerNames),
     slidesText: input.options.useSlides ? input.slidesText : null,
     assets: input.images.map((i) => ({ id: i.id, kind: i.kind, label: i.label })),
+    genreHint: genreHintLine(guessGenre({ title: input.context.title, notes: input.context.notes, segments: input.primary.segments })),
     durationLabel: formatMinutes(input.primary.durationMs / 60_000),
   });
 }
