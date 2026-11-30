@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: All phases complete — awaiting production secrets to deploy (see `DEPLOY_CHECKLIST.md`)
-- **Overall Status**: Ship-ready. Resources provisioned + migrated; `deploy --dry-run` passes; live deploy blocked only on missing API keys
+- **Current Phase**: Phase 7 in progress (see "Phase 7 progress" below)
+- **Overall Status**: Phase 1–6 complete; Phase 7 §1–4 (redesign, mascot v2, copy, bilingual i18n) done
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -15,6 +15,7 @@
 - [x] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
 - [x] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
 - [x] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
+- [ ] **Phase 7**: Brand & UX Overhaul (Design Review Subagent + web references, Cute Mascot via ChatGPT in Chrome, `zh-tw-writing` copy tightening + SVG storytelling + hero animation, zero periods on headings, full `zh-TW`/`en` bilingual i18n, PM real PDF/PPTX/feature audit in `docs/PM_AUDIT_REPORT.md`) + `inkspool.app` Domain, Email Service, API Keys & Live Deploy (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
 
 ## Phase 1 deliverables (done)
 | File | What |
@@ -109,6 +110,19 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 7 progress (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
+| § | Status | What shipped |
+|---|---|---|
+| 1 Design review + typography | ✅ | Design-review subagent → `docs/DESIGN_OVERHAUL_NOTES.md` (critique, 7 references, type decision, 20-item checklist). Fonts: Fraunces (display Latin) + LXGW WenKai TC (display CJK, `--font-hand`) + Inter / Noto Sans TC Variable (UI); CJK loads async by unicode-range slice. Phrase-aware CJK heading wrap (`Phrase.tsx`, `Intl.Segmenter` + clause grouping), `word-break: keep-all` on record headings. Studio collapses the hero into a compact header once a file is added; 01–04 vendor strip removed; crop marks removed from drop zone and mode cards; mode-card thumbnails; cost card shows two totals with line items behind 「明細」; squared 檢視/編輯 and 繁中/EN controls; record viewer bottom action bar on mobile |
+| 2 Mascot v2 | ✅ (hand-drawn) | ChatGPT in Chrome was **not available** (no browser-control tools in the session), so Moku v2 was drawn as code to the spec: round bean, cream face patch, dot eyes, scarf, props per state, dark-mode sticker edge. Six states, favicon (head only), icons 32/192/512, apple-touch, OG card regenerated. Notes + a ready ChatGPT prompt in `design/mascot-chatgpt/README.md` |
+| 3 Copy + hero story | ✅ | zh-TW/en copy rewritten short; animated SVG hero story (`HeroStory.tsx`: inputs land → reel spools → page prints → link + offline stamp; plays once in view after fonts, replay button, reduced-motion static frame); trust strip; 「怎麼運作」 and FAQ collapsed into `<details>`; FAQ prices checked against `quote()` (1 h ≈ US$1.30 editorial, US$0.54 transcript) |
+| 4 Bilingual i18n | ✅ | `src/messages/{zh-TW,en}.json`, `useI18n()/t()`, 繁中/EN switch in the header, persisted in `localStorage`, default from `navigator.language`; server error codes translated via `errors.*`; audio-health and upload problems return keys. `tests/unit/i18n.test.ts`: key parity, placeholders, **zero trailing 。/. on headings**, zh house style, zero Han characters in UI source, every `t()` key exists. `tests/e2e/i18n.spec.ts`: EN default, switch, persistence, 375 px EN overflow |
+| 5 PM audit | ⏳ | |
+| 6 Domain, email, keys, deploy | ⏳ | |
+| 7 GitHub + README | ⏳ | |
+
+Verification after §1–4: 151 Vitest · 9 Playwright E2E · typecheck · lint · build. Screenshots reviewed at 1440 and 375 px, light and dark, zh-TW and en.
+
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).
 - **Toolchain pins**: TypeScript `~6.0` (typescript-eslint does not support TS 7 yet); Vitest `~4.1` with `@cloudflare/vitest-plugin` (renamed from `vitest-pool-workers`). npm 11 blocks install scripts: `allowScripts` in package.json approves esbuild/workerd/fsevents only.
@@ -123,7 +137,8 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 - **Editor authz**: non-owners get 404 on every editor route (no id probing); missing CSRF → 403.
 - **AI revision accrual** is gated on the estimate (not the cap) so whole-document turns are possible for guests; one overshoot is bounded by max_tokens and blocks further accrual until settled.
 - **Anthropic SDK 1.x** sends API keys as `Authorization: Bearer` (verified in tests).
-- **CJK fonts** load asynchronously (`src/styles/fonts-cjk.css`, ~400 KB of unicode-range @font-face) so critical CSS stays ~15 KB.
+- **CJK fonts** load asynchronously (`src/styles/fonts-cjk.css`: LXGW WenKai TC 400/700 + Noto Sans TC Variable, unicode-range slices) so critical CSS stays small. Brand name 墨軸 lives in `meta.brandZh` so UI source has zero Han characters.
+- **i18n**: dotted keys; heading keys end in `title`/`heading` and must not end with 。 or `.` (enforced by test). Playwright runs with `locale: "zh-TW"`.
 - **Workers Paid plan required** in production (CPU + bundle size). Documented for the deploy checklist.
 
 ## Missing API Keys / User Actions Needed

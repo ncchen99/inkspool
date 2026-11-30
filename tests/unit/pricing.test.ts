@@ -128,8 +128,8 @@ describe("formatting & env overrides", () => {
   it("formats money and durations for zh-TW", () => {
     expect(formatUsd(1_234_567)).toBe("US$1.23");
     expect(formatUsd(833)).toBe("US$0.0008");
-    expect(formatTwd(1_000_000, 32)).toBe("約 NT$32");
-    expect(formatTwd(100_000, 32)).toBe("約 NT$3.2");
+    expect(formatTwd(1_000_000, 32)).toBe("≈ NT$32");
+    expect(formatTwd(100_000, 32)).toBe("≈ NT$3.2");
     expect(formatMinutes(134)).toBe("2 小時 14 分");
     expect(formatMinutes(0.4)).toBe("1 分鐘");
   });

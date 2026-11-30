@@ -1,15 +1,16 @@
 import { useId } from "react";
+import { useMaybeI18n } from "../../lib/i18n";
 import "./moku.css";
 
 export type MokuState = "idle" | "listening" | "typesetting" | "ready" | "celebrating" | "error";
 
-const LABELS: Record<MokuState, string> = {
-  idle: "Moku 在等你的錄音",
-  listening: "Moku 正在聆聽錄音",
-  typesetting: "Moku 正在排版",
-  ready: "Moku 完成了",
-  celebrating: "Moku 在慶祝",
-  error: "Moku 遇到問題",
+const FALLBACK: Record<MokuState, string> = {
+  idle: "Moku is waiting for your recording",
+  listening: "Moku is listening",
+  typesetting: "Moku is typesetting",
+  ready: "Moku is done",
+  celebrating: "Moku is celebrating",
+  error: "Moku hit a problem",
 };
 
 export interface MokuProps {
@@ -20,36 +21,51 @@ export interface MokuProps {
   className?: string;
 }
 
-/** One reel (eye). Spokes are cut-outs so rotation reads at small sizes. */
-function Reel({ cx, cy }: { cx: number; cy: number }) {
+/*
+ * Moku v2 (docs/DESIGN_OVERHAUL_NOTES.md §4): a round sumi bean with a cream face patch (the tapir's
+ * saddle), solid dot eyes, a vermilion scarf, and one prop per state. Flat riso fills, no outlines;
+ * in dark mode a cream sticker edge keeps the silhouette readable. 160 × 160 grid.
+ */
+const BODY = "M80 46C110 46 132 66 132 96C132 122 110 140 80 140C50 140 28 122 28 96C28 66 50 46 80 46Z";
+
+function Eyes({ state }: { state: MokuState }) {
+  if (state === "listening" || state === "celebrating")
+    return (
+      <g className="moku-eyes" fill="none" stroke="var(--moku-ink)" strokeWidth={3.2} strokeLinecap="round">
+        <path d="M60 98Q66 91 72 98" />
+        <path d="M88 98Q94 91 100 98" />
+      </g>
+    );
+  const look = state === "typesetting" ? { dx: -1.6, dy: 1.6 } : { dx: 2, dy: -2 };
   return (
-    <g className="moku-reel" style={{ transformOrigin: `${cx}px ${cy}px` }}>
-      <circle cx={cx} cy={cy} r={19} fill="var(--moku-cream)" stroke="var(--moku-outline)" strokeWidth={2.5} />
-      <circle cx={cx} cy={cy} r={13} fill="var(--tape)" />
-      <circle cx={cx} cy={cy} r={6} fill="var(--moku-cream)" />
-      {[0, 120, 240].map((deg) => {
-        const rad = (deg * Math.PI) / 180;
-        return (
-          <circle
-            key={deg}
-            cx={cx + Math.cos(rad) * 16}
-            cy={cy + Math.sin(rad) * 16}
-            r={2.1}
-            fill="var(--moku-body)"
-          />
-        );
-      })}
-      <circle cx={cx} cy={cy} r={2.4} fill="var(--moku-outline)" />
+    <g className="moku-eyes">
+      <g className="moku-blink">
+        <circle cx={66} cy={96} r={6} fill="var(--moku-ink)" />
+        <circle cx={94} cy={96} r={6} fill="var(--moku-ink)" />
+      </g>
+      <circle cx={66 + look.dx} cy={96 + look.dy} r={2} fill="#fff" />
+      <circle cx={94 + look.dx} cy={96 + look.dy} r={2} fill="#fff" />
     </g>
   );
 }
 
-const SILHOUETTE =
-  "M80 26C112 26 132 44 132 70C132 92 116 106 98 108L62 108C44 106 28 92 28 70C28 44 48 26 80 26Z" +
-  "M46 148C42 128 54 113 80 113C106 113 118 128 114 148Z";
+function Cassette() {
+  return (
+    <g className="moku-prop moku-cassette">
+      <rect x={67} y={120} width={26} height={16} rx={3.5} fill="var(--moku-cream)" />
+      <rect x={70} y={122.5} width={20} height={3.5} rx={1.5} fill="var(--vermilion)" />
+      <circle className="moku-spin" cx={74.5} cy={130.5} r={3} fill="var(--moku-ink)" />
+      <circle className="moku-spin" cx={85.5} cy={130.5} r={3} fill="var(--moku-ink)" />
+    </g>
+  );
+}
 
 export function Moku({ state = "idle", size = 120, decorative = false, className }: MokuProps) {
   const titleId = useId();
+  const i18n = useMaybeI18n();
+  const label = i18n ? i18n.t(`mascot.${state}`) : FALLBACK[state];
+  const small = size < 48;
+  const armsUp = state === "celebrating";
   return (
     <svg
       className={["moku", className].filter(Boolean).join(" ")}
@@ -58,92 +74,128 @@ export function Moku({ state = "idle", size = 120, decorative = false, className
       height={size}
       viewBox="0 0 160 160"
       role={decorative ? undefined : "img"}
-      aria-hidden={decorative ? true : undefined}
+      aria-hidden={decorative || undefined}
       aria-labelledby={decorative ? undefined : titleId}
-      focusable="false"
     >
-      {!decorative && <title id={titleId}>{LABELS[state]}</title>}
-      <ellipse cx={80} cy={151} rx={40} ry={4.5} fill="var(--moku-outline)" opacity={0.12} />
-
+      {!decorative && <title id={titleId}>{label}</title>}
       <g className="moku-figure">
-        {/* risograph misregistration plate */}
-        <path className="moku-misreg" d={SILHOUETTE} transform="translate(1.6 1.6)" fill="var(--cobalt)" />
+        {/* misregistration: cobalt plate slightly off the sumi plate */}
+        {!small && <path className="moku-misreg" d={BODY} transform="translate(1.5 1.5)" fill="var(--cobalt)" />}
 
-        <g className="moku-head-group">
-          {/* ears with cream rims */}
-          <circle cx={42} cy={36} r={12} fill="var(--moku-cream)" stroke="var(--moku-outline)" strokeWidth={2.5} />
-          <circle cx={42} cy={36} r={7.5} fill="var(--moku-body)" />
-          <circle cx={118} cy={36} r={12} fill="var(--moku-cream)" stroke="var(--moku-outline)" strokeWidth={2.5} />
-          <circle cx={118} cy={36} r={7.5} fill="var(--moku-body)" />
+        {/* sticker edge (dark mode only, via CSS) */}
+        <g className="moku-sticker" fill="none" stroke="var(--moku-sticker)" strokeWidth={4} strokeLinejoin="round">
+          <path d={BODY} />
+          <circle cx={46} cy={56} r={10} />
+          <circle cx={114} cy={56} r={10} />
+        </g>
 
-          {/* body with tapir saddle */}
-          <path d="M46 148C42 128 54 113 80 113C106 113 118 128 114 148Z" fill="var(--moku-body)" stroke="var(--moku-outline)" strokeWidth={2.5} strokeLinejoin="round" />
-          <path d="M47 134C62 128 98 128 113 134L114 142C98 137 62 137 46 142Z" fill="var(--moku-cream)" opacity={0.92} />
+        {/* ears */}
+        <circle cx={46} cy={56} r={10} fill="var(--moku-body)" />
+        <circle cx={114} cy={56} r={10} fill="var(--moku-body)" />
+        <circle cx={46} cy={56} r={5} fill="var(--moku-ear)" />
+        <circle cx={114} cy={56} r={5} fill="var(--moku-ear)" />
 
-          {/* head */}
-          <path d="M80 26C112 26 132 44 132 70C132 92 116 106 98 108L62 108C44 106 28 92 28 70C28 44 48 26 80 26Z" fill="var(--moku-body)" stroke="var(--moku-outline)" strokeWidth={2.5} />
+        {/* body + face patch */}
+        <path className="moku-body" d={BODY} fill="var(--moku-body)" />
+        <ellipse cx={80} cy={102} rx={38} ry={29} fill="var(--moku-cream)" />
 
-          {/* cheeks */}
-          <circle cx={35} cy={90} r={6} fill="var(--vermilion)" opacity={0.32} />
-          <circle cx={125} cy={90} r={6} fill="var(--vermilion)" opacity={0.32} />
-
-          {/* tape strip across the brow, and its tangled version for the error state */}
-          <path className="moku-tape" d="M56 51Q80 57 104 51" fill="none" stroke="var(--tape)" strokeWidth={3.5} strokeLinecap="round" />
-          <path className="moku-tape-loose" d="M56 51C62 40 72 62 80 48C88 36 92 64 104 51" fill="none" stroke="var(--tape)" strokeWidth={3} strokeLinecap="round" />
-
-          <g className="moku-eyes">
-            <Reel cx={56} cy={70} />
-            <Reel cx={104} cy={70} />
+        {state === "error" && (
+          <g className="moku-brows" stroke="var(--moku-ink)" strokeWidth={2.4} strokeLinecap="round">
+            <path d="M58 87.5L68 83.5" />
+            <path d="M102 87.5L92 83.5" />
           </g>
+        )}
+        <Eyes state={state} />
 
-          {/* snout */}
-          <path d="M69 86C69 81 91 81 91 86L92 100C92 109 68 109 68 100Z" fill="var(--moku-body)" stroke="var(--moku-outline)" strokeWidth={2.5} strokeLinejoin="round" />
-          <ellipse cx={75.5} cy={102} rx={1.8} ry={1.4} fill="var(--moku-outline)" />
-          <ellipse cx={84.5} cy={102} rx={1.8} ry={1.4} fill="var(--moku-outline)" />
+        {/* snout */}
+        <rect x={70} y={104} width={20} height={12} rx={6} fill="var(--moku-body)" />
+        <path d="M74 107.5Q76 106 79 106" stroke="var(--moku-cream)" strokeWidth={1.5} strokeLinecap="round" fill="none" opacity={0.7} />
 
-          {/* vermilion scarf */}
-          <path d="M42 108C60 117 100 117 118 108L119 118C100 127 60 127 41 118Z" fill="var(--vermilion)" stroke="var(--moku-outline)" strokeWidth={2.2} strokeLinejoin="round" />
-          <path d="M98 120L110 142L100 144L92 123Z" fill="var(--vermilion)" stroke="var(--moku-outline)" strokeWidth={2.2} strokeLinejoin="round" />
-          <path d="M101 144l-1 4M105 143l0 4M109 142l1 4" stroke="var(--moku-outline)" strokeWidth={1.6} strokeLinecap="round" />
-        </g>
+        {/* blush */}
+        <ellipse cx={53} cy={110} rx={6.5} ry={3.6} fill="var(--vermilion)" opacity={0.35} />
+        <ellipse cx={107} cy={110} rx={6.5} ry={3.6} fill="var(--vermilion)" opacity={0.35} />
 
-        {/* brass print-block in the left paw */}
-        <g className="moku-block">
-          <rect x={36} y={121} width={18} height={13} rx={2.5} fill="var(--brass)" stroke="var(--moku-outline)" strokeWidth={2.2} />
-          <path d="M40 125.5h10M40 129.5h7" stroke="var(--moku-outline)" strokeWidth={1.5} strokeLinecap="round" />
-          <circle cx={52} cy={137} r={6.5} fill="var(--moku-body)" stroke="var(--moku-outline)" strokeWidth={2.2} />
-        </g>
-      </g>
+        {(state === "ready" || state === "celebrating") && (
+          <path d={state === "celebrating" ? "M75 119Q80 126 85 119Z" : "M76 119.5Q80 122.5 84 119.5"} fill={state === "celebrating" ? "var(--vermilion-ink)" : "none"} stroke="var(--moku-ink)" strokeWidth={1.8} strokeLinecap="round" />
+        )}
 
-      {/* listening: sound arcs */}
-      <g className="moku-arcs" fill="none" stroke="var(--cobalt)" strokeWidth={2.4} strokeLinecap="round">
-        <path d="M138 28a12 12 0 0 1 0 18" />
-        <path d="M144 22a20 20 0 0 1 0 30" />
-        <path d="M150 16a28 28 0 0 1 0 42" />
-      </g>
+        {!small && (
+          <>
+            {/* scarf */}
+            <path d="M40 125Q80 139 120 125L121 132Q80 146 39 132Z" fill="var(--vermilion)" />
+            <path className="moku-scarf-tail" d="M110 131Q118 140 113 149Q121 146 124 138Q123 133 118 130Z" fill="var(--vermilion)" />
 
-      {/* typesetting: lines of type being set */}
-      <g className="moku-type" stroke="var(--moku-outline)" strokeWidth={3} strokeLinecap="round">
-        <path d="M128 98h22" />
-        <path d="M128 107h16" />
-        <path d="M128 116h20" />
-      </g>
+            {/* arms */}
+            {armsUp ? (
+              <>
+                <circle cx={27} cy={82} r={7.5} fill="var(--moku-body)" />
+                <circle cx={133} cy={82} r={7.5} fill="var(--moku-body)" />
+              </>
+            ) : (
+              <>
+                <circle cx={44} cy={120} r={7} fill="var(--moku-body)" />
+                <circle cx={116} cy={120} r={7} fill="var(--moku-body)" />
+              </>
+            )}
 
-      {/* ready: sage proof stamp */}
-      <g className="moku-stamp">
-        <circle cx={134} cy={124} r={14} fill="var(--sage-wash)" stroke="var(--sage)" strokeWidth={2.4} />
-        <path d="M127 124.5l5 5 9-10" fill="none" stroke="var(--sage)" strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round" />
-      </g>
+            {/* props */}
+            {(state === "idle" || state === "listening") && <Cassette />}
+            {state === "typesetting" && (
+              <g className="moku-prop moku-stick">
+                <rect x={60} y={124} width={40} height={10} rx={2} fill="var(--brass)" />
+                <rect className="moku-type moku-type-1" x={64} y={118} width={6} height={8} rx={1} fill="var(--moku-ink)" />
+                <rect className="moku-type moku-type-2" x={72} y={118} width={6} height={8} rx={1} fill="var(--moku-ink)" />
+                <rect className="moku-type moku-type-3" x={80} y={118} width={6} height={8} rx={1} fill="var(--moku-ink)" />
+              </g>
+            )}
+            {state === "ready" && (
+              <g className="moku-prop moku-sheet">
+                <rect x={62} y={112} width={36} height={28} rx={2.5} fill="var(--moku-cream)" stroke="var(--rule-strong)" strokeWidth={1} />
+                <rect x={66} y={116} width={22} height={4} rx={1.5} fill="var(--vermilion)" />
+                <rect x={66} y={124} width={26} height={2.5} rx={1} fill="var(--surface-2)" />
+                <rect x={66} y={129} width={18} height={2.5} rx={1} fill="var(--surface-2)" />
+                <g className="moku-stamp">
+                  <circle cx={91} cy={132} r={6} fill="var(--sage)" />
+                  <path d="M88 132L90.5 134.5L94.5 129.5" stroke="#fff" strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
+              </g>
+            )}
+            {state === "error" && (
+              <g className="moku-prop">
+                <g transform="rotate(-8 80 128)">
+                  <rect x={67} y={120} width={26} height={16} rx={3.5} fill="var(--moku-cream)" />
+                  <circle cx={74.5} cy={130.5} r={3} fill="var(--moku-ink)" />
+                  <circle cx={85.5} cy={130.5} r={3} fill="var(--moku-ink)" />
+                </g>
+                <path className="moku-tape-loose" d="M86 134C96 150 112 140 104 132C98 126 92 142 104 150C110 154 120 150 122 144" fill="none" stroke="var(--tape)" strokeWidth={2.2} strokeLinecap="round" />
+                <path d="M122 74Q117 83 122 86Q127 83 122 74Z" fill="var(--cobalt)" opacity={0.8} />
+              </g>
+            )}
 
-      {/* celebrating: four riso dots */}
-      <g className="moku-dots">
-        <circle cx={22} cy={22} r={4} fill="var(--vermilion)" />
-        <circle cx={140} cy={14} r={3.5} fill="var(--cobalt)" />
-        <circle cx={14} cy={100} r={3} fill="var(--cobalt)" />
-        <circle cx={148} cy={92} r={4} fill="var(--vermilion)" />
+            {/* fx */}
+            {state === "listening" && (
+              <g className="moku-headphones">
+                <path d="M40 62Q80 22 120 62" fill="none" stroke="var(--moku-body)" strokeWidth={5} strokeLinecap="round" />
+                <rect x={32} y={56} width={14} height={20} rx={6} fill="var(--vermilion)" />
+                <rect x={114} y={56} width={14} height={20} rx={6} fill="var(--vermilion)" />
+                <g className="moku-sound" fill="var(--vermilion)">
+                  <circle cx={138} cy={56} r={2.6} />
+                  <circle cx={144} cy={46} r={2.2} />
+                  <circle cx={148} cy={36} r={1.8} />
+                </g>
+              </g>
+            )}
+            {state === "celebrating" && (
+              <g className="moku-burst">
+                <circle cx={16} cy={62} r={4} fill="var(--vermilion)" />
+                <circle cx={144} cy={62} r={4} fill="var(--cobalt)" />
+                <circle cx={40} cy={34} r={3.2} fill="var(--amber)" />
+                <circle cx={120} cy={34} r={3.2} fill="var(--sage)" />
+              </g>
+            )}
+          </>
+        )}
       </g>
     </svg>
   );
 }
-
-export default Moku;

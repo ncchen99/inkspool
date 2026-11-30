@@ -83,7 +83,7 @@ export function layoutOgCard(input: OgCardInput, measure: Measure): OgLayout {
   const lines: OgTextLine[] = [];
   let size = 64;
   let titleLines: string[] = [];
-  const serif = (px: number) => `600 ${px}px "Newsreader Variable", "Noto Serif TC", serif`;
+  const serif = (px: number) => `700 ${px}px "Fraunces Variable", "LXGW WenKai TC", "Noto Serif TC", serif`;
   // shrink until the title fits in 3 lines
   for (; size >= 44; size -= 4) {
     titleLines = wrapText(input.title, textWidth, serif(size), measure, 3);
@@ -92,7 +92,7 @@ export function layoutOgCard(input: OgCardInput, measure: Measure): OgLayout {
   }
   const lineHeight = Math.round(size * 1.28);
   let y = 150;
-  lines.push({ text: input.siteLabel, x: left, y: 92, font: `600 26px "Newsreader Variable", "Noto Serif TC", serif`, color: OG_COLORS.vermilion });
+  lines.push({ text: input.siteLabel, x: left, y: 92, font: `700 26px "Fraunces Variable", "LXGW WenKai TC", "Noto Serif TC", serif`, color: OG_COLORS.vermilion });
   for (const t of titleLines) {
     y += lineHeight;
     lines.push({ text: t, x: left, y, font: serif(size), color: OG_COLORS.ink });

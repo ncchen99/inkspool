@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RecordDTO } from "../../shared/types";
 import { formatTwd, formatUsd } from "../../shared/pricing";
-import { api, ApiError, errorMessage, getCsrf } from "../lib/api";
+import { api, ApiError, errorText, getCsrf } from "../lib/api";
+import { dateFormatter, useI18n } from "../lib/i18n";
+import { Phrase } from "../components/Phrase";
 import { resizeImage } from "../lib/upload";
 import { useSession } from "../lib/session";
 import { Badge, Button, Drawer, Spinner, useToast } from "../components/ui";
@@ -57,26 +59,26 @@ interface Revision {
 }
 
 type SaveStatus = "saved" | "pending" | "saving" | "error";
-const SAVE_LABEL: Record<SaveStatus, string> = { saved: "已自動儲存", pending: "有變更", saving: "儲存中…", error: "儲存失敗" };
-const SOURCE_LABEL: Record<Revision["source"], string> = { initial: "初版", manual: "手動", ai: "AI", restore: "還原" };
+const SAVE_KEY: Record<SaveStatus, string> = { saved: "editor.saved", pending: "editor.pending", saving: "editor.saving", error: "editor.saveError" };
+
 const HIGHLIGHTS = [
-  { label: "琥珀標記", value: "#F6DFA8" },
-  { label: "綠標記", value: "#CDE8D8" },
-  { label: "鈷藍標記", value: "#D6E0F7" },
-  { label: "朱紅標記", value: "#F6D2C8" },
+  { key: "amber", value: "#F6DFA8" },
+  { key: "sage", value: "#CDE8D8" },
+  { key: "cobalt", value: "#D6E0F7" },
+  { key: "vermilion", value: "#F6D2C8" },
 ];
 const INKS = [
-  { label: "墨色", value: "#171614" },
-  { label: "朱紅", value: "#B23A1E" },
-  { label: "鈷藍", value: "#2554C7" },
-  { label: "綠", value: "#256B4C" },
+  { key: "ink", value: "#171614" },
+  { key: "vermilion", value: "#B23A1E" },
+  { key: "cobalt", value: "#2554C7" },
+  { key: "sage", value: "#256B4C" },
 ];
-const CHIPS_BLOCK = ["精簡這段文字", "修正語氣更自然", "把這段轉成圖表", "整理成待辦清單"];
-const CHIPS_DOC = ["補上會後補充區塊", "整理成待辦清單", "把第二章改得更精簡", "加上一張比較表格"];
-const timeFmt = new Intl.DateTimeFormat("zh-TW", { dateStyle: "short", timeStyle: "short" });
+const CHIPS_BLOCK = ["shorten", "tone", "chart", "todo"];
+const CHIPS_DOC = ["addendum", "todo", "chapter2", "table"];
 
 export function RecordEditor({ record, onRecordChange, slots }: { record: RecordDTO; onRecordChange: (r: RecordDTO) => void; slots: EditorSlots }) {
   const toast = useToast();
+  const { t } = useI18n();
   const { me, refresh } = useSession();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [mode, setMode] = useState<"view" | "edit">("view");
@@ -113,11 +115,11 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
         revRef.current = s.rev;
         setState(s);
       })
-      .catch((e) => toast({ tone: "error", text: errorMessage(e) }));
+      .catch((e) => toast({ tone: "error", text: errorText(e, t) }));
     return () => {
       alive = false;
     };
-  }, [record.id, toast]);
+  }, [record.id, toast, t]);
 
   const send = useCallback((msg: Record<string, unknown>) => frameRef.current?.contentWindow?.postMessage({ source: "inkspool-app", ...msg }, "*"), []);
 
@@ -133,15 +135,15 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
       setState(s);
       onRecordChange(s.record);
       setStatus(queue.current ? "pending" : "saved");
-      if (job.checkpoint) toast({ tone: "success", text: `已存成 v${s.currentVersion}` });
+      if (job.checkpoint) toast({ tone: "success", text: t("editor.savedVersion", { v: s.currentVersion }) });
     } catch (e) {
       setStatus("error");
-      toast({ tone: "error", text: errorMessage(e), action: e instanceof ApiError && e.code === "stale_rev" ? { label: "重新載入", onClick: () => window.location.reload() } : undefined });
+      toast({ tone: "error", text: errorText(e, t), action: e instanceof ApiError && e.code === "stale_rev" ? { label: t("editor.reload"), onClick: () => window.location.reload() } : undefined });
     } finally {
       inflight.current = false;
       if (queue.current) void pump();
     }
-  }, [record.id, title, onRecordChange, toast]);
+  }, [record.id, title, onRecordChange, toast, t]);
 
   // messages from the sandboxed editor document
   useEffect(() => {
@@ -198,7 +200,7 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
     if (next === mode) return;
     if (mode === "edit") {
       send({ type: "flush" });
-      setTimeout(() => void api(`/api/records/${record.id}/checkpoint`, { json: { summary: "手動修改" } }).then(() => loadState()).catch(() => undefined), 400);
+      setTimeout(() => void api(`/api/records/${record.id}/checkpoint`, { json: { summary: t("history.manual") } }).then(() => loadState()).catch(() => undefined), 400);
       setSel(null);
     }
     setMode(next);
@@ -216,10 +218,10 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
       const { blob } = await resizeImage(file, 1800);
       const res = await fetch(`/api/records/${record.id}/assets`, { method: "POST", body: blob, headers: { "Content-Type": blob.type, "X-Inkspool-CSRF": getCsrf() }, credentials: "same-origin" });
       const body = (await res.json()) as { id?: string; src?: string; error?: { message: string } };
-      if (!res.ok || !body.id) throw new Error(body.error?.message ?? "上傳失敗");
+      if (!res.ok || !body.id) throw new Error(body.error?.message ?? t("errors.generic"));
       send({ type: "insert-image", id: body.id, src: body.src, alt: file.name.replace(/\.[^.]+$/, "") });
     } catch (e) {
-      toast({ tone: "error", text: errorMessage(e) });
+      toast({ tone: "error", text: errorText(e, t) });
     }
   };
 
@@ -231,14 +233,14 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
       revRef.current = r.rev;
       setState(r);
       onRecordChange(r.record);
-      toast({ tone: "success", text: "線上版已更新，網址不變" });
+      toast({ tone: "success", text: t("editor.republished") });
     } catch (e) {
-      toast({ tone: "error", text: errorMessage(e) });
+      toast({ tone: "error", text: errorText(e, t) });
     }
   };
 
   const askAiOnSelection = () => {
-    if (!sel?.blockId) return toast({ tone: "info", text: "請選取段落裡的文字" });
+    if (!sel?.blockId) return toast({ tone: "info", text: t("editor.selectText") });
     setTarget({ blockId: sel.blockId, text: sel.text });
     setAiOpen(true);
     send({ type: "mark-block", id: sel.blockId });
@@ -251,16 +253,18 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
       <header className="doc-bar">
         <div className="doc-bar-start">
           {mode === "edit" ? (
-            <input className="doc-title-input" value={title} maxLength={120} aria-label="記錄標題" onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== record.title && send({ type: "flush" })} data-testid="title-input" />
+            <input className="doc-title-input" value={title} maxLength={120} aria-label={t("editor.titleAria")} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== record.title && send({ type: "flush" })} data-testid="title-input" />
           ) : (
-            <h1 className="doc-title">{record.title}</h1>
+            <h1 className="doc-title">
+              <Phrase>{record.title}</Phrase>
+            </h1>
           )}
           <div className="doc-meta">
             {slots.meta}
             {mode === "edit" && (
               <span className={`save-status is-${status}`} role="status" data-testid="save-status">
                 {status === "saving" && <span className="spinner" aria-hidden="true" />}
-                {SAVE_LABEL[status]}
+                {t(SAVE_KEY[status])}
               </span>
             )}
             {state && <span className="mono version-tag">v{state.currentVersion}</span>}
@@ -268,97 +272,97 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
         </div>
         <div className="doc-bar-end">
           <Button variant={aiOpen ? "primary" : "secondary"} icon={<IconSparkle size={18} />} onClick={() => setAiOpen((v) => !v)} data-testid="ai-toggle">
-            {aiOpen ? "關閉對話" : "開始對話"}
+            {aiOpen ? t("editor.chatClose") : t("editor.chatOpen")}
           </Button>
           {record.hostedSlug && unpublished && (
             <Button variant="secondary" icon={<IconUpload size={18} />} onClick={() => void republish()} data-testid="republish">
-              更新線上版
+              {t("editor.republish")}
             </Button>
           )}
-          <Button variant="quiet" icon={<IconHistory size={18} />} onClick={() => setHistoryOpen(true)} aria-label="版本紀錄" data-testid="history-btn">
-            <span className="hide-sm">版本紀錄</span>
+          <Button variant="quiet" icon={<IconHistory size={18} />} onClick={() => setHistoryOpen(true)} aria-label={t("editor.history")} data-testid="history-btn">
+            <span className="hide-sm">{t("editor.history")}</span>
           </Button>
           {slots.actions}
-          <div className="mode-pill" role="radiogroup" aria-label="模式">
+          <div className="mode-pill" role="radiogroup" aria-label={t("editor.modeAria")}>
             <button role="radio" aria-checked={mode === "view"} className={mode === "view" ? "is-on" : ""} onClick={() => switchMode("view")}>
-              <IconEye size={16} /> 檢視
+              <IconEye size={16} /> {t("editor.view")}
             </button>
             <button role="radio" aria-checked={mode === "edit"} className={mode === "edit" ? "is-on" : ""} onClick={() => switchMode("edit")} data-testid="mode-edit">
-              <IconEdit size={16} /> 編輯
+              <IconEdit size={16} /> {t("editor.edit")}
             </button>
           </div>
         </div>
       </header>
 
       {mode === "edit" && (
-        <div className="format-bar" role="toolbar" aria-label="格式">
-          <Menu label={headings.find((h) => h.level === 2)?.text.slice(0, 10) || "章節"} testId="toc-menu">
+        <div className="format-bar" role="toolbar" aria-label={t("editor.formatAria")}>
+          <Menu label={headings.find((h) => h.level === 2)?.text.slice(0, 10) || t("editor.sections")} testId="toc-menu">
             {(close) =>
               headings.length ? (
                 headings.map((h) => (
                   <button key={h.key} role="menuitem" className={`menu-item toc-l${h.level}`} onClick={() => (close(), send({ type: "scroll-to", key: h.key }))}>
-                    {h.text || "（無標題）"}
+                    {h.text || t("editor.untitled")}
                   </button>
                 ))
               ) : (
-                <span className="menu-label">沒有標題</span>
+                <span className="menu-label">{t("editor.noHeadings")}</span>
               )
             }
           </Menu>
           <StyleMenu onPick={(tag) => exec("formatBlock", tag)} />
           <span className="tb-sep" />
-          <ToolButton label={wide ? "標準閱讀寬度" : "寬版"} onClick={() => (setWide(!wide), send({ type: "width", wide: !wide }))} pressed={wide}>
+          <ToolButton label={wide ? t("editor.widthNormal") : t("editor.widthWide")} onClick={() => (setWide(!wide), send({ type: "width", wide: !wide }))} pressed={wide}>
             <IconWidth size={18} />
           </ToolButton>
           <div className="tb-insert">
-            <Menu label="插入" icon={<IconPlus size={16} />} testId="insert-menu">
+            <Menu label={t("editor.insert")} icon={<IconPlus size={16} />} testId="insert-menu">
               {(close) => (
                 <>
                   <button role="menuitem" className="menu-item" onClick={() => (close(), setTableOpen(true))}>
-                    <IconTable size={18} /> 表格
+                    <IconTable size={18} /> {t("editor.table")}
                   </button>
                   <button role="menuitem" className="menu-item" onClick={() => (close(), imageInput.current?.click())}>
-                    <IconImage size={18} /> 圖片
+                    <IconImage size={18} /> {t("editor.image")}
                   </button>
                   <button role="menuitem" className="menu-item" onClick={() => (close(), send({ type: "insert-checklist" }))}>
-                    <IconChecklist size={18} /> 待辦清單
+                    <IconChecklist size={18} /> {t("editor.checklist")}
                   </button>
                   <button role="menuitem" className="menu-item" onClick={() => (close(), exec("insertUnorderedList"))}>
-                    <IconList size={18} /> 項目清單
+                    <IconList size={18} /> {t("editor.bulletList")}
                   </button>
                   <button role="menuitem" className="menu-item" onClick={() => (close(), send({ type: "insert-callout" }))}>
-                    <IconQuote size={18} /> 重點提醒框
+                    <IconQuote size={18} /> {t("editor.callout")}
                   </button>
                 </>
               )}
             </Menu>
           </div>
           <span className="tb-sep" />
-          <ToolButton label="復原（⌘Z）" onClick={() => exec("undo")}>
+          <ToolButton label={t("editor.undo")} onClick={() => exec("undo")}>
             <IconUndo size={18} />
           </ToolButton>
-          <ToolButton label="重做（⇧⌘Z）" onClick={() => exec("redo")}>
+          <ToolButton label={t("editor.redo")} onClick={() => exec("redo")}>
             <IconRedo size={18} />
           </ToolButton>
-          <span className="tb-hint">手動編輯免費・⌘S 存成新版本</span>
+          <span className="tb-hint">{t("editor.hint")}</span>
           <input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => e.target.files?.[0] && (void uploadImage(e.target.files[0]), (e.target.value = ""))} />
         </div>
       )}
 
       {tableOpen && (
-        <div className="tb-pop" role="dialog" aria-label="插入表格">
+        <div className="tb-pop" role="dialog" aria-label={t("editor.tableAria")}>
           <label>
-            列
+            {t("editor.rows")}
             <input type="number" min={1} max={20} value={tableSize.rows} onChange={(e) => setTableSize({ ...tableSize, rows: Number(e.target.value) })} className="input" />
           </label>
           <label>
-            欄
+            {t("editor.cols")}
             <input type="number" min={1} max={8} value={tableSize.cols} onChange={(e) => setTableSize({ ...tableSize, cols: Number(e.target.value) })} className="input" />
           </label>
           <Button size="sm" variant="primary" onClick={() => (send({ type: "insert-table", ...tableSize }), setTableOpen(false))}>
-            插入
+            {t("common.insert")}
           </Button>
-          <button className="icon-btn" aria-label="取消" onClick={() => setTableOpen(false)}>
+          <button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setTableOpen(false)}>
             <IconClose size={16} />
           </button>
         </div>
@@ -392,44 +396,44 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
       </div>
 
       {mode === "edit" && sel && (
-        <div className="bubble" style={{ top: sel.top, left: sel.left }} role="toolbar" aria-label="選取文字的格式" onMouseDown={(e) => e.preventDefault()} data-testid="bubble">
+        <div className="bubble" style={{ top: sel.top, left: sel.left }} role="toolbar" aria-label={t("editor.bubbleAria")} onMouseDown={(e) => e.preventDefault()} data-testid="bubble">
           <button className="bubble-ai" onClick={askAiOnSelection} data-testid="bubble-ai">
-            <IconSparkle size={16} /> 請 AI 修改
+            <IconSparkle size={16} /> {t("editor.askAi")}
           </button>
           <span className="tb-sep" />
           <StyleMenu compact onPick={(tag) => exec("formatBlock", tag)} />
-          <ToolButton label="粗體" pressed={!!sel.formats.bold} onClick={() => exec("bold")} testId="bubble-bold">
+          <ToolButton label={t("editor.bold")} pressed={!!sel.formats.bold} onClick={() => exec("bold")} testId="bubble-bold">
             <IconBold size={16} />
           </ToolButton>
-          <ToolButton label="斜體" pressed={!!sel.formats.italic} onClick={() => exec("italic")}>
+          <ToolButton label={t("editor.italic")} pressed={!!sel.formats.italic} onClick={() => exec("italic")}>
             <IconItalic size={16} />
           </ToolButton>
-          <ToolButton label="底線" pressed={!!sel.formats.underline} onClick={() => exec("underline")}>
+          <ToolButton label={t("editor.underline")} pressed={!!sel.formats.underline} onClick={() => exec("underline")}>
             <IconUnderline size={16} />
           </ToolButton>
-          <ToolButton label="刪除線" pressed={!!sel.formats.strikeThrough} onClick={() => exec("strikeThrough")}>
+          <ToolButton label={t("editor.strike")} pressed={!!sel.formats.strikeThrough} onClick={() => exec("strikeThrough")}>
             <IconStrike size={16} />
           </ToolButton>
-          <ToolButton label="行內程式碼" onClick={() => exec("code")}>
+          <ToolButton label={t("editor.code")} onClick={() => exec("code")}>
             <IconCode size={16} />
           </ToolButton>
           <Swatches onHighlight={(c) => exec("hiliteColor", c)} onInk={(c) => exec("foreColor", c)} />
-          <ToolButton label="項目清單" pressed={!!sel.formats.insertUnorderedList} onClick={() => exec("insertUnorderedList")}>
+          <ToolButton label={t("editor.list")} pressed={!!sel.formats.insertUnorderedList} onClick={() => exec("insertUnorderedList")}>
             <IconList size={16} />
           </ToolButton>
-          <ToolButton label="編號清單" pressed={!!sel.formats.insertOrderedList} onClick={() => exec("insertOrderedList")}>
+          <ToolButton label={t("editor.numbered")} pressed={!!sel.formats.insertOrderedList} onClick={() => exec("insertOrderedList")}>
             <IconListNumbered size={16} />
           </ToolButton>
-          <ToolButton label="靠左" onClick={() => exec("justifyLeft")}>
+          <ToolButton label={t("editor.alignLeft")} onClick={() => exec("justifyLeft")}>
             <IconAlignLeft size={16} />
           </ToolButton>
-          <ToolButton label="置中" pressed={!!sel.formats.justifyCenter} onClick={() => exec("justifyCenter")}>
+          <ToolButton label={t("editor.alignCenter")} pressed={!!sel.formats.justifyCenter} onClick={() => exec("justifyCenter")}>
             <IconAlignCenter size={16} />
           </ToolButton>
-          <ToolButton label="靠右" pressed={!!sel.formats.justifyRight} onClick={() => exec("justifyRight")}>
+          <ToolButton label={t("editor.alignRight")} pressed={!!sel.formats.justifyRight} onClick={() => exec("justifyRight")}>
             <IconAlignRight size={16} />
           </ToolButton>
-          <ToolButton label="連結（⌘K）" onClick={() => setLinkOpen(true)}>
+          <ToolButton label={t("editor.link")} onClick={() => setLinkOpen(true)}>
             <IconLink size={16} />
           </ToolButton>
           {linkOpen && (
@@ -438,13 +442,13 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
               onSubmit={(e) => {
                 e.preventDefault();
                 if (/^(https?:\/\/|mailto:)/i.test(linkUrl)) exec("createLink", linkUrl);
-                else toast({ tone: "error", text: "連結要以 https:// 或 mailto: 開頭" });
+                else toast({ tone: "error", text: t("editor.linkInvalid") });
                 setLinkOpen(false);
               }}
             >
-              <input className="input" autoFocus value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} aria-label="連結網址" onMouseDown={(e) => e.stopPropagation()} />
+              <input className="input" autoFocus value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} aria-label={t("editor.linkAria")} onMouseDown={(e) => e.stopPropagation()} />
               <Button type="submit" size="sm" variant="primary">
-                套用
+                {t("common.apply")}
               </Button>
             </form>
           )}
@@ -458,7 +462,7 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
         state={state}
         onRestored={async () => {
           await reloadDoc();
-          toast({ tone: "success", text: "已還原，原本的版本仍留在紀錄裡" });
+          toast({ tone: "success", text: t("editor.restored") });
         }}
       />
     </div>
@@ -474,17 +478,18 @@ function ToolButton({ label, children, onClick, pressed, testId }: { label: stri
 }
 
 function StyleMenu({ onPick, compact = false }: { onPick: (tag: string) => void; compact?: boolean }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const items = [
-    { tag: "p", label: "內文" },
-    { tag: "h1", label: "標題 H1" },
-    { tag: "h2", label: "標題 H2" },
-    { tag: "h3", label: "標題 H3" },
-    { tag: "blockquote", label: "引言" },
+    { tag: "p", label: t("editor.styleP") },
+    { tag: "h1", label: t("editor.styleH1") },
+    { tag: "h2", label: t("editor.styleH2") },
+    { tag: "h3", label: t("editor.styleH3") },
+    { tag: "blockquote", label: t("editor.styleQuote") },
   ];
   return (
     <div className="menu">
-      <button type="button" className="tool-btn tool-text" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} onMouseDown={(e) => e.preventDefault()} title="文字樣式">
+      <button type="button" className="tool-btn tool-text" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} onMouseDown={(e) => e.preventDefault()} title={t("editor.style")}>
         <span className="tt">TT</span>
         {!compact && <IconChevronDown size={14} />}
       </button>
@@ -502,25 +507,26 @@ function StyleMenu({ onPick, compact = false }: { onPick: (tag: string) => void;
 }
 
 function Swatches({ onHighlight, onInk }: { onHighlight: (c: string) => void; onInk: (c: string) => void }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
     <div className="menu">
-      <button type="button" className="tool-btn" aria-label="顏色與標記" title="顏色與標記" aria-expanded={open} onClick={() => setOpen((v) => !v)} onMouseDown={(e) => e.preventDefault()} data-testid="bubble-color">
+      <button type="button" className="tool-btn" aria-label={t("editor.colors")} title={t("editor.colors")} aria-expanded={open} onClick={() => setOpen((v) => !v)} onMouseDown={(e) => e.preventDefault()} data-testid="bubble-color">
         <IconHighlight size={16} />
       </button>
       {open && (
         <div className="menu-pop menu-left swatch-pop" onMouseDown={(e) => e.preventDefault()}>
-          <span className="menu-label">標記</span>
+          <span className="menu-label">{t("editor.highlight")}</span>
           <div className="swatch-row">
             {HIGHLIGHTS.map((h) => (
-              <button key={h.value} className="swatch-btn" style={{ background: h.value }} aria-label={h.label} title={h.label} onClick={() => (setOpen(false), onHighlight(h.value))} data-testid="swatch-highlight" />
+              <button key={h.value} className="swatch-btn" style={{ background: h.value }} aria-label={t(`editor.hl.${h.key}`)} title={t(`editor.hl.${h.key}`)} onClick={() => (setOpen(false), onHighlight(h.value))} data-testid="swatch-highlight" />
             ))}
-            <button className="swatch-btn swatch-none" aria-label="清除標記" title="清除標記" onClick={() => (setOpen(false), onHighlight("transparent"))} />
+            <button className="swatch-btn swatch-none" aria-label={t("editor.clearHighlight")} title={t("editor.clearHighlight")} onClick={() => (setOpen(false), onHighlight("transparent"))} />
           </div>
-          <span className="menu-label">文字顏色</span>
+          <span className="menu-label">{t("editor.inkColor")}</span>
           <div className="swatch-row">
             {INKS.map((h) => (
-              <button key={h.value} className="swatch-btn swatch-ink" style={{ color: h.value }} aria-label={h.label} title={h.label} onClick={() => (setOpen(false), onInk(h.value))}>
+              <button key={h.value} className="swatch-btn swatch-ink" style={{ color: h.value }} aria-label={t(`editor.ink.${h.key}`)} title={t(`editor.ink.${h.key}`)} onClick={() => (setOpen(false), onInk(h.value))}>
                 A
               </button>
             ))}
@@ -533,6 +539,7 @@ function Swatches({ onHighlight, onInk }: { onHighlight: (c: string) => void; on
 
 function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, state }: { recordId: string; target: { blockId: string; text: string } | null; clearTarget: () => void; onApplied: () => Promise<void>; onClose: () => void; rate: number; state: EditorState | null }) {
   const toast = useToast();
+  const { t } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -562,7 +569,7 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
       setMessages((m) => [...(m ?? []), r.message]);
       await onApplied();
     } catch (e) {
-      setMessages((m) => [...(m ?? []), { id: `err-${Date.now()}`, role: "assistant", scope, content: errorMessage(e), version: null, costMicros: 0, status: "failed", createdAt: Date.now() }]);
+      setMessages((m) => [...(m ?? []), { id: `err-${Date.now()}`, role: "assistant", scope, content: errorText(e, t), version: null, costMicros: 0, status: "failed", createdAt: Date.now() }]);
     } finally {
       setBusy(false);
     }
@@ -573,20 +580,20 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
     try {
       await api(`/api/records/${recordId}/revisions/${m.version - 1}/restore`, { json: {} });
       await onApplied();
-      toast({ tone: "success", text: `已還原到 v${m.version - 1}` });
+      toast({ tone: "success", text: t("ai.undone", { v: m.version - 1 }) });
     } catch (e) {
-      toast({ tone: "error", text: errorMessage(e) });
+      toast({ tone: "error", text: errorText(e, t) });
     }
   };
 
   const followUp = (messages ?? []).some((m) => m.role === "assistant" && m.status === "ok");
   return (
-    <aside className="ai-panel" aria-label="請 AI 持續修改" data-testid="ai-panel">
+    <aside className="ai-panel" aria-label={t("ai.panelAria")} data-testid="ai-panel">
       <header className="ai-head">
         <h2>
-          <IconSparkle size={18} /> 請 AI 修改
+          <IconSparkle size={18} /> {t("ai.title")}
         </h2>
-        <button className="icon-btn" onClick={onClose} aria-label="關閉對話">
+        <button className="icon-btn" onClick={onClose} aria-label={t("editor.chatClose")}>
           <IconClose size={18} />
         </button>
       </header>
@@ -594,15 +601,15 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
         {messages === null && <Spinner />}
         {messages?.length === 0 && (
           <li className="ai-empty">
-            <p>選取一段文字或圖表後按「請 AI 修改」，只會改那一段；沒有選取時，修改會套用到整份文件。</p>
-            <p className="muted small">每次修改都會存成新版本，可以一鍵還原。手動編輯永遠免費。</p>
+            <p>{t("ai.empty")}</p>
+            <p className="muted small">{t("ai.emptyNote")}</p>
           </li>
         )}
         {messages?.map((m) => (
           <li key={m.id} className={`ai-msg is-${m.role}${m.status === "failed" ? " is-failed" : ""}`}>
             {m.role === "user" ? (
               <>
-                {m.scope === "block" && <span className="ai-scope">針對選取的段落{m.selectedText ? `：「${m.selectedText.slice(0, 40)}${m.selectedText.length > 40 ? "…" : ""}」` : ""}</span>}
+                {m.scope === "block" && <span className="ai-scope">{m.selectedText ? t("ai.scopeSelectedQuote", { text: `${m.selectedText.slice(0, 40)}${m.selectedText.length > 40 ? "…" : ""}` }) : t("ai.scopeSelected")}</span>}
                 <p>{m.content}</p>
               </>
             ) : (
@@ -616,7 +623,7 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
                     </span>
                     {m.version && m.version > 1 && (
                       <button className="link-btn" onClick={() => void undo(m)} data-testid="ai-undo">
-                        還原此修改
+                        {t("ai.undo")}
                       </button>
                     )}
                   </div>
@@ -627,7 +634,7 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
         ))}
         {busy && (
           <li className="ai-msg is-assistant is-busy">
-            <span className="spinner" aria-hidden="true" /> 修改中…
+            <span className="spinner" aria-hidden="true" /> {t("ai.working")}
           </li>
         )}
       </ol>
@@ -635,18 +642,17 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
         {target && (
           <div className="ai-target">
             <span>
-              針對選取的段落：「{target.text.slice(0, 36)}
-              {target.text.length > 36 ? "…" : ""}」
+              {t("ai.scopeSelectedQuote", { text: `${target.text.slice(0, 36)}${target.text.length > 36 ? "…" : ""}` })}
             </span>
-            <button className="icon-btn" aria-label="改成整份文件" onClick={clearTarget}>
+            <button className="icon-btn" aria-label={t("ai.toDocument")} onClick={clearTarget}>
               <IconClose size={14} />
             </button>
           </div>
         )}
         <div className="ai-chips">
           {(target ? CHIPS_BLOCK : CHIPS_DOC).map((c) => (
-            <button key={c} className="chip-btn" onClick={() => void submit(c)} disabled={busy}>
-              {c}
+            <button key={c} className="chip-btn" onClick={() => void submit(t(`ai.chips.${c}`))} disabled={busy}>
+              {t(`ai.chips.${c}`)}
             </button>
           ))}
         </div>
@@ -660,24 +666,24 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
           <textarea
             className="input"
             rows={3}
-            placeholder={target ? "想怎麼改這一段？" : "想怎麼改整份文件？例如：補上會後補充，力文也寫了十幾張私人卡"}
+            placeholder={target ? t("ai.phBlock") : t("ai.phDoc")}
             value={input}
             maxLength={2000}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(input);
             }}
-            aria-label="修改指示"
+            aria-label={t("ai.inputAria")}
             data-testid="ai-input"
           />
           <Button type="submit" variant="primary" icon={<IconSend size={16} />} loading={busy} disabled={!input.trim()} data-testid="ai-send">
-            送出
+            {t("ai.send")}
           </Button>
         </form>
         {estimate && (
           <p className="ai-estimate mono">
-            這次約 {formatUsd(followUp ? estimate.cachedEstimateMicros : estimate.estimateMicros, { precise: true })}（最多 {formatUsd(estimate.capMicros, { precise: true })}），只收 Claude 實際費用
-            {state && state.owedMicros > 0 && <Badge tone="amber">未付 {formatUsd(state.owedMicros, { precise: true })}</Badge>}
+            {t("ai.estimate", { est: formatUsd(followUp ? estimate.cachedEstimateMicros : estimate.estimateMicros, { precise: true }), cap: formatUsd(estimate.capMicros, { precise: true }) })}
+            {state && state.owedMicros > 0 && <Badge tone="amber">{t("ai.owed", { amount: formatUsd(state.owedMicros, { precise: true }) })}</Badge>}
           </p>
         )}
       </div>
@@ -687,12 +693,14 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
 
 function HistoryDrawer({ open, onClose, recordId, state, onRestored }: { open: boolean; onClose: () => void; recordId: string; state: EditorState | null; onRestored: () => Promise<void> }) {
   const toast = useToast();
+  const { t, locale } = useI18n();
+  const timeFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
   const [data, setData] = useState<{ currentVersion: number; publishedVersion: number | null; revisions: Revision[] } | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   useEffect(() => {
     if (!open) return;
-    api<typeof data>(`/api/records/${recordId}/revisions`).then(setData).catch((e) => toast({ tone: "error", text: errorMessage(e) }));
-  }, [open, recordId, toast, state?.currentVersion]);
+    api<typeof data>(`/api/records/${recordId}/revisions`).then(setData).catch((e) => toast({ tone: "error", text: errorText(e, t) }));
+  }, [open, recordId, toast, t, state?.currentVersion]);
   const restore = async (v: number) => {
     setBusy(v);
     try {
@@ -700,13 +708,13 @@ function HistoryDrawer({ open, onClose, recordId, state, onRestored }: { open: b
       await onRestored();
       onClose();
     } catch (e) {
-      toast({ tone: "error", text: errorMessage(e) });
+      toast({ tone: "error", text: errorText(e, t) });
     } finally {
       setBusy(null);
     }
   };
   return (
-    <Drawer open={open} onClose={onClose} title="版本紀錄">
+    <Drawer open={open} onClose={onClose} title={t("history.title")}>
       {!data ? (
         <Spinner />
       ) : (
@@ -715,17 +723,17 @@ function HistoryDrawer({ open, onClose, recordId, state, onRestored }: { open: b
             <li key={r.id} className={r.version === data.currentVersion ? "is-current" : ""}>
               <div className="history-head">
                 <span className="mono history-v">v{r.version}</span>
-                <Badge tone={r.source === "ai" ? "cobalt" : r.source === "restore" ? "amber" : "ink"}>{SOURCE_LABEL[r.source]}</Badge>
-                {r.version === data.currentVersion && <Badge tone="sage">目前版本</Badge>}
-                {r.version === data.publishedVersion && <Badge tone="vermilion">線上版</Badge>}
+                <Badge tone={r.source === "ai" ? "cobalt" : r.source === "restore" ? "amber" : "ink"}>{t(`history.${r.source}`)}</Badge>
+                {r.version === data.currentVersion && <Badge tone="sage">{t("history.current")}</Badge>}
+                {r.version === data.publishedVersion && <Badge tone="vermilion">{t("history.live")}</Badge>}
               </div>
-              <p>{r.summary || "（沒有說明）"}</p>
+              <p>{r.summary || t("history.noSummary")}</p>
               <div className="history-foot">
                 <span className="muted small">{timeFmt.format(r.createdAt)}</span>
                 {r.costMicros > 0 && <span className="mono small">{formatUsd(r.costMicros, { precise: true })}</span>}
                 {r.version !== data.currentVersion && (
                   <Button size="sm" variant="quiet" loading={busy === r.version} onClick={() => void restore(r.version)}>
-                    還原
+                    {t("history.restoreBtn")}
                   </Button>
                 )}
               </div>

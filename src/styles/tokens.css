@@ -33,13 +33,17 @@
   --tape: #6b4a32;
 
   /* Moku */
-  --moku-body: #2b2925;
-  --moku-outline: #171614;
+  --moku-body: #2a2622;
+  --moku-ink: #171614;
   --moku-cream: #faf7f2;
+  --moku-ear: #e9b9a6;
+  --moku-sticker: transparent;
 
   /* Type */
-  --font-display: "Newsreader Variable", "Newsreader", "Noto Serif TC", "Songti TC", serif;
-  --font-sans: "Inter Variable", "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-display: "Fraunces Variable", "LXGW WenKai TC", "Noto Serif TC", "PingFang TC", "Microsoft JhengHei", serif;
+  --font-sans: "Inter Variable", "Inter", "Noto Sans TC Variable", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  /* quotes, empty states, Moku captions */
+  --font-hand: "LXGW WenKai TC", "PingFang TC", "Kaiti TC", serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
   --step--2: 0.72rem;
@@ -120,9 +124,11 @@
   --brass: #d4a65a;
   --tape: #8c6a4e;
 
-  --moku-body: #3a3631;
-  --moku-outline: #f4efe6;
-  --moku-cream: #f4efe6;
+  --moku-body: #2a2622;
+  --moku-ink: #171614;
+  --moku-cream: #faf7f2;
+  --moku-ear: #e9b9a6;
+  --moku-sticker: #f4efe6;
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -6px rgb(0 0 0 / 0.5);
   --shadow-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -14px rgb(0 0 0 / 0.65);
@@ -157,9 +163,11 @@
     --danger-wash: rgb(242 134 125 / 0.12);
     --brass: #d4a65a;
     --tape: #8c6a4e;
-    --moku-body: #3a3631;
-    --moku-outline: #f4efe6;
-    --moku-cream: #f4efe6;
+    --moku-body: #2a2622;
+    --moku-ink: #171614;
+    --moku-cream: #faf7f2;
+    --moku-ear: #e9b9a6;
+    --moku-sticker: #f4efe6;
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -6px rgb(0 0 0 / 0.5);
     --shadow-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -14px rgb(0 0 0 / 0.65);
   }

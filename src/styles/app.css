@@ -18,6 +18,7 @@
   border-bottom: 1px solid var(--rule);
 }
 .brand {
+  flex-shrink: 0;
   color: var(--ink);
   text-decoration: none;
   display: flex;
@@ -25,8 +26,9 @@
 }
 .wordmark {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+  white-space: nowrap;
 }
 .wordmark-latin {
   font: 600 1.45rem/1 var(--font-display);
@@ -46,7 +48,7 @@
   box-shadow: 1.5px 1.5px 0 -0.5px color-mix(in srgb, var(--cobalt) 45%, transparent);
 }
 .wordmark-cjk {
-  font: 600 1.05rem/1 "Noto Serif TC", var(--font-display);
+  font: 700 1.1rem/1 var(--font-hand);
   color: var(--vermilion-ink);
 }
 .topnav {
@@ -55,6 +57,7 @@
 }
 .topnav-link {
   position: relative;
+  white-space: nowrap;
   color: var(--ink-muted);
   text-decoration: none;
   font-weight: 500;
@@ -694,4 +697,64 @@
   flex-wrap: wrap;
   gap: var(--s-2);
   align-items: center;
+}
+
+/* 繁中 / EN switch: squared segmented control, quiet until hovered */
+.lang-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-1);
+  background: var(--surface);
+}
+.lang-switch button {
+  min-width: 36px;
+  height: 28px;
+  padding: 0 var(--s-2);
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.lang-switch button:hover {
+  color: var(--ink);
+}
+.lang-switch button.is-on {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+}
+
+@media (max-width: 640px) {
+  .lang-switch button {
+    min-width: 30px;
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+  /* mobile wordmark: mark + one name, 墨軸 in Chinese, Inkspool in English */
+  :root:lang(zh-Hant) .wordmark-latin {
+    display: none;
+  }
+  :root:lang(zh-Hant) .wordmark-cjk {
+    display: inline;
+    font-size: 1.25rem;
+  }
+}
+@media (max-width: 420px) {
+  /* the wordmark already links home */
+  .topnav-home {
+    display: none;
+  }
+  .topbar {
+    gap: var(--s-3);
+  }
+}
+@media (max-width: 420px) {
+  /* English on small phones: the mark alone carries the brand */
+  .wordmark-latin {
+    display: none;
+  }
 }

@@ -1,3 +1,4 @@
-@import "@fontsource-variable/newsreader/opsz.css";
+/* Critical, Latin only (~90 KB): render-blocking so the wordmark and Latin UI never swap visibly. */
+@import "@fontsource-variable/fraunces/soft.css";
 @import "@fontsource-variable/inter/index.css";
 @import "@fontsource-variable/jetbrains-mono/index.css";

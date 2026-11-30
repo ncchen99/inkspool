@@ -28,14 +28,15 @@ export function looksLike(kind: UploadKind, head: Uint8Array): boolean {
 export interface Classified {
   file: File;
   kind: UploadKind | null;
-  problem: string | null;
+  /** i18n key + vars describing why the file was rejected */
+  problem: { key: string; vars?: Record<string, string | number> } | null;
 }
 
 export async function classify(file: File): Promise<Classified> {
   const kind = kindForFilename(file.name);
-  if (!kind) return { file, kind: null, problem: `不支援 .${extensionOf(file.name) || "?"} 檔案` };
-  if (file.size > KIND_RULES[kind].maxBytes) return { file, kind, problem: `${KIND_RULES[kind].label}單檔上限 ${Math.round(KIND_RULES[kind].maxBytes / 1024 / 1024)} MB` };
-  if (!looksLike(kind, await readHead(file, 64))) return { file, kind, problem: "檔案內容和副檔名不符，可能已損壞" };
+  if (!kind) return { file, kind: null, problem: { key: "studio.unsupported", vars: { ext: extensionOf(file.name) || "?" } } };
+  if (file.size > KIND_RULES[kind].maxBytes) return { file, kind, problem: { key: "studio.tooLarge", vars: { kind, mb: Math.round(KIND_RULES[kind].maxBytes / 1024 / 1024) } } };
+  if (!looksLike(kind, await readHead(file, 64))) return { file, kind, problem: { key: "studio.mismatch" } };
   return { file, kind, problem: null };
 }
 
@@ -121,16 +122,16 @@ function putPart(url: string, body: Blob, direct: boolean, onProgress: (loaded: 
         if (direct) {
           const etag = xhr.getResponseHeader("ETag");
           if (etag) resolve(etag);
-          else reject(new ApiError(0, "no_etag", "上傳完成但沒有收到確認碼（請確認 R2 CORS 設定）"));
+          else reject(new ApiError(0, "no_etag", "Upload finished without an ETag (check the R2 CORS rules)"));
         } else {
           try {
             resolve((JSON.parse(xhr.responseText) as { etag: string }).etag);
           } catch {
-            reject(new ApiError(xhr.status, "bad_response", "上傳回應格式錯誤"));
+            reject(new ApiError(xhr.status, "bad_response", "Malformed upload response"));
           }
         }
       } else {
-        let msg = `上傳失敗（${xhr.status}）`;
+        let msg = `Upload failed (${xhr.status})`;
         try {
           msg = (JSON.parse(xhr.responseText) as { error: { message: string } }).error.message;
         } catch {
@@ -139,7 +140,7 @@ function putPart(url: string, body: Blob, direct: boolean, onProgress: (loaded: 
         reject(new ApiError(xhr.status, "part_failed", msg));
       }
     };
-    xhr.onerror = () => reject(new ApiError(0, "network", "網路中斷，正在重試"));
+    xhr.onerror = () => reject(new ApiError(0, "network", "Network interrupted"));
     signal?.addEventListener("abort", () => {
       xhr.abort();
       reject(new DOMException("aborted", "AbortError"));

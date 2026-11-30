@@ -2,219 +2,155 @@
   display: block;
   overflow: visible;
 }
+.moku * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
 .moku-misreg {
-  opacity: 0.38;
+  opacity: 0.5;
   mix-blend-mode: multiply;
 }
 :root[data-theme="dark"] .moku-misreg {
   mix-blend-mode: screen;
-  opacity: 0.3;
-}
-.moku-reel,
-.moku-figure,
-.moku-head-group,
-.moku-block,
-.moku-type path,
-.moku-arcs path,
-.moku-stamp {
-  transform-box: view-box;
-}
-.moku-dots circle {
-  transform-box: fill-box;
-  transform-origin: center;
+  opacity: 0.35;
 }
 .moku-figure {
-  transform-origin: 80px 148px;
-}
-.moku-head-group {
-  transform-origin: 80px 110px;
-}
-.moku-block {
-  transform-origin: 45px 128px;
-}
-.moku-stamp {
-  transform-origin: 134px 124px;
-}
-
-/* Hidden-by-default state parts */
-.moku-arcs,
-.moku-type,
-.moku-stamp,
-.moku-dots,
-.moku-tape-loose {
-  opacity: 0;
-}
-
-/* idle: a slow blink of both reels */
-.moku[data-state="idle"] .moku-eyes {
   transform-box: view-box;
-  transform-origin: 80px 70px;
+  transform-origin: 80px 140px;
+}
+
+/* idle: blink every ~6 s */
+.moku[data-state="idle"] .moku-blink {
   animation: moku-blink 6s var(--ease-in-out) infinite;
 }
 
-/* listening: reels wind tape, arcs pulse */
-.moku[data-state="listening"] .moku-reel {
-  animation: moku-spin 2.4s linear infinite;
+/* listening: cassette reels turn, sound dots bob */
+.moku[data-state="listening"] .moku-spin {
+  animation: moku-spin 1.6s linear infinite;
 }
-.moku[data-state="listening"] .moku-arcs {
-  opacity: 1;
+.moku[data-state="listening"] .moku-sound circle {
+  animation: moku-bob 1.2s var(--ease-in-out) infinite;
 }
-.moku[data-state="listening"] .moku-arcs path {
-  animation: moku-arc 1.6s var(--ease-out) infinite;
+.moku[data-state="listening"] .moku-sound circle:nth-child(2) {
+  animation-delay: 0.15s;
 }
-.moku[data-state="listening"] .moku-arcs path:nth-child(2) {
-  animation-delay: 0.2s;
-}
-.moku[data-state="listening"] .moku-arcs path:nth-child(3) {
-  animation-delay: 0.4s;
+.moku[data-state="listening"] .moku-sound circle:nth-child(3) {
+  animation-delay: 0.3s;
 }
 
-/* typesetting: block taps, type lines set one by one, reels turn slowly */
-.moku[data-state="typesetting"] .moku-reel {
-  animation: moku-spin 6s linear infinite;
-}
-.moku[data-state="typesetting"] .moku-block {
-  animation: moku-tap 1.2s var(--ease-out) infinite;
-}
+/* typesetting: type bars slide into the stick one by one */
 .moku[data-state="typesetting"] .moku-type {
-  opacity: 1;
+  animation: moku-set 1.8s var(--ease-out) infinite;
 }
-.moku[data-state="typesetting"] .moku-type path {
-  stroke-dasharray: 24;
-  stroke-dashoffset: 24;
-  animation: moku-set 3.6s var(--ease-out) infinite;
+.moku[data-state="typesetting"] .moku-type-2 {
+  animation-delay: 0.24s;
 }
-.moku[data-state="typesetting"] .moku-type path:nth-child(2) {
-  animation-delay: 0.6s;
-}
-.moku[data-state="typesetting"] .moku-type path:nth-child(3) {
-  animation-delay: 1.2s;
+.moku[data-state="typesetting"] .moku-type-3 {
+  animation-delay: 0.48s;
 }
 
-/* ready: stamp lands once */
+/* ready: sheet lifts, stamp lands, once */
+.moku[data-state="ready"] .moku-sheet {
+  animation: moku-lift 420ms var(--ease-out) both;
+}
 .moku[data-state="ready"] .moku-stamp {
-  opacity: 1;
-  animation: moku-stamp 520ms var(--ease-out) both;
+  animation: moku-stamp 160ms var(--ease-out) 300ms both;
 }
 
-/* celebrating: one hop, dots burst once */
+/* celebrating: one hop and a burst of riso dots, once */
 .moku[data-state="celebrating"] .moku-figure {
-  animation: moku-hop 760ms var(--ease-out) both;
+  animation: moku-hop 520ms var(--ease-out) both;
 }
-.moku[data-state="celebrating"] .moku-dots {
-  opacity: 1;
-}
-.moku[data-state="celebrating"] .moku-dots circle {
-  animation: moku-dot 900ms var(--ease-out) both;
-}
-.moku[data-state="celebrating"] .moku-stamp {
-  opacity: 1;
+.moku[data-state="celebrating"] .moku-burst circle {
+  animation: moku-burst 600ms var(--ease-out) both;
 }
 
-/* error: tape loosens, head tilts */
-.moku[data-state="error"] .moku-tape {
-  opacity: 0;
-}
-.moku[data-state="error"] .moku-tape-loose {
-  opacity: 1;
-}
-.moku[data-state="error"] .moku-head-group {
-  transform: rotate(-6deg);
-  transition: transform var(--dur-3) var(--ease-out);
+/* error: head tilt eases in, then still */
+.moku[data-state="error"] .moku-figure {
+  animation: moku-tilt 240ms var(--ease-out) both;
 }
 
+/* dark mode: never invert, add a cream sticker edge */
+.moku-sticker {
+  display: none;
+}
+:root[data-theme="dark"] .moku-sticker {
+  display: inline;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .moku-sticker {
+    display: inline;
+  }
+}
+
+@keyframes moku-blink {
+  0%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.15);
+  }
+}
 @keyframes moku-spin {
   to {
     transform: rotate(360deg);
   }
 }
-@keyframes moku-blink {
-  0%, 94%, 100% {
-    transform: scaleY(1);
-  }
-  97% {
-    transform: scaleY(0.12);
-  }
-}
-@keyframes moku-arc {
-  0% {
-    opacity: 0.15;
-  }
-  40% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0.15;
-  }
-}
-@keyframes moku-tap {
-  0%, 100% {
-    transform: translateY(0);
-  }
-  30% {
-    transform: translateY(-5px) rotate(-6deg);
-  }
-  45% {
-    transform: translateY(1px);
+@keyframes moku-bob {
+  50% {
+    transform: translateY(-3px);
+    opacity: 0.55;
   }
 }
 @keyframes moku-set {
   0% {
-    stroke-dashoffset: 24;
+    transform: translateY(-10px);
+    opacity: 0;
   }
-  35%, 85% {
-    stroke-dashoffset: 0;
+  25%,
+  80% {
+    transform: none;
+    opacity: 1;
   }
   100% {
-    stroke-dashoffset: 0;
     opacity: 0;
+  }
+}
+@keyframes moku-lift {
+  from {
+    transform: translateY(4px);
   }
 }
 @keyframes moku-stamp {
   from {
-    transform: scale(1.6) rotate(-18deg);
+    transform: scale(1.15);
     opacity: 0;
-  }
-  to {
-    transform: scale(1) rotate(-8deg);
-    opacity: 1;
   }
 }
 @keyframes moku-hop {
-  0% {
-    transform: translateY(0);
-  }
-  35% {
-    transform: translateY(-14px) scaleY(1.03);
-  }
-  70% {
-    transform: translateY(0) scaleY(0.97);
-  }
-  100% {
-    transform: none;
+  40% {
+    transform: translateY(-8px);
   }
 }
-@keyframes moku-dot {
+@keyframes moku-burst {
   from {
-    transform: scale(0);
+    transform: scale(0.2);
     opacity: 0;
   }
-  50% {
-    opacity: 1;
-  }
+}
+@keyframes moku-tilt {
   to {
-    transform: scale(1);
-    opacity: 1;
+    transform: rotate(6deg);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .moku *,
-  .moku {
+  .moku * {
     animation: none !important;
-    transition: opacity var(--dur-2) linear !important;
   }
-  .moku[data-state="error"] .moku-head-group {
-    transform: none;
+  .moku[data-state="error"] .moku-figure {
+    transform: rotate(6deg);
   }
 }

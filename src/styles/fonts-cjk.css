@@ -1,5 +1,6 @@
-/* Loaded asynchronously after first render: ~100 unicode-range slices per weight, so only the glyphs
-   on screen download. Until then system CJK faces (PingFang TC / Microsoft JhengHei) render. */
-@import "@fontsource/noto-serif-tc/600.css";
-@import "@fontsource/noto-sans-tc/400.css";
-@import "@fontsource/noto-sans-tc/600.css";
+/* Loaded asynchronously after first render. Each face ships ~100 unicode-range slices, so the browser
+   fetches only the slices for glyphs on screen (typically 6–15). Until then PingFang TC / Microsoft
+   JhengHei render, which sit close to Noto Sans TC metrically. */
+@import "@fontsource/lxgw-wenkai-tc/400.css";
+@import "@fontsource/lxgw-wenkai-tc/700.css";
+@import "@fontsource-variable/noto-sans-tc/wght.css";

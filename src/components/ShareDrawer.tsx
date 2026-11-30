@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Drawer, Segmented, TextInput, useToast } from "./ui";
 import { IconCopy, IconExternal, IconLink } from "./icons";
-import { api, errorMessage } from "../lib/api";
+import { api, errorText } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import { ogJpegBase64url, renderOgCard } from "../lib/ogCanvas";
 import type { RecordDTO } from "../../shared/types";
 
 export function ShareDrawer({ record, open, onClose, onChange }: { record: RecordDTO; open: boolean; onClose: () => void; onChange: (r: RecordDTO) => void }) {
   const toast = useToast();
+  const { t } = useI18n();
   const [slug, setSlug] = useState(record.hostedSlug ?? "");
   const [visibility, setVisibility] = useState<"unlisted" | "public">(record.visibility === "public" ? "public" : "unlisted");
   const [check, setCheck] = useState<{ ok: boolean; reason?: string } | null>(null);
@@ -20,14 +22,14 @@ export function ShareDrawer({ record, open, onClose, onChange }: { record: Recor
 
   useEffect(() => {
     if (!open || !slug) return;
-    const t = setTimeout(() => void api<{ ok: boolean; reason?: string }>(`/api/slugs/check?slug=${encodeURIComponent(slug)}&record=${record.id}`).then(setCheck).catch(() => setCheck(null)), 300);
-    return () => clearTimeout(t);
+    const tm = setTimeout(() => void api<{ ok: boolean; reason?: string }>(`/api/slugs/check?slug=${encodeURIComponent(slug)}&record=${record.id}`).then(setCheck).catch(() => setCheck(null)), 300);
+    return () => clearTimeout(tm);
   }, [slug, open, record.id]);
 
   useEffect(() => {
     if (!open || !canvasRef.current) return;
-    void renderOgCard({ title: record.title, subtitle: record.summary, dateLabel: new Date(record.createdAt).toISOString().slice(0, 10), siteLabel: "墨軸 Inkspool" }, canvasRef.current);
-  }, [open, record.title, record.summary, record.createdAt]);
+    void renderOgCard({ title: record.title, subtitle: record.summary, dateLabel: new Date(record.createdAt).toISOString().slice(0, 10), siteLabel: `Inkspool ${t("meta.brandZh")}` }, canvasRef.current);
+  }, [open, record.title, record.summary, record.createdAt, t]);
 
   const publish = async () => {
     setBusy(true);
@@ -36,9 +38,9 @@ export function ShareDrawer({ record, open, onClose, onChange }: { record: Recor
       const r = await api<{ url: string; record: RecordDTO }>(`/api/records/${record.id}/host`, { json: { slug, visibility, ogJpeg: og } });
       onChange(r.record);
       await navigator.clipboard?.writeText(r.url).catch(() => undefined);
-      toast({ tone: "success", text: "已發布，網址已複製" });
+      toast({ tone: "success", text: t("share.published") });
     } catch (e) {
-      toast({ tone: "error", text: errorMessage(e) });
+      toast({ tone: "error", text: errorText(e, t) });
     } finally {
       setBusy(false);
     }
@@ -49,9 +51,9 @@ export function ShareDrawer({ record, open, onClose, onChange }: { record: Recor
     try {
       await api(`/api/records/${record.id}/host`, { method: "DELETE" });
       onChange({ ...record, hostedSlug: null, shortUrl: null, visibility: "private" });
-      toast({ tone: "success", text: "已取消分享，線上版本已刪除" });
+      toast({ tone: "success", text: t("share.unpublished") });
     } catch (e) {
-      toast({ tone: "error", text: errorMessage(e) });
+      toast({ tone: "error", text: errorText(e, t) });
     } finally {
       setBusy(false);
     }
@@ -60,45 +62,45 @@ export function ShareDrawer({ record, open, onClose, onChange }: { record: Recor
   const origin = window.location.origin;
   const slugCheck = slug ? check : null;
   return (
-    <Drawer open={open} onClose={onClose} title="分享">
+    <Drawer open={open} onClose={onClose} title={t("share.title")}>
       <div className="stack">
         {record.shortUrl && (
           <div className="share-live">
-            <Badge tone={record.visibility === "public" ? "cobalt" : "ink"}>{record.visibility === "public" ? "公開" : "知道網址的人可以看"}</Badge>
+            <Badge tone={record.visibility === "public" ? "cobalt" : "ink"}>{record.visibility === "public" ? t("record.public") : t("share.unlistedBadge")}</Badge>
             <a href={record.shortUrl} target="_blank" rel="noopener noreferrer" className="share-url mono">
               {record.shortUrl.replace(/^https?:\/\//, "")} <IconExternal size={14} />
             </a>
-            <Button size="sm" variant="quiet" icon={<IconCopy size={16} />} onClick={() => navigator.clipboard?.writeText(record.shortUrl!).then(() => toast({ tone: "success", text: "已複製" }))}>
-              複製
+            <Button size="sm" variant="quiet" icon={<IconCopy size={16} />} onClick={() => navigator.clipboard?.writeText(record.shortUrl!).then(() => toast({ tone: "success", text: t("common.copied") }))}>
+              {t("common.copy")}
             </Button>
           </div>
         )}
         <TextInput
-          label="短網址"
+          label={t("share.link")}
           value={slug}
           onChange={(e) => setSlug(e.target.value.replace(/\s+/g, "-"))}
           hint={<span className="mono">{origin.replace(/^https?:\/\//, "")}/s/{slug || "…"}</span>}
-          error={slugCheck && !slugCheck.ok ? slugCheck.reason : null}
+          error={slugCheck && !slugCheck.ok ? (slugCheck.reason ? t("errors.slug_taken") : null) : null}
           maxLength={64}
           spellCheck={false}
           autoCapitalize="off"
           data-testid="slug-input"
         />
-        <Segmented label="誰可以看" value={visibility} onChange={setVisibility} options={[{ value: "unlisted", label: "知道網址的人" }, { value: "public", label: "公開（可被搜尋）" }]} />
+        <Segmented label={t("share.who")} value={visibility} onChange={setVisibility} options={[{ value: "unlisted", label: t("share.unlisted") }, { value: "public", label: t("share.publicIndexed") }]} />
         <figure className="og-preview">
-          <canvas ref={canvasRef} width={1200} height={630} aria-label="分享卡片預覽" />
-          <figcaption>貼到社群或聊天軟體時會顯示這張卡片。</figcaption>
+          <canvas ref={canvasRef} width={1200} height={630} aria-label={t("share.cardAria")} />
+          <figcaption>{t("share.cardCaption")}</figcaption>
         </figure>
-        <p className="muted small">分享頁和你的帳號完全隔離：頁面裡的程式無法讀取登入狀態，也不能連網。</p>
+        <p className="muted small">{t("share.isolation")}</p>
       </div>
       <div className="drawer-actions">
         {record.hostedSlug && (
           <Button variant="danger" onClick={() => void unhost()} disabled={busy}>
-            取消分享
+            {t("share.unpublish")}
           </Button>
         )}
         <Button variant="primary" icon={<IconLink size={18} />} loading={busy} disabled={!slug || (slugCheck != null && !slugCheck.ok)} onClick={() => void publish()} data-testid="publish">
-          {record.hostedSlug ? "更新線上版" : "發布"}
+          {record.hostedSlug ? t("share.update") : t("share.publish")}
         </Button>
       </div>
     </Drawer>

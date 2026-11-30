@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { IconAlert, IconCheck, IconClose, IconInfo } from "./icons";
+import { useI18n } from "../lib/i18n";
 
 type Variant = "primary" | "secondary" | "quiet" | "danger";
 
@@ -99,6 +100,7 @@ export function Empty({ art, title, children, action }: { art?: ReactNode; title
 
 /** Side drawer (right on desktop, bottom sheet on mobile) with focus management and Escape to close. */
 export function Drawer({ open, onClose, title, children, width = 440, footer, modal = true }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; footer?: ReactNode; modal?: boolean }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLElement>(null);
   const prev = useRef<Element | null>(null);
   useEffect(() => {
@@ -120,7 +122,7 @@ export function Drawer({ open, onClose, title, children, width = 440, footer, mo
       <aside ref={ref} className={`drawer${modal ? "" : " drawer-docked"}`} style={{ ["--drawer-w" as string]: `${width}px` }} role="dialog" aria-modal={modal || undefined} aria-label={typeof title === "string" ? title : undefined}>
         <header className="drawer-head">
           <h2 className="drawer-title">{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="關閉">
+          <button className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
             <IconClose />
           </button>
         </header>
@@ -133,6 +135,7 @@ export function Drawer({ open, onClose, title, children, width = 440, footer, mo
 
 /** Native <dialog> for confirmations that need protected focus (destructive actions). */
 export function Confirm({ open, title, body, confirmLabel, danger, onConfirm, onCancel }: { open: boolean; title: string; body: ReactNode; confirmLabel: string; danger?: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -146,7 +149,7 @@ export function Confirm({ open, title, body, confirmLabel, danger, onConfirm, on
       <div className="confirm-body">{body}</div>
       <div className="confirm-actions">
         <Button variant="quiet" onClick={onCancel}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} data-autofocus>
           {confirmLabel}
@@ -198,11 +201,12 @@ export function useToast() {
   return useContext(ToastCtx);
 }
 
-export function Spinner({ label = "載入中" }: { label?: string }) {
+export function Spinner({ label }: { label?: string }) {
+  const { t } = useI18n();
   return (
     <span className="spinner-wrap" role="status">
       <span className="spinner" aria-hidden="true" />
-      <span className="sr-only">{label}</span>
+      <span className="sr-only">{label ?? t("common.loading")}</span>
     </span>
   );
 }

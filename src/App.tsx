@@ -1,5 +1,6 @@
 import { RouterProvider, match, useRouter, Link } from "./lib/router";
 import { SessionProvider } from "./lib/session";
+import { I18nProvider, useI18n } from "./lib/i18n";
 import { ToastProvider, Empty } from "./components/ui";
 import { Shell } from "./components/Shell";
 import { Moku } from "./components/mascot/Moku";
@@ -11,6 +12,17 @@ import { Library } from "./pages/Library";
 import { Wallet } from "./pages/Wallet";
 import { Login } from "./pages/Login";
 
+function NotFound() {
+  const { t } = useI18n();
+  return (
+    <Shell>
+      <Empty art={<Moku state="error" size={110} decorative />} title={t("notFound.title")} action={<Link to="/">{t("notFound.back")}</Link>}>
+        {t("notFound.body")}
+      </Empty>
+    </Shell>
+  );
+}
+
 function Routes() {
   const { path } = useRouter();
   if (path === "/") return <Studio />;
@@ -21,23 +33,19 @@ function Routes() {
   if (path === "/library") return <Library />;
   if (path === "/wallet") return <Wallet />;
   if (path === "/login") return <Login />;
-  return (
-    <Shell>
-      <Empty art={<Moku state="error" size={110} decorative />} title="找不到這頁" action={<Link to="/">回到墨軸首頁</Link>}>
-        網址可能打錯了，或這頁已經移走。
-      </Empty>
-    </Shell>
-  );
+  return <NotFound />;
 }
 
 export function App() {
   return (
-    <RouterProvider>
-      <SessionProvider>
-        <ToastProvider>
-          <Routes />
-        </ToastProvider>
-      </SessionProvider>
-    </RouterProvider>
+    <I18nProvider>
+      <RouterProvider>
+        <SessionProvider>
+          <ToastProvider>
+            <Routes />
+          </ToastProvider>
+        </SessionProvider>
+      </RouterProvider>
+    </I18nProvider>
   );
 }

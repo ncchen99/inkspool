@@ -315,6 +315,8 @@ export interface ReceiptLine {
   label: string;
   detail: string;
   amountMicros: number;
+  /** structured facts so the UI can render the line in any language */
+  meta?: { minutes?: number; inputTokens?: number; outputTokens?: number; model?: string };
 }
 
 export interface Receipt {
@@ -335,6 +337,7 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
     label: "主轉錄（Soniox）",
     detail: `${formatMinutes(sonioxMs / 60_000)} 音訊`,
     amountMicros: actual.sonioxDurationsMs.reduce((a, d) => a + sonioxCostMicros(d, rates), 0),
+    meta: { minutes: sonioxMs / 60_000 },
   });
   if (actual.gemini) {
     const g = actual.gemini;
@@ -342,6 +345,7 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       item: "gemini",
       label: "對照轉錄（Gemini 2.5 Flash）",
       detail: `${formatTokens(g.audioTokens)} 音訊 + ${formatTokens(g.textTokens)} 文字 → ${formatTokens(g.outputTokens)} 輸出 tokens`,
+      meta: { minutes: sonioxMs / 60_000, inputTokens: g.audioTokens + g.textTokens, outputTokens: g.outputTokens },
       amountMicros: Math.round(
         g.audioTokens * rates.geminiAudioPerToken + g.textTokens * rates.geminiTextPerToken + g.outputTokens * rates.geminiOutputPerToken,
       ),
@@ -352,6 +356,7 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       item: "deepgram",
       label: "對照轉錄（Deepgram Nova-3）",
       detail: `${formatMinutes(actual.deepgramDurationMs / 60_000)} 音訊`,
+      meta: { minutes: actual.deepgramDurationMs / 60_000 },
       amountMicros: deepgramCostMicros(actual.deepgramDurationMs, rates),
     });
   }
@@ -361,6 +366,7 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       item: "claude",
       label: `Claude（${c.model}）`,
       detail: `${formatTokens(u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0))} 輸入 + ${formatTokens(u.output_tokens)} 輸出 tokens`,
+      meta: { inputTokens: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), outputTokens: u.output_tokens, model: c.model },
       amountMicros: claudeCostMicros(u, c.model, rates),
     });
   }
@@ -392,7 +398,7 @@ export function formatUsd(micros: number, opts: { precise?: boolean } = {}): str
 
 export function formatTwd(micros: number, rate: number): string {
   const twd = (micros / MICROS_PER_USD) * rate;
-  return `約 NT$${twd < 10 ? twd.toFixed(1) : Math.round(twd).toLocaleString("en-US")}`;
+  return `≈ NT$${twd < 10 ? twd.toFixed(1) : Math.round(twd).toLocaleString("en-US")}`;
 }
 
 export function formatMinutes(minutes: number): string {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
+import { useI18n, type Locale } from "../lib/i18n";
 import { formatUsd } from "../../shared/pricing";
 import { IconMoon, IconSun, IconWallet } from "./icons";
 
@@ -17,74 +18,96 @@ function useTheme(): [Theme, (t: Theme) => void] {
   });
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === "system") {
-      delete root.dataset.theme;
-      try {
+    try {
+      if (theme === "system") {
+        delete root.dataset.theme;
         localStorage.removeItem("inkspool-theme");
-      } catch {
-        /* private mode */
-      }
-    } else {
-      root.dataset.theme = theme;
-      try {
+      } else {
+        root.dataset.theme = theme;
         localStorage.setItem("inkspool-theme", theme);
-      } catch {
-        /* private mode */
       }
+    } catch {
+      /* private mode */
     }
   }, [theme]);
   return [theme, setTheme];
 }
 
 export function Wordmark() {
+  const { t } = useI18n();
   return (
-    <span className="wordmark">
-      <span className="wordmark-latin">
-        Inkspo<span className="wordmark-reel" aria-hidden="true" />l
+    <span className="wordmark" aria-hidden="true">
+      <img className="wordmark-mark" src="/favicon.svg" alt="" width={28} height={28} />
+      <span className="wordmark-latin">Inkspool</span>
+      <span className="wordmark-cjk" lang="zh-Hant">
+        {t("meta.brandZh")}
       </span>
-      <span className="wordmark-cjk">墨軸</span>
-      <span className="sr-only">Inkspool 墨軸</span>
     </span>
+  );
+}
+
+function LangSwitch() {
+  const { locale, setLocale, t } = useI18n();
+  const opts: { value: Locale; label: string }[] = [
+    { value: "zh-TW", label: t("lang.zh") },
+    { value: "en", label: t("lang.en") },
+  ];
+  return (
+    <div className="lang-switch" role="radiogroup" aria-label={t("lang.label")} data-testid="lang-switch">
+      {opts.map((o) => (
+        <button key={o.value} role="radio" aria-checked={locale === o.value} className={locale === o.value ? "is-on" : ""} onClick={() => setLocale(o.value)} lang={o.value === "zh-TW" ? "zh-Hant" : "en"}>
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
 export function Shell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   const { me } = useSession();
   const { path } = useRouter();
+  const { t } = useI18n();
   const [theme, setTheme] = useTheme();
   const dark = theme === "dark" || (theme === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
   const nav = [
-    { to: "/", label: "新記錄" },
-    { to: "/library", label: "記錄庫" },
+    { to: "/", label: t("nav.new") },
+    { to: "/library", label: t("nav.library") },
   ];
+  useEffect(() => {
+    document.title = t("meta.docTitle");
+  }, [t]);
   return (
     <div className={`shell${wide ? " shell-wide" : ""}`}>
       <a className="skip-link" href="#main">
-        跳到主要內容
+        {t("nav.skip")}
       </a>
       <header className="topbar">
-        <Link to="/" className="brand" aria-label="墨軸 Inkspool 首頁">
+        <Link to="/" className="brand" aria-label={t("nav.home")}>
           <Wordmark />
         </Link>
-        <nav className="topnav" aria-label="主要導覽">
-          {nav.map((n) => (
-            <Link key={n.to} to={n.to} className={`topnav-link${(n.to === "/" ? path === "/" : path.startsWith(n.to)) ? " is-active" : ""}`} aria-current={(n.to === "/" ? path === "/" : path.startsWith(n.to)) ? "page" : undefined}>
-              {n.label}
-            </Link>
-          ))}
+        <nav className="topnav" aria-label={t("nav.main")}>
+          {nav.map((n) => {
+            const active = n.to === "/" ? path === "/" : path.startsWith(n.to);
+            return (
+              <Link key={n.to} to={n.to} className={`topnav-link${active ? " is-active" : ""}${n.to === "/" ? " topnav-home" : ""}`} aria-current={active ? "page" : undefined}>
+                {n.label}
+              </Link>
+            );
+          })}
         </nav>
         <div className="topbar-end">
           {me?.user ? (
-            <Link to="/wallet" className={`wallet-chip${path.startsWith("/wallet") ? " is-active" : ""}`} aria-label={`錢包，餘額 ${formatUsd(me.user.walletBalanceMicros)}`}>
+            <Link to="/wallet" className={`wallet-chip${path.startsWith("/wallet") ? " is-active" : ""}`} aria-label={t("nav.walletAria", { amount: formatUsd(me.user.walletBalanceMicros) })}>
               <IconWallet size={18} />
               <span className="mono">{formatUsd(me.user.walletBalanceMicros)}</span>
             </Link>
           ) : (
             <Link to={`/login?redirect=${encodeURIComponent(path)}`} className="topnav-link">
-              登入
+              {t("nav.login")}
             </Link>
           )}
-          <button className="icon-btn" onClick={() => setTheme(dark ? "light" : "dark")} aria-label={dark ? "切換成淺色" : "切換成深色"} title={dark ? "淺色" : "深色"}>
+          <LangSwitch />
+          <button className="icon-btn" onClick={() => setTheme(dark ? "light" : "dark")} aria-label={dark ? t("theme.toLight") : t("theme.toDark")} title={dark ? t("theme.toLight") : t("theme.toDark")}>
             {dark ? <IconSun /> : <IconMoon />}
           </button>
         </div>
@@ -93,8 +116,10 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
         {children}
       </main>
       <footer className="colophon">
-        <span>墨軸 Inkspool・原始錄音處理完立即刪除・你的記錄屬於你</span>
-        {me?.mock && <span className="badge badge-amber">測試模式：外部服務皆為模擬</span>}
+        <span>
+          Inkspool <span lang="zh-Hant">{t("meta.brandZh")}</span> · {t("footer.line")}
+        </span>
+        {me?.mock && <span className="badge badge-amber">{t("footer.mock")}</span>}
       </footer>
     </div>
   );

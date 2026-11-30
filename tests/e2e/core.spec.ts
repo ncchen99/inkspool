@@ -11,7 +11,7 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await expect(page.getByText("自行使用 AI（素材包）")).toBeVisible();
   await expect(page.getByText("人聲增強與降噪")).toBeVisible();
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
-  await expect(page.locator(".ledger")).toContainText("墨軸維運支持費");
+  await expect(page.locator(".ledger")).toContainText("墨軸維運費");
   await page.locator(".mode-card", { hasText: "詳細會議紀錄" }).click();
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/checkout\//);
@@ -88,7 +88,7 @@ test("library: folders, move, search, export all", async ({ page }) => {
   await page.getByTestId("library-search").fill("讀書會第三");
   await expect(page.getByTestId("record-row")).toHaveCount(1);
   await page.getByTestId("library-search").fill("找不到的關鍵字");
-  await expect(page.getByText("找不到符合的記錄")).toBeVisible();
+  await expect(page.getByText("找不到符合的紀錄")).toBeVisible();
 
   const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "匯出全部" }).click()]);
   expect(zip.suggestedFilename()).toMatch(/^inkspool-export-.*\.zip$/);

@@ -59,6 +59,18 @@ export async function fetchMe(): Promise<MeDTO> {
   return me;
 }
 
+/** Translate an error for display: known API codes use the dictionary, otherwise the server message. */
+export function errorText(err: unknown, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  if (err instanceof ApiError) {
+    if (err.code === "network") return t("errors.network");
+    if (err.code === "http_error") return t("errors.http", { status: err.status });
+    const key = `errors.${err.code}`;
+    const translated = t(key, { status: err.status });
+    return translated !== key ? translated : err.message;
+  }
+  return err instanceof Error ? err.message : t("errors.generic");
+}
+
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   if (err instanceof Error) return err.message;

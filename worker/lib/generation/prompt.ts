@@ -84,7 +84,7 @@ export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你�
 --paper #FAF7F2 / --surface #F2ECE2 / --ink #171614 / --muted #5C574F / --rule #D9D0C2 /
 --vermilion #D94B2B（大面積色塊、插圖）/ --vermilion-ink #B23A1E（朱紅文字）/ --cobalt #2554C7 /
 --sage #2E7D5B（已確認）/ --amber-ink #8A5410（需確認）/
-字體 --serif（Newsreader, Noto Serif TC）、--sans（Inter, Noto Sans TC）、--mono（JetBrains Mono，只用在時間戳和數字）。
+字體 --serif（Fraunces, LXGW WenKai TC）、--sans（Inter, Noto Sans TC）、--mono（JetBrains Mono，只用在時間戳和數字）。
 基礎樣式已處理：版心寬度、標題層級、段落、引句 blockquote、表格、details/summary、figure/figcaption、.tldr 三欄、.chip、.ts（時間戳）、.who（講者名）、.unsure（需確認的行內標記）、深色模式、列印樣式、375px 手機版。
 
 ## 圖

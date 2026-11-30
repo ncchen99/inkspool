@@ -1,14 +1,14 @@
 /** Base stylesheet embedded in every generated record. Self-contained, offline, print-ready. */
 export const RECORD_BASE_CSS = String.raw`
 :root{--paper:#FAF7F2;--surface:#F2ECE2;--ink:#171614;--muted:#5C574F;--rule:#D9D0C2;--vermilion:#D94B2B;--vermilion-ink:#B23A1E;--cobalt:#2554C7;--sage:#2E7D5B;--amber:#C47A1E;--amber-ink:#8A5410;--amber-wash:rgba(196,122,30,.14);--sage-wash:rgba(46,125,91,.12);--cobalt-wash:rgba(37,84,199,.1);
---serif:"Newsreader","Noto Serif TC","Songti TC","Source Han Serif TC",serif;--sans:"Inter","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light dark}
+--serif:"Fraunces","LXGW WenKai TC","Noto Serif TC","Songti TC",serif;--sans:"Inter","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--paper:#151412;--surface:#1F1D1A;--ink:#F4EFE6;--muted:#B5AC9E;--rule:#3A362F;--vermilion:#EC6847;--vermilion-ink:#F08A6E;--cobalt:#6C95F5;--sage:#5FB48C;--amber:#E0A04A;--amber-ink:#E0A04A;--amber-wash:rgba(224,160,74,.16);--sage-wash:rgba(95,180,140,.14);--cobalt-wash:rgba(108,149,245,.14)}}
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font:16.5px/1.75 var(--sans);font-feature-settings:"kern";overflow-wrap:break-word}
 ::selection{background:rgba(37,84,199,.22)}
 .ink-record{max-width:760px;margin:0 auto;padding:clamp(28px,6vw,72px) clamp(18px,5vw,40px) 96px}
-.ink-record h1,.ink-record h2,.ink-record h3{font-family:var(--serif);font-weight:600;line-height:1.25;text-wrap:balance;letter-spacing:0}
+.ink-record h1,.ink-record h2,.ink-record h3{font-family:var(--serif);font-weight:700;line-height:1.3;text-wrap:balance;letter-spacing:.01em;word-break:keep-all;overflow-wrap:anywhere}
 .ink-record h1{font-size:clamp(2rem,1.4rem + 2.6vw,3rem);margin:0 0 .4em}
 .ink-record h2{font-size:clamp(1.45rem,1.2rem + 1vw,1.85rem);margin:2.6em 0 .7em;padding-top:.9em;border-top:1px solid var(--rule)}
 .ink-record h3{font-size:1.2rem;margin:1.9em 0 .5em}
@@ -58,4 +58,4 @@ body{margin:0;background:var(--paper);color:var(--ink);font:16.5px/1.75 var(--sa
 `;
 
 export const FONT_STYLESHEET =
-  "https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Noto+Serif+TC:wght@600&family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600&display=swap";
+  "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=LXGW+WenKai+TC:wght@400;700&family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600&display=swap";

@@ -47,11 +47,11 @@
 }
 .mode-pill {
   display: inline-flex;
-  padding: 3px;
+  padding: 2px;
   gap: 2px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 999px;
-  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-1);
+  background: var(--surface);
 }
 .mode-pill button {
   display: inline-flex;
@@ -61,14 +61,15 @@
   background: transparent;
   color: var(--ink-muted);
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 3px;
   font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
 }
 .mode-pill button.is-on {
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
 }
 .format-bar {
   display: flex;

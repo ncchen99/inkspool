@@ -3,19 +3,18 @@ import { Shell } from "../components/Shell";
 import { Moku } from "../components/mascot/Moku";
 import { Badge, Button, Confirm, Empty, Spinner, useToast } from "../components/ui";
 import { IconDownload, IconFolder, IconFolderPlus, IconPackage, IconDoc, IconSearch, IconEdit, IconTrash, IconCheck, IconClose } from "../components/icons";
-import { api, errorMessage } from "../lib/api";
+import { api, errorText } from "../lib/api";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
+import { dateFormatter, useI18n } from "../lib/i18n";
 import type { FolderColor, FolderDTO, RecordDTO } from "../../shared/types";
 
 const COLORS: FolderColor[] = ["ink", "vermilion", "cobalt", "sage", "amber", "brass"];
-const COLOR_LABEL: Record<FolderColor, string> = { ink: "墨", vermilion: "朱", cobalt: "鈷藍", sage: "綠", amber: "琥珀", brass: "銅" };
-const MODE_LABEL = { editorial: "精美圖文", minutes: "會議紀錄", transcript: "逐字稿" } as const;
-const dateFmt = new Intl.DateTimeFormat("zh-TW", { year: "numeric", month: "short", day: "numeric" });
 
 export function Library() {
   const { me } = useSession();
   const { search, navigate } = useRouter();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const folder = search.get("folder");
   const [q, setQ] = useState(search.get("q") ?? "");
@@ -28,20 +27,26 @@ export function Library() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleting, setDeleting] = useState<FolderDTO | null>(null);
+  const dateFmt = dateFormatter(locale, { year: "numeric", month: "short", day: "numeric" });
 
   const loadFolders = useCallback(() => api<{ folders: FolderDTO[]; unfiledCount: number }>("/api/folders").then((r) => (setFolders(r.folders), setUnfiled(r.unfiledCount))), []);
   useEffect(() => {
     void loadFolders();
   }, [loadFolders]);
   useEffect(() => {
-    const t = setTimeout(() => {
-      const p = new URLSearchParams();
-      if (folder) p.set("folder", folder);
-      if (q.trim()) p.set("q", q.trim());
-      api<{ records: RecordDTO[] }>(`/api/records?${p.toString()}`).then((r) => setRecords(r.records)).catch((e) => toast({ tone: "error", text: errorMessage(e) }));
-    }, q ? 250 : 0);
-    return () => clearTimeout(t);
-  }, [folder, q, toast]);
+    const tm = setTimeout(
+      () => {
+        const p = new URLSearchParams();
+        if (folder) p.set("folder", folder);
+        if (q.trim()) p.set("q", q.trim());
+        api<{ records: RecordDTO[] }>(`/api/records?${p.toString()}`)
+          .then((r) => setRecords(r.records))
+          .catch((e) => toast({ tone: "error", text: errorText(e, t) }));
+      },
+      q ? 250 : 0,
+    );
+    return () => clearTimeout(tm);
+  }, [folder, q, toast, t]);
 
   const createFolder = async (e: FormEvent) => {
     e.preventDefault();
@@ -52,7 +57,7 @@ export function Library() {
       setCreating(false);
       await loadFolders();
     } catch (err) {
-      toast({ tone: "error", text: errorMessage(err) });
+      toast({ tone: "error", text: errorText(err, t) });
     }
   };
 
@@ -62,7 +67,7 @@ export function Library() {
       setRenaming(null);
       await loadFolders();
     } catch (err) {
-      toast({ tone: "error", text: errorMessage(err) });
+      toast({ tone: "error", text: errorText(err, t) });
     }
   };
 
@@ -71,54 +76,54 @@ export function Library() {
       await api(`/api/folders/${f.id}`, { method: "DELETE" });
       if (folder === f.id) navigate("/library");
       await loadFolders();
-      toast({ tone: "success", text: `已刪除「${f.name}」，裡面的記錄移到未分類` });
+      toast({ tone: "success", text: t("library.folderDeleted", { name: f.name }) });
     } catch (err) {
-      toast({ tone: "error", text: errorMessage(err) });
+      toast({ tone: "error", text: errorText(err, t) });
     }
   };
 
   const active = folders.find((f) => f.id === folder);
-  const title = active ? active.name : folder === "none" ? "未分類" : "全部記錄";
+  const title = active ? active.name : folder === "none" ? t("library.unfiled") : t("library.all");
   const total = folders.reduce((a, f) => a + f.recordCount, 0) + unfiled;
 
   return (
     <Shell>
       <div className="library">
-        <aside className="lib-side" aria-label="資料夾">
+        <aside className="lib-side" aria-label={t("library.folders")}>
           <nav className="folder-nav">
             <Link to="/library" className={`folder-link${!folder ? " is-active" : ""}`}>
-              <IconDoc size={18} /> 全部記錄 <span className="mono count">{total}</span>
+              <IconDoc size={18} /> {t("library.all")} <span className="mono count">{total}</span>
             </Link>
             <Link to="/library?folder=none" className={`folder-link${folder === "none" ? " is-active" : ""}`}>
-              <IconFolder size={18} /> 未分類 <span className="mono count">{unfiled}</span>
+              <IconFolder size={18} /> {t("library.unfiled")} <span className="mono count">{unfiled}</span>
             </Link>
             <div className="folder-heading">
-              <span>資料夾</span>
-              <button className="icon-btn" aria-label="新增資料夾" onClick={() => setCreating((v) => !v)} data-testid="new-folder">
+              <span>{t("library.folders")}</span>
+              <button className="icon-btn" aria-label={t("library.newFolder")} onClick={() => setCreating((v) => !v)} data-testid="new-folder">
                 <IconFolderPlus size={18} />
               </button>
             </div>
             {creating && (
               <form className="folder-form" onSubmit={createFolder}>
-                <input className="input" autoFocus placeholder="資料夾名稱" value={newName} maxLength={40} onChange={(e) => setNewName(e.target.value)} aria-label="資料夾名稱" data-testid="folder-name" />
-                <div className="swatches" role="radiogroup" aria-label="顏色">
+                <input className="input" autoFocus placeholder={t("library.folderName")} value={newName} maxLength={40} onChange={(e) => setNewName(e.target.value)} aria-label={t("library.folderName")} data-testid="folder-name" />
+                <div className="swatches" role="radiogroup" aria-label={t("library.color")}>
                   {COLORS.map((c) => (
-                    <button key={c} type="button" role="radio" aria-checked={newColor === c} aria-label={COLOR_LABEL[c]} className={`swatch swatch-${c}${newColor === c ? " is-on" : ""}`} onClick={() => setNewColor(c)} />
+                    <button key={c} type="button" role="radio" aria-checked={newColor === c} aria-label={t(`library.colors.${c}`)} className={`swatch swatch-${c}${newColor === c ? " is-on" : ""}`} onClick={() => setNewColor(c)} />
                   ))}
                 </div>
-                <Button type="submit" size="sm" variant="primary" disabled={!newName.trim()}>
-                  建立
+                <Button type="submit" size="sm" variant="primary" disabled={!newName.trim()} data-testid="folder-create">
+                  {t("common.create")}
                 </Button>
               </form>
             )}
             {folders.map((f) =>
               renaming === f.id ? (
                 <form key={f.id} className="folder-form inline" onSubmit={(e) => (e.preventDefault(), void rename(f))}>
-                  <input className="input" autoFocus value={renameValue} maxLength={40} onChange={(e) => setRenameValue(e.target.value)} aria-label="新名稱" />
-                  <button className="icon-btn" type="submit" aria-label="儲存">
+                  <input className="input" autoFocus value={renameValue} maxLength={40} onChange={(e) => setRenameValue(e.target.value)} aria-label={t("library.newName")} />
+                  <button className="icon-btn" type="submit" aria-label={t("common.save")}>
                     <IconCheck size={18} />
                   </button>
-                  <button className="icon-btn" type="button" aria-label="取消" onClick={() => setRenaming(null)}>
+                  <button className="icon-btn" type="button" aria-label={t("common.cancel")} onClick={() => setRenaming(null)}>
                     <IconClose size={18} />
                   </button>
                 </form>
@@ -130,10 +135,10 @@ export function Library() {
                     <span className="mono count">{f.recordCount}</span>
                   </Link>
                   <span className="folder-actions">
-                    <button className="icon-btn" aria-label={`重新命名 ${f.name}`} onClick={() => (setRenaming(f.id), setRenameValue(f.name))}>
+                    <button className="icon-btn" aria-label={t("library.rename", { name: f.name })} onClick={() => (setRenaming(f.id), setRenameValue(f.name))}>
                       <IconEdit size={16} />
                     </button>
-                    <button className="icon-btn" aria-label={`刪除 ${f.name}`} onClick={() => setDeleting(f)}>
+                    <button className="icon-btn" aria-label={t("library.deleteFolder", { name: f.name })} onClick={() => setDeleting(f)}>
                       <IconTrash size={16} />
                     </button>
                   </span>
@@ -143,7 +148,7 @@ export function Library() {
           </nav>
           {!me?.user && (
             <p className="lib-guest-note">
-              這些記錄目前只存在這個瀏覽器。<Link to="/login?redirect=/library">登入</Link>後會自動歸到你的帳號，換裝置也看得到。
+              {t("library.guestNote")} <Link to="/login?redirect=/library">{t("library.guestLogin")}</Link> {t("library.guestNoteAfter")}
             </p>
           )}
         </aside>
@@ -153,22 +158,32 @@ export function Library() {
             <h1 id="lib-title" className="page-title">
               {title}
             </h1>
-            <a className="btn btn-secondary btn-md" href="/api/library/export.zip" download>
+            <a className="btn btn-secondary btn-md" href="/api/library/export.zip" download data-testid="export-all">
               <IconDownload size={18} />
-              <span>匯出全部</span>
+              <span>{t("library.exportAll")}</span>
             </a>
           </div>
           <label className="search">
             <IconSearch size={18} />
-            <input type="search" placeholder="搜尋標題、摘要、標籤" value={q} onChange={(e) => setQ(e.target.value)} aria-label="搜尋記錄" data-testid="library-search" />
+            <input type="search" placeholder={t("library.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("library.searchAria")} data-testid="library-search" />
           </label>
           {!records ? (
             <div className="center-pad">
               <Spinner />
             </div>
           ) : records.length === 0 ? (
-            <Empty art={<Moku state="idle" size={110} decorative />} title={q ? "找不到符合的記錄" : "這裡還沒有記錄"} action={!q && <Link to="/" className="btn btn-primary btn-md"><span>上傳第一段錄音</span></Link>}>
-              {q ? "換個關鍵字試試。三個字以上的詞會搜尋全文。" : "錄音整理好之後會出現在這裡。"}
+            <Empty
+              art={<Moku state="idle" size={110} decorative />}
+              title={q ? t("library.noResultsTitle") : t("library.emptyTitle")}
+              action={
+                !q && (
+                  <Link to="/" className="btn btn-primary btn-md">
+                    <span>{t("library.firstUpload")}</span>
+                  </Link>
+                )
+              }
+            >
+              {q ? t("library.noResults") : t("library.empty")}
             </Empty>
           ) : (
             <ul className="record-list">
@@ -181,17 +196,17 @@ export function Library() {
                       {r.summary && <span className="record-summary">{r.summary}</span>}
                       <span className="record-meta">
                         <span>{dateFmt.format(r.createdAt)}</span>
-                        <span>{r.kind === "pack" ? "素材包" : MODE_LABEL[r.mode]}</span>
-                        {r.tags.slice(0, 3).map((t) => (
-                          <span key={t} className="tag">
-                            {t}
+                        <span>{r.kind === "pack" ? t("library.pack") : t(`library.modes.${r.mode}`)}</span>
+                        {r.tags.slice(0, 3).map((tag) => (
+                          <span key={tag} className="tag">
+                            {tag}
                           </span>
                         ))}
                       </span>
                     </span>
                     <span className="record-badges">
-                      {r.shortUrl && <Badge tone={r.visibility === "public" ? "cobalt" : "ink"}>{r.visibility === "public" ? "公開" : "已分享"}</Badge>}
-                      {r.discrepancyCount > 0 && <Badge tone="amber">{r.discrepancyCount} 處待確認</Badge>}
+                      {r.shortUrl && <Badge tone={r.visibility === "public" ? "cobalt" : "ink"}>{r.visibility === "public" ? t("record.public") : t("record.shared")}</Badge>}
+                      {r.discrepancyCount > 0 && <Badge tone="amber">{t("library.pending", { n: r.discrepancyCount })}</Badge>}
                     </span>
                   </Link>
                 </li>
@@ -200,7 +215,15 @@ export function Library() {
           )}
         </section>
       </div>
-      <Confirm open={!!deleting} title={`刪除「${deleting?.name}」？`} body="資料夾裡的記錄不會被刪除，會移到未分類。" confirmLabel="刪除資料夾" danger onConfirm={() => (deleting && void removeFolder(deleting), setDeleting(null))} onCancel={() => setDeleting(null)} />
+      <Confirm
+        open={!!deleting}
+        title={t("library.deleteFolderTitle", { name: deleting?.name ?? "" })}
+        body={t("library.deleteFolderBody")}
+        confirmLabel={t("library.deleteFolderBtn")}
+        danger
+        onConfirm={() => (deleting && void removeFolder(deleting), setDeleting(null))}
+        onCancel={() => setDeleting(null)}
+      />
     </Shell>
   );
 }
