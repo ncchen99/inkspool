@@ -4,7 +4,7 @@
 
 ## Status Summary
 - **Current Phase**: Phase 7 in progress (see "Phase 7 progress" below)
-- **Overall Status**: Phase 1–6 complete; Phase 7 §1–4 (redesign, mascot v2, copy, bilingual i18n) done
+- **Overall Status**: Phase 1–6 complete; Phase 7 §1–5 (redesign, mascot v2, copy, bilingual i18n, PM audit) done
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -117,11 +117,11 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | 2 Mascot v2 | ✅ (hand-drawn) | ChatGPT in Chrome was **not available** (no browser-control tools in the session), so Moku v2 was drawn as code to the spec: round bean, cream face patch, dot eyes, scarf, props per state, dark-mode sticker edge. Six states, favicon (head only), icons 32/192/512, apple-touch, OG card regenerated. Notes + a ready ChatGPT prompt in `design/mascot-chatgpt/README.md` |
 | 3 Copy + hero story | ✅ | zh-TW/en copy rewritten short; animated SVG hero story (`HeroStory.tsx`: inputs land → reel spools → page prints → link + offline stamp; plays once in view after fonts, replay button, reduced-motion static frame); trust strip; 「怎麼運作」 and FAQ collapsed into `<details>`; FAQ prices checked against `quote()` (1 h ≈ US$1.30 editorial, US$0.54 transcript) |
 | 4 Bilingual i18n | ✅ | `src/messages/{zh-TW,en}.json`, `useI18n()/t()`, 繁中/EN switch in the header, persisted in `localStorage`, default from `navigator.language`; server error codes translated via `errors.*`; audio-health and upload problems return keys. `tests/unit/i18n.test.ts`: key parity, placeholders, **zero trailing 。/. on headings**, zh house style, zero Han characters in UI source, every `t()` key exists. `tests/e2e/i18n.spec.ts`: EN default, switch, persistence, 375 px EN overflow |
-| 5 PM audit | ⏳ | |
+| 5 PM audit | ✅ | `docs/PM_AUDIT_REPORT.md`. Real fixtures (3-page CJK PDF with image, 4-slide PPTX with notes + picture, JPEG photos; generators in `scripts/make-fixtures.mjs`, `scripts/make-pptx.py`). `tests/unit/real-fixtures.test.ts` + `tests/e2e/pm-audit.spec.ts` cover PDF/PPTX/photos → record, offline HTML, print, BYOAI ZIP, no PPTX export. Fixed: PDF Kangxi-radical text (「⽉」→「月」), mock records now show slides/notes/all images, English job failure messages |
 | 6 Domain, email, keys, deploy | ⏳ | |
 | 7 GitHub + README | ⏳ | |
 
-Verification after §1–4: 151 Vitest · 9 Playwright E2E · typecheck · lint · build. Screenshots reviewed at 1440 and 375 px, light and dark, zh-TW and en.
+Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint · build. Screenshots reviewed at 1440 and 375 px, light and dark, zh-TW and en.
 
 ## Key decisions (read before resuming)
 - **Stack**: one Worker (Hono API + static SPA assets) built with Vite 8 + `@cloudflare/vite-plugin`; React 19; D1/R2/KV; **Cloudflare Workflows** for long jobs (inline runner in mock mode).

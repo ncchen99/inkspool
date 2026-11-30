@@ -578,5 +578,13 @@
     "a3": "不會。原始音檔轉錄完立即刪除，我們用的付費 API 依各家條款不拿客戶資料訓練",
     "q4": "我已經有 Claude 或 ChatGPT 訂閱",
     "a4": "選「自行使用 AI」，只付轉錄費，下載素材包和提示詞自己貼給 AI"
+  },
+  "jobErrors": {
+    "generation_refused": "Claude 拒絕處理這段內容，沒有扣款",
+    "generation_truncated": "內容太長，排版沒有完成。把篇幅調成簡要再試一次，沒有扣款",
+    "generation_failed": "排版服務暫時出錯，沒有扣款，可以再試一次",
+    "config": "服務設定不完整，沒有扣款",
+    "audio_missing": "找不到上傳的音檔，請重新上傳，沒有扣款",
+    "internal": "處理過程出錯，沒有扣款"
   }
 }

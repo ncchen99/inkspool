@@ -7,7 +7,7 @@ import { IconAlert, IconArrowRight, IconCheck, IconShield } from "../components/
 import { api, ApiError, errorText } from "../lib/api";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
-import { dateFormatter, useI18n } from "../lib/i18n";
+import { dateFormatter, hasKey, useI18n } from "../lib/i18n";
 import { formatDuration } from "../../shared/files";
 import type { JobDTO, JobStatus } from "../../shared/types";
 
@@ -91,7 +91,7 @@ export function JobPage({ id }: { id: string }) {
   const failed = job.status === "failed";
   const audioMs = job.uploads.filter((u) => u.kind === "audio").reduce((a, u) => a + (u.durationMs ?? 0), 0);
   const title = failed ? t("job.failedTitle") : job.status === "completed" ? t("job.doneTitle") : job.status === "awaiting_payment" ? t("job.waitingPayTitle") : t("job.processingTitle");
-  const sub = failed ? job.errorMessage : job.status === "completed" ? t("job.doneSub") : job.status === "awaiting_payment" ? t("job.waitingPaySub") : t("job.processingSub", { duration: formatDuration(audioMs) });
+  const sub = failed ? (locale === "zh-TW" && job.errorMessage) || (job.errorCode && hasKey(`jobErrors.${job.errorCode}`) ? t(`jobErrors.${job.errorCode}`) : t("job.failedGeneric")) : job.status === "completed" ? t("job.doneSub") : job.status === "awaiting_payment" ? t("job.waitingPaySub") : t("job.processingSub", { duration: formatDuration(audioMs) });
 
   return (
     <Shell>

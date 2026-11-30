@@ -578,5 +578,13 @@
     "a3": "No. Original audio is deleted after transcription, and the paid APIs we use don't train on customer data under their terms",
     "q4": "I already pay for Claude or ChatGPT",
     "a4": "Pick Bring your own AI: pay only for transcription and paste the bundle and prompt into your own assistant"
+  },
+  "jobErrors": {
+    "generation_refused": "Claude declined to process this content. Nothing was charged",
+    "generation_truncated": "The content was too long to finish. Try a brief depth; nothing was charged",
+    "generation_failed": "The typesetting service failed. Nothing was charged, please try again",
+    "config": "The service is not fully configured. Nothing was charged",
+    "audio_missing": "The uploaded audio is missing. Please upload it again; nothing was charged",
+    "internal": "Something went wrong. Nothing was charged"
   }
 }

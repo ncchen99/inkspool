@@ -40,6 +40,21 @@ function barChart(rows: { name: string; ms: number }[]): string {
   return `<figure><svg viewBox="0 0 600 ${h}" role="img" aria-label="各講者發言時間比例"><title>各講者發言時間比例</title>${bars}</svg><figcaption>各講者發言時間比例，依逐字稿的時間戳計算。</figcaption></figure>`;
 }
 
+/** Slide titles and speaker notes from the extracted deck markdown (grounded, so mock records show slide use). */
+export function slideDigest(md: string | null): { title: string; notes: string }[] {
+  if (!md) return [];
+  const out: { title: string; notes: string }[] = [];
+  for (const block of md.split(/^## /m).slice(1)) {
+    const [head = "", ...rest] = block.split("\n");
+    const body = rest.join("\n");
+    const note = /講者備註：(.+)/.exec(body)?.[1]?.trim() ?? "";
+    const firstLine = rest.map((l) => l.trim()).find((l) => l && !l.startsWith("講者備註") && !l.startsWith("#")) ?? "";
+    const title = head.replace(/^第 \d+ 頁：?/, "").trim() || firstLine.slice(0, 30);
+    if (title) out.push({ title, notes: note });
+  }
+  return out.slice(0, 12);
+}
+
 function quote(s: Segment, names: Map<string, string>): string {
   const first = sentences(s.text)[0] ?? s.text;
   return `<blockquote>${escapeHtml(first)}<footer><span class="who">${escapeHtml(speakerName(s.speaker, names))}</span>・<span class="ts">${formatTimestamp(s.startMs)}</span></footer></blockquote>`;
@@ -82,7 +97,9 @@ export class MockGenerator implements HtmlGenerator {
     const third = Math.ceil(segs.length / 3);
     const chapters = [segs.slice(0, third), segs.slice(third, third * 2), segs.slice(third * 2)].filter((c) => c.length);
     const chapterTitles = input.mode === "minutes" ? ["議題一", "議題二", "議題三"] : ["網站要不要搬家", "三月和四月要聊什麼", "錄音整理交給誰、怎麼公開"];
-    const photo = input.images.find((i) => i.kind === "photo") ?? input.images[0];
+    const photos = input.images.filter((i) => i.kind === "photo");
+    const slideImages = input.images.filter((i) => i.kind !== "photo").slice(0, 4);
+    const slides = slideDigest(input.slidesText);
     const highs = input.report.items.filter((d) => d.severity === "high");
     const agreement = input.report.agreement != null ? `${(input.report.agreement * 100).toFixed(1)}%` : null;
 
@@ -96,9 +113,14 @@ export class MockGenerator implements HtmlGenerator {
         body.push(`<p><span class="who">${escapeHtml(speakerName(s.speaker, names))}</span>：${escapeHtml(s.text)} <span class="ts">${formatTimestamp(s.startMs)}</span></p>`);
       }
       if (c[1]) body.push(quote(c[1], names));
-      if (i === 0 && photo) body.push(`<figure><img src="{{asset:${photo.id}}}" alt="${escapeHtml(photo.label)}"><figcaption>${escapeHtml(photo.label)}</figcaption></figure>`);
+      if (i === 0) for (const photo of photos.slice(0, 4)) body.push(`<figure><img src="{{asset:${photo.id}}}" alt="${escapeHtml(photo.label)}"><figcaption>${escapeHtml(photo.label)}</figcaption></figure>`);
       if (i === 1 && input.options.chartDensity !== "lean") body.push(barChart(talkShare(segs, names)));
     });
+    if (slides.length || slideImages.length) {
+      body.push(`<h2 id="slides">簡報重點</h2>`);
+      if (slides.length) body.push(`<ol>${slides.map((sl) => `<li><strong>${escapeHtml(sl.title)}</strong>${sl.notes ? `：${escapeHtml(sl.notes)}` : ""}</li>`).join("")}</ol>`);
+      for (const im of slideImages) body.push(`<figure><img src="{{asset:${im.id}}}" alt="${escapeHtml(im.label)}"><figcaption>${escapeHtml(im.label)}</figcaption></figure>`);
+    }
     body.push(`<h2 id="progress">進度</h2><h3>這次定下來的</h3><ul>${decided.map((s) => li(s, names)).join("")}</ul><h3>提到要做的事</h3><ul>${tasks.map((s) => li(s, names)).join("")}</ul><details><summary>待解決的問題（${open.length}）</summary><ul>${open.map((s) => li(s, names)).join("")}</ul></details>`);
     body.push(`<h2 id="about">關於這份記錄</h2><p>${input.secondary ? `錄音由兩個轉錄引擎各轉一次再交叉比對${agreement ? `，一致率 ${agreement}` : ""}。` : "這次只有一份逐字稿，沒有對照引擎。"}這份頁面是墨軸的測試模式產生的示範內容。</p>`);
     if (highs.length) {
