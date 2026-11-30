@@ -27,9 +27,9 @@ describe("accounts, guest claiming and wallet", () => {
     const b = new Browser();
     const guest = (await b.me()).guest!.id;
     const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial" } });
-    const { code } = await login(b, "Fang@Example.com");
-    for (let i = 0; i < 2; i++) expect((await b.json("/api/auth/email/otp", { json: { email: "fang@example.com", code: code === "000000" ? "111111" : "000000" } })).status).toBe(400);
-    const ok = await b.json<{ redirect: string }>("/api/auth/email/otp", { json: { email: "fang@example.com", code } });
+    const { code } = await login(b, "Fang@Example.edu");
+    for (let i = 0; i < 2; i++) expect((await b.json("/api/auth/email/otp", { json: { email: "fang@example.edu", code: code === "000000" ? "111111" : "000000" } })).status).toBe(400);
+    const ok = await b.json<{ redirect: string }>("/api/auth/email/otp", { json: { email: "fang@example.edu", code } });
     expect(ok.status).toBe(200);
     expect(ok.body.redirect).toBe("/library");
     const me = await b.me();
@@ -39,20 +39,20 @@ describe("accounts, guest claiming and wallet", () => {
     const g = await env.DB.prepare("SELECT claimed_by_user_id FROM guests WHERE id = ?").bind(guest).first<{ claimed_by_user_id: string }>();
     expect(g!.claimed_by_user_id).toBe(me.user!.id);
     // code reuse fails
-    expect((await b.json("/api/auth/email/otp", { json: { email: "fang@example.com", code } })).status).toBe(400);
+    expect((await b.json("/api/auth/email/otp", { json: { email: "fang@example.edu", code } })).status).toBe(400);
   });
 
   it("magic link logs in once and rejects open redirects", async () => {
     const b = new Browser();
     await b.me();
-    await b.json("/api/auth/email/start", { json: { email: "nc@example.com", redirect: "//evil.example/x" } });
-    const mail = await b.json<{ mail: { body_text: string } }>("/api/dev/outbox?email=nc@example.com");
+    await b.json("/api/auth/email/start", { json: { email: "nc@example.edu", redirect: "//evil.example/x" } });
+    const mail = await b.json<{ mail: { body_text: string } }>("/api/dev/outbox?email=nc@example.edu");
     const link = /(http:\/\/localhost:5173\/api\/auth\/email\/verify\?token=[A-Za-z0-9_%-]+)/.exec(mail.body.mail.body_text)![1]!;
     const path = new URL(link).pathname + new URL(link).search;
     const first = await b.fetch(path);
     expect(first.status).toBe(302);
     expect(first.headers.get("location")).toBe("/library");
-    expect((await b.me()).user?.email).toBe("nc@example.com");
+    expect((await b.me()).user?.email).toBe("nc@example.edu");
     const again = await new Browser().fetch(path);
     expect(again.headers.get("location")).toBe("/login?error=expired_link");
     await b.json("/api/auth/logout", { json: {} });
@@ -61,8 +61,8 @@ describe("accounts, guest claiming and wallet", () => {
 
   it("wallet: top-up, hold the cap, settle exact cost, ledger + CSV", async () => {
     const b = new Browser();
-    const { code } = await login(b, "wallet@example.com");
-    await b.json("/api/auth/email/otp", { json: { email: "wallet@example.com", code } });
+    const { code } = await login(b, "wallet@example.edu");
+    await b.json("/api/auth/email/otp", { json: { email: "wallet@example.edu", code } });
     await b.me();
     await topup(b, 300);
     let w = await b.json<{ balanceMicros: number; ledger: { type: string }[] }>("/api/wallet");
@@ -92,8 +92,8 @@ describe("accounts, guest claiming and wallet", () => {
     expect((await guest.json(`/api/jobs/${gj.id}/start`, { json: { payment: "wallet" } })).status).toBe(401);
 
     const b = new Browser();
-    const { code } = await login(b, "poor@example.com");
-    await b.json("/api/auth/email/otp", { json: { email: "poor@example.com", code } });
+    const { code } = await login(b, "poor@example.edu");
+    await b.json("/api/auth/email/otp", { json: { email: "poor@example.edu", code } });
     await b.me();
     const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial" } });
     await uploadFile(b, job.id, "audio", "a.wav", wavBytes(1));
@@ -107,7 +107,7 @@ describe("accounts, guest claiming and wallet", () => {
 
   it("concurrent debits never overdraw", async () => {
     const id = "u_concurrentaaaaaaaaaaa";
-    await env.DB.prepare("INSERT INTO users (id, email, wallet_balance_micros, created_at, updated_at) VALUES (?, 'c@example.com', 1000000, 0, 0)").bind(id).run();
+    await env.DB.prepare("INSERT INTO users (id, email, wallet_balance_micros, created_at, updated_at) VALUES (?, 'c@example.edu', 1000000, 0, 0)").bind(id).run();
     const results = await Promise.all(Array.from({ length: 5 }, (_, i) => debit(env.DB, { userId: id, type: "debit", amountMicros: 300_000, description: `t${i}` })));
     expect(results.filter(Boolean)).toHaveLength(3);
     const u = await env.DB.prepare("SELECT wallet_balance_micros FROM users WHERE id = ?").bind(id).first<{ wallet_balance_micros: number }>();
@@ -118,8 +118,8 @@ describe("accounts, guest claiming and wallet", () => {
 
   it("failed jobs are fully refunded to the wallet and audio is deleted", async () => {
     const b = new Browser();
-    const { code } = await login(b, "refund@example.com");
-    await b.json("/api/auth/email/otp", { json: { email: "refund@example.com", code } });
+    const { code } = await login(b, "refund@example.edu");
+    await b.json("/api/auth/email/otp", { json: { email: "refund@example.edu", code } });
     await b.me();
     await topup(b, 500);
     const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial" } });
@@ -164,7 +164,7 @@ describe("Stripe webhook security", () => {
   });
 
   it("refuses to credit when the paid amount differs from our record", async () => {
-    await env.DB.prepare("INSERT INTO users (id, email, created_at, updated_at) VALUES ('u_amountmismatchaaaaaa', 'm@example.com', 0, 0)").run();
+    await env.DB.prepare("INSERT INTO users (id, email, created_at, updated_at) VALUES ('u_amountmismatchaaaaaa', 'm@example.edu', 0, 0)").run();
     await env.DB.prepare("INSERT INTO payments (id, owner_type, owner_id, kind, amount_cents, stripe_checkout_session_id, status, created_at, updated_at) VALUES ('pay_mismatch', 'user', 'u_amountmismatchaaaaaa', 'topup', 1000, 'cs_x', 'pending', 0, 0)").run();
     const raw = event("evt_mismatch", "pay_mismatch");
     const r = await post(raw, await signStripePayload(raw, secret));

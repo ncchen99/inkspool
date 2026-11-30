@@ -82,3 +82,37 @@ Add a clean, low-friction 2-option selector in Creation Studio (right beneath th
 - Now that `--chrome` (Claude in Chrome) is enabled, open **ChatGPT** in Chrome and generate a **truly adorable AND unmistakably representative** Inkspool mascot reference image (combining warm cute charm with clear Inkspool identity: audio reel/spool + editorial ink/folded page, clean readable silhouette even at favicon scale, warm cream / sumi-ink / riso vermilion palette, NO uncanny/creepy eyes or awkward O-mouth).
 - **Daily Image Budget Constraint**: Keep ChatGPT image generations to **1–2 attempts max** (craft a rock-solid, crystal-clear art-direction prompt on the first shot; see `design/mascot-chatgpt/README.md`).
 - Save the generated image(s) to `design/mascot-chatgpt/`, derive crisp multi-state assets (`idle`, `listening`, `typesetting`, `ready`, `celebrating`, `error`) + `favicon.svg` / `icon-32/192/512.png` / `apple-touch-icon.png` / `og-default.png`, and visually verify!
+
+---
+
+## 7. Email Provider Allowlist & Disposable Email Blocking (Added 2026-11-30 15:08)
+- Prevent abuse from disposable / burner email services on login & signup (`shared/emailPolicy.ts`, enforced on **both** client Login form and server `POST /api/auth/email/start` BEFORE creating any auth challenge or sending any email):
+  - **Trusted Provider Allowlist**:
+    - Major global providers: `gmail.com`, `googlemail.com`, `icloud.com`, `me.com`, `mac.com`, `outlook.com`, `hotmail.com`, `live.com`, `msn.com`, `yahoo.com`, `yahoo.com.tw`, `yahoo.co.jp`, `proton.me`, `protonmail.com`, `pm.me`, `fastmail.com`, `hey.com`, `zoho.com`, `aol.com`, `gmx.com`, `gmx.net`
+    - Regional / Taiwan providers: `pchome.com.tw`, `msa.hinet.net`, `hinet.net`, `seed.net.tw`, `kimo.com`, `naver.com`, `163.com`, `126.com`, `qq.com`
+    - Academic / institutional suffixes: `*.edu.tw`, `*.edu`, `*.ac.jp`, `*.ac.uk`, `*.gov.tw`
+    - Optional `EMAIL_ALLOWLIST_EXTRA` env var (comma-separated domains) for whitelisting custom company domains without redeploying.
+  - **Explicit Disposable Denylist** (defense in depth): `mailinator.com`, `guerrillamail.com`, `10minutemail.com`, `tempmail.com`, `temp-mail.org`, `yopmail.com`, `sharklasers.com`, `throwaway.email`, `getnada.com`, `trashmail.com`, `maildrop.cc`, `dispostable.com`, `fakeinbox.com`, `mohmal.com`, `burnermail.io`, etc.
+  - **Clear Bilingual Validation Prompt** (inline in Login UI + structured server error code):
+    - `zh-TW`: `目前僅支援常見信箱（如 Gmail、iCloud、Outlook、Yahoo、Proton 或學校 .edu 信箱），暫不支援免洗信箱`
+    - `en`: `Please use a major email provider (such as Gmail, iCloud, Outlook, Yahoo, Proton, or an .edu address). Disposable emails aren't supported`
+  - **Tests**: Add unit & integration tests confirming major providers + `.edu.tw` pass, while disposable & unlisted domains are rejected cleanly with `400` without triggering email sends.
+
+---
+
+## 8. NewebPay（藍新金流 MPG 2.0）Primary Taiwan Payment Gateway (Added 2026-11-30 15:19)
+- Stripe requires a US entity for Taiwan founders; **NewebPay（藍新金流）Personal Account** supports Taiwan domestic cards + Apple Pay + Google Pay at a flat **2.8% with zero fixed fee** (no NT\$10–16 floor penalty!).
+- **Provider Abstraction (`PAYMENT_PROVIDER=newebpay | stripe`, default `newebpay`)**:
+  - Keep existing `stripe.ts` intact for future international expansion, and implement **`worker/lib/billing/newebpay.ts`** using standard Web Crypto API (100% Cloudflare Workers compatible):
+    - **MPG 2.0 Checkout** (`NEWEBPAY_ENV=sandbox` → `https://ccore.newebpay.com/MPG/mpg_gateway`; `production` → `https://core.newebpay.com/MPG/mpg_gateway`).
+    - AES-256-CBC (PKCS7) encryption of `TradeInfo` + uppercase SHA-256 `TradeSha` (`HashKey=<HashKey>&<TradeInfo>&HashIV=<HashIV>`).
+    - Enabled methods: `CREDIT=1`, `APPLEPAY=1`, `ANDROIDPAY=1`, `TAIWANPAY=1`, optional `LINEPAY=1` (via `NEWEBPAY_ENABLE_LINEPAY`), optional `VACC=1` (standard ATM for larger top-ups); keep `CVS=0` and `BARCODE=0` disabled.
+    - **Verified & Idempotent `POST /api/webhooks/newebpay`** (`NotifyURL`): timing-safe `TradeSha` verification BEFORE decryption, strict `MerchantID` / `MerchantOrderNo` / `Status === 'SUCCESS'` / exact integer TWD `Amt` checks, idempotent ledger credit or job start.
+    - **`POST /api/billing/newebpay/return`** (`ReturnURL`): handles NewebPay POST redirect back to the SPA cleanly (`/job/:id` or `/wallet?topup=ok`).
+    - Mock-mode support (`INKSPOOL_MOCK_EXTERNAL=1`): renders a local mock NewebPay checkout page that posts a validly signed `TradeInfo` + `TradeSha` to `/api/webhooks/newebpay` so E2E tests exercise the real crypto/webhook path!
+- **TWD Pricing & Wallet UX**:
+  - Wallet top-up tiers in TWD: **NT\$100 / NT\$300 / NT\$500** (never expires, no auto-renew).
+  - Single pay-per-use minimum charge: **NT\$30** (clean, friendly messaging — no scary Stripe fixed-fee penalty).
+  - Update `.env.example`, `DEPLOY_CHECKLIST.md`, and `~/.config/inkspool/secrets.env` template with `NEWEBPAY_MERCHANT_ID`, `NEWEBPAY_HASH_KEY`, `NEWEBPAY_HASH_IV`, `NEWEBPAY_ENV=sandbox`.
+  - Note for Section 4 (Chrome API keys): Only create `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` via Chrome — skip Stripe since user is registering NewebPay directly!
+- **Tests**: Unit tests for AES-256-CBC + `TradeSha` sign/verify + tamper rejection + TWD conversion + integration tests for `NotifyURL` idempotency, amount mismatch rejection, wallet top-up, and single-job payment.

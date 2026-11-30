@@ -32,6 +32,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   /** "0" disables the Gemini manuscript stage (Claude-only generation) */
   HYBRID_WRITER?: string;
+  /** comma-separated extra sign-in email domains (e.g. a company domain) */
+  EMAIL_ALLOWLIST_EXTRA?: string;
   /** model for the manuscript stage (default GEMINI_MODEL) */
   WRITER_MODEL?: string;
   DEEPGRAM_API_KEY?: string;

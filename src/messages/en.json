@@ -509,7 +509,8 @@
       "google_failed": "Google sign-in failed. Try again or use email.",
       "google_unavailable": "Google sign-in isn’t available yet.",
       "other_browser": "Open this sign-in link in the browser that requested it. To sign in here, send a new link or type the code from the email"
-    }
+    },
+    "emailNotAllowed": "Please use a major email provider (such as Gmail, iCloud, Outlook, Yahoo, Proton, or an .edu address). Disposable emails aren't supported"
   },
   "notFound": {
     "title": "Page not found",
@@ -541,7 +542,8 @@
     "topup_required": "Not enough wallet balance for this revision. Top up and try again",
     "no_etag": "Upload finished without confirmation, try again shortly",
     "bad_response": "Unexpected upload response, please retry",
-    "part_failed": "Upload failed ({status}), please retry"
+    "part_failed": "Upload failed ({status}), please retry",
+    "email_not_allowed": "Please use a major email provider (such as Gmail, iCloud, Outlook, Yahoo, Proton, or an .edu address). Disposable emails aren't supported"
   },
   "mascot": {
     "idle": "Moku is waiting for your recording",

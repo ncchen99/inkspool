@@ -7,6 +7,7 @@ import { api, errorText } from "../lib/api";
 import { useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { hasKey, useI18n } from "../lib/i18n";
+import { checkEmailDomain } from "../../shared/emailPolicy";
 
 export function Login() {
   const { search, navigate } = useRouter();
@@ -19,6 +20,10 @@ export function Login() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(hasKey(errKey) ? t(errKey) : null);
+
+  // instant feedback; the server enforces the same policy (plus EMAIL_ALLOWLIST_EXTRA domains)
+  const policy = email.includes("@") ? checkEmailDomain(email) : null;
+  const blocked = policy != null && !policy.ok && policy.reason !== "invalid";
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
@@ -61,8 +66,13 @@ export function Login() {
         )}
         {!sent ? (
           <form className="stack login-form" onSubmit={send}>
-            <TextInput label={t("login.email")} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} data-testid="login-email" />
-            <Button type="submit" variant="primary" size="lg" icon={<IconMail size={18} />} loading={busy} data-testid="login-send">
+            <TextInput label={t("login.email")} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} data-testid="login-email" aria-invalid={blocked || undefined} aria-describedby={blocked ? "email-policy" : undefined} />
+            {blocked && (
+              <p id="email-policy" className="field-hint field-warn" role="status" data-testid="email-policy">
+                {t("login.emailNotAllowed")}
+              </p>
+            )}
+            <Button type="submit" variant="primary" size="lg" icon={<IconMail size={18} />} loading={busy} disabled={blocked} data-testid="login-send">
               {t("login.send")}
             </Button>
             {me?.features.google && (

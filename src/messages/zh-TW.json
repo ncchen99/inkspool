@@ -509,7 +509,8 @@
       "google_failed": "Google 登入失敗，請再試一次或改用電子郵件。",
       "google_unavailable": "Google 登入尚未開放。",
       "other_browser": "這個登入連結要在申請它的瀏覽器開啟。在這裡登入的話，請重新寄送，或輸入信裡的驗證碼"
-    }
+    },
+    "emailNotAllowed": "目前僅支援常見信箱（如 Gmail、iCloud、Outlook、Yahoo、Proton 或學校 .edu 信箱），暫不支援免洗信箱"
   },
   "notFound": {
     "title": "找不到這頁",
@@ -541,7 +542,8 @@
     "topup_required": "錢包餘額不夠這次修改，儲值後再試",
     "no_etag": "上傳完成但沒有收到確認碼，請稍後再試",
     "bad_response": "上傳回應格式錯誤，請重試",
-    "part_failed": "上傳失敗（{status}），請重試"
+    "part_failed": "上傳失敗（{status}），請重試",
+    "email_not_allowed": "目前僅支援常見信箱（如 Gmail、iCloud、Outlook、Yahoo、Proton 或學校 .edu 信箱），暫不支援免洗信箱"
   },
   "mascot": {
     "idle": "Moku 在等你的錄音",

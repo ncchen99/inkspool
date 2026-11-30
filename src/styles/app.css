@@ -813,3 +813,6 @@
 .quiet-chip.is-static {
   cursor: default;
 }
+.field-warn {
+  color: var(--amber-ink);
+}

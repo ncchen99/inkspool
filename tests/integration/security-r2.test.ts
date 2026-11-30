@@ -24,8 +24,8 @@ describe("security re-audit R2", () => {
   it("H1: a magic link opened in another browser neither logs it in nor claims its guest work", async () => {
     const attacker = new Browser();
     await attacker.me();
-    await attacker.json("/api/auth/email/start", { json: { email: "attacker@example.com" } });
-    const { path } = await mailFor(attacker, "attacker@example.com");
+    await attacker.json("/api/auth/email/start", { json: { email: "attacker@example.edu" } });
+    const { path } = await mailFor(attacker, "attacker@example.edu");
 
     const victim = new Browser();
     const victimGuest = (await victim.me()).guest!.id;
@@ -44,14 +44,14 @@ describe("security re-audit R2", () => {
   it("H3: parallel wrong OTP guesses are counted atomically; the right code is refused after 5", async () => {
     const b = new Browser();
     await b.me();
-    await b.json("/api/auth/email/start", { json: { email: "otp-race@example.com" } });
-    const { code } = await mailFor(b, "otp-race@example.com");
+    await b.json("/api/auth/email/start", { json: { email: "otp-race@example.edu" } });
+    const { code } = await mailFor(b, "otp-race@example.edu");
     const wrong = code === "000000" ? "111111" : "000000";
-    await Promise.all(Array.from({ length: 12 }, () => b.json("/api/auth/email/otp", { json: { email: "otp-race@example.com", code: wrong } })));
-    const row = await env.DB.prepare("SELECT attempts FROM auth_challenges WHERE email = ? ORDER BY created_at DESC LIMIT 1").bind("otp-race@example.com").first<{ attempts: number }>();
+    await Promise.all(Array.from({ length: 12 }, () => b.json("/api/auth/email/otp", { json: { email: "otp-race@example.edu", code: wrong } })));
+    const row = await env.DB.prepare("SELECT attempts FROM auth_challenges WHERE email = ? ORDER BY created_at DESC LIMIT 1").bind("otp-race@example.edu").first<{ attempts: number }>();
     expect(row!.attempts).toBe(5);
     // refused either way: the challenge is exhausted (400) and/or the per-IP limit tripped (429)
-    expect([400, 429]).toContain((await b.json("/api/auth/email/otp", { json: { email: "otp-race@example.com", code } })).status);
+    expect([400, 429]).toContain((await b.json("/api/auth/email/otp", { json: { email: "otp-race@example.edu", code } })).status);
     expect((await b.me()).user).toBeNull();
   });
 
@@ -95,5 +95,22 @@ describe("security re-audit R2", () => {
     const link = await env.DB.prepare("SELECT record_id FROM short_links WHERE slug_lower = 'race-slug-1130'").first<{ record_id: string }>();
     const winner = results[0]!.status === 200 ? ra : rc;
     expect(link!.record_id).toBe(winner);
+  });
+});
+
+describe("sign-in email policy (server)", () => {
+  it("rejects disposable and unlisted domains with 400 before creating a challenge or sending mail", async () => {
+    const b = new Browser();
+    await b.me();
+    for (const email of ["burner@mailinator.com", "someone@unlisted-company.io"]) {
+      const r = await b.json<{ error: { code: string } }>("/api/auth/email/start", { json: { email } });
+      expect(r.status).toBe(400);
+      expect(r.body.error.code).toBe("email_not_allowed");
+      const ch = await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_challenges WHERE email = ?").bind(email).first<{ n: number }>();
+      expect(ch!.n).toBe(0);
+      const mail = await env.DB.prepare("SELECT COUNT(*) AS n FROM dev_outbox WHERE to_email = ?").bind(email).first<{ n: number }>();
+      expect(mail!.n).toBe(0);
+    }
+    expect((await b.json("/api/auth/email/start", { json: { email: "student@gs.ncku.edu.tw" } })).status).toBe(200);
   });
 });

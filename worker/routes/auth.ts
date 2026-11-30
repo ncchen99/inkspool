@@ -1,3 +1,4 @@
+import { checkEmailDomain, parseExtraDomains } from "../../shared/emailPolicy";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
@@ -54,6 +55,9 @@ const EmailStart = z.object({ email: z.string().trim().toLowerCase().email().max
 
 auth.post("/api/auth/email/start", async (c) => {
   const { email, redirect } = await readJson(c, EmailStart);
+  // provider allowlist + disposable denylist, before any challenge row or email exists
+  const policy = checkEmailDomain(email, parseExtraDomains(c.env.EMAIL_ALLOWLIST_EXTRA));
+  if (!policy.ok) throw badRequest("目前僅支援常見信箱（如 Gmail、iCloud、Outlook、Yahoo、Proton 或學校 .edu 信箱），暫不支援免洗信箱", "email_not_allowed");
   const ipHash = c.get("identity").ipHash ?? "anon";
   if (!(await checkLimit(c, "auth", `ip:${ipHash}`)) || !(await checkLimit(c, "auth", `email:${await sha256Hex(email)}`))) throw tooMany("寄送太頻繁，請一分鐘後再試");
   const sender = emailSender(c.env);

@@ -166,9 +166,9 @@ describe("inline editor & AI revisions", () => {
   it("wallet users are debited exactly and owed balances settle on top-up", async () => {
     const u = new Browser();
     await u.me();
-    await u.json("/api/auth/email/start", { json: { email: "editor@example.com" } });
-    const mail = await u.json<{ mail: { body_text: string } }>("/api/dev/outbox?email=editor@example.com");
-    await u.json("/api/auth/email/otp", { json: { email: "editor@example.com", code: /驗證碼：(\d{6})/.exec(mail.body.mail.body_text)![1] } });
+    await u.json("/api/auth/email/start", { json: { email: "editor@example.edu" } });
+    const mail = await u.json<{ mail: { body_text: string } }>("/api/dev/outbox?email=editor@example.edu");
+    await u.json("/api/auth/email/otp", { json: { email: "editor@example.edu", code: /驗證碼：(\d{6})/.exec(mail.body.mail.body_text)![1] } });
     await u.me();
     const rid = await makeRecord(u);
     const userId = (await u.me()).user!.id;
