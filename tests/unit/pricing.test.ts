@@ -57,7 +57,10 @@ describe("quote", () => {
     expect(q.capMicros).toBeGreaterThanOrEqual(q.estimateMicros);
     expect(q.lines.find((l) => l.item === "tip")!.estimateMicros).toBe(100_000);
     expect(q.audioMinutes).toBe(60);
-    expect(q.claude!.maxTokens).toBe(maxTokensFor("editorial", "standard", "balanced"));
+    expect(q.claude!.maxTokens).toBe(maxTokensFor("editorial", "standard", "balanced", "crafted", 60));
+    // long recordings get more output headroom (a flat cap truncated a 68-minute podcast)
+    expect(maxTokensFor("editorial", "standard", "balanced", "crafted", 68)).toBe(maxTokensFor("editorial", "standard", "balanced") + 48 * 400);
+    expect(maxTokensFor("editorial", "standard", "balanced", "crafted", 10)).toBe(maxTokensFor("editorial", "standard", "balanced"));
     for (const l of q.lines) expect(l.capMicros).toBeGreaterThanOrEqual(l.estimateMicros);
   });
   it("never charges for an unused secondary engine", () => {

@@ -6,8 +6,11 @@
 //   bash -c 'set -a; source ~/.config/soniox/env; source ~/.config/inkspool/secrets.env; set +a; node /tmp/render-record.mjs --audio a.m4a --out benchmarks/x'
 //   … --transcript sample-transcript.json --out /tmp/sample      (skip STT)
 //   … --no-writer                                                  (Claude-only, for comparison)
+//   … --photos <dir>   event photos (*.jpg|*.png|*.webp, already resized); label = file name, or
+//                      <dir>/labels.json {"file.jpg": "說明"}
+//   … --notes "…" --terms "a,b,c"                                  (same as the Studio's 活動資訊)
 // Keys are read from the environment only and never printed. Outputs stay in --out (keep it gitignored).
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SonioxProvider } from "../worker/lib/stt/soniox";
 import { GeminiProvider } from "../worker/lib/stt/gemini";
@@ -21,7 +24,7 @@ import { assignBlockIds } from "../worker/lib/editor/blocks";
 import { WRITER_MODELS, finalize, maxTokensFor, writerTokens, type ActualUsage } from "../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../shared/types";
 import type { AudioSource, Transcript, TranscribeOptions } from "../worker/lib/stt/types";
-import type { GenerationInput } from "../worker/lib/generation/types";
+import type { GenerationImage, GenerationInput } from "../worker/lib/generation/types";
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
@@ -73,7 +76,12 @@ if (audio) {
 } else {
   const file = arg("transcript");
   if (!file) throw new Error("pass --audio <file> or --transcript <json>");
-  primary = JSON.parse(readFileSync(file, "utf8")) as Transcript;
+  // either a bare Transcript or a previous run's transcript.json ({ primary, secondary })
+  const t = JSON.parse(readFileSync(file, "utf8")) as Transcript | { primary: Transcript; secondary: Transcript | null };
+  if ("primary" in t) {
+    primary = t.primary;
+    secondary = t.secondary;
+  } else primary = t;
 }
 log(`primary: ${(primary.durationMs / 60000).toFixed(1)} min, ${primary.segments.length} turns`);
 writeFileSync(path.join(out, "transcript.json"), JSON.stringify({ primary, secondary }, null, 1));
@@ -82,19 +90,40 @@ const report = reconcile(primary, secondary, { terms: [], speakerNames: names })
 writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 1));
 log(`cross-check: agreement ${report.agreement != null ? (report.agreement * 100).toFixed(1) + "%" : "n/a"}, high ${report.counts.high}`);
 
-const options: JobOptions = { ...DEFAULT_JOB_OPTIONS, craftLevel: craft };
+const options: JobOptions = { ...DEFAULT_JOB_OPTIONS, craftLevel: craft, ...(arg("language") ? { language: arg("language") as JobOptions["language"] } : {}) };
+const images: GenerationImage[] = [];
+const assets: Record<string, string> = {};
+const photoDir = arg("photos");
+if (photoDir) {
+  let labels: Record<string, string> = {};
+  try {
+    labels = JSON.parse(readFileSync(path.join(photoDir, "labels.json"), "utf8")) as Record<string, string>;
+  } catch {
+    /* optional */
+  }
+  const files = readdirSync(photoDir).filter((f) => /\.(jpe?g|png|webp)$/i.test(f)).sort();
+  files.forEach((f, i) => {
+    const ext = path.extname(f).toLowerCase();
+    const mime = (ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg") as GenerationImage["mime"];
+    const base64 = readFileSync(path.join(photoDir, f)).toString("base64");
+    const id = `photo${i + 1}`;
+    images.push({ id, kind: "photo", label: labels[f] ?? f, mime, base64 });
+    assets[id] = `data:${mime};base64,${base64}`;
+  });
+  log(`photos: ${images.length}`);
+}
 const input: GenerationInput = {
   mode: "editorial",
   options,
-  context: { title, speakers: "", terms: "", notes: "", eventDate: arg("date") },
+  context: { title, speakers: "", terms: arg("terms") ?? "", notes: arg("notes") ?? "", eventDate: arg("date") },
   primary,
   secondary,
   report,
   speakerNames: names,
   slidesText: null,
-  images: [],
+  images,
   model: process.env.CLAUDE_MODEL || "claude-opus-5-5",
-  maxTokens: maxTokensFor("editorial", options.depth, options.chartDensity, craft),
+  maxTokens: maxTokensFor("editorial", options.depth, options.chartDensity, craft, primary.durationMs / 60_000),
 };
 
 const actual: ActualUsage = { sonioxDurationsMs: [primary.durationMs], hosted: false };
@@ -115,7 +144,7 @@ writeFileSync(path.join(out, "raw.json"), JSON.stringify({ meta: gen.meta, style
 let article = sanitizeHtml(gen.article);
 if (options.attachTranscript && !args.includes("--no-transcript")) article = appendToArticle(article, transcriptDetails(primary.segments, names, report, "zh-Hant"));
 article = assignBlockIds(article);
-const html = buildStandaloneHtml({ title: gen.meta.title, description: gen.meta.ogDescription || gen.meta.summary, lang: "zh-Hant", articleHtml: article, extraCss: gen.style, assets: {}, publishedDate: input.context.eventDate ?? null });
+const html = buildStandaloneHtml({ title: gen.meta.title, description: gen.meta.ogDescription || gen.meta.summary, lang: "zh-Hant", articleHtml: article, extraCss: gen.style, assets, publishedDate: input.context.eventDate ?? null });
 writeFileSync(path.join(out, "record.html"), html);
 const receipt = finalize(actual, 50_000_000);
 writeFileSync(path.join(out, "cost.json"), JSON.stringify({ meta: gen.meta, receipt }, null, 1));

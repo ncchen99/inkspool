@@ -545,7 +545,7 @@ async function generateRecord(
     slidesText: a.options.useSlides ? a.assets.slidesMarkdown : null,
     images,
     model: cfg.claudeModel,
-    maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity, a.options.craftLevel ?? "crafted"),
+    maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity, a.options.craftLevel ?? "crafted", a.primary.durationMs / 60_000),
   };
   // Stage 1 (hybrid): Gemini writes the manuscript. Any failure falls back to Claude-only; a failed
   // writer call is never billed.

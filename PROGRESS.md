@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 10 complete (A/B benchmark + fixes)
-- **Overall Status**: Phase 1–10 complete; live at https://inkspool.app
+- **Current Phase**: Phase 11 complete (genre/tone-adaptive records + Naval podcast demo)
+- **Overall Status**: Phase 1–11 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -114,6 +114,12 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 11 deliverables (done) — `docs/PHASE11_PUBLIC_PODCAST_DEMO_SPEC.md`
+- `worker/lib/generation/genre.ts`: `guessGenre` prior (title/notes, vocabulary, speaker balance) for meeting / podcast / lecture / book club; `GENRE_GUIDE` per-genre structures (podcasts get 核心主張／關鍵觀念／值得帶走的問題, 名詞與觀念, 延伸思考, no 進度/待辦); `ART_DIRECTION` per-record CSS-variable overrides from tone + photo palette (dark mode, 4.5:1). Wired into the Gemini writer, the Claude designer and Claude-only; meta `genre`. `tests/unit/genre.test.ts`
+- **Bug** found by the demo: Claude's output cap was flat (56k) and truncated a 68-minute podcast → `maxTokensFor(..., minutes)` adds 400 tokens per minute beyond 20 (quote cap follows)
+- `scripts/render-record.ts`: `--photos <dir>` (+ labels.json), `--notes`, `--terms`, `--language`, and reuses a previous run's `{primary, secondary}` transcript
+- Naval Podcast demo (public YouTube episode, 67.9 min, 8 video stills): Soniox + Gemini agreement 93.3% (6 high), detected `podcast`, US$1.92 for the successful run (+ US$1.37 for the truncated first attempt), outputs in gitignored `benchmarks/2026-12-01-naval-demo/`; raw media only in `/tmp/inkspool-naval-demo/`
+
 ## Phase 10 deliverables (done) — see `docs/AB_BENCHMARK_REPORT.md`
 Same real recording through the local skill (A) and the live pipeline (B, then B2/B3/B4), outputs and side-by-side 1440/375 screenshots in gitignored `benchmarks/2026-11-30/`. Rubric: prose 2 → 4, structure 3 → 4, honesty 2 → 5 after fixes; visuals already ahead of the baseline. Shipped:
 - **Bug**: Gemini secondary STT sent `thinkingBudget: 0`, which Gemini 3.x rejects (400), so every live job ran Soniox-only → `thinkingOff(model)`
@@ -201,6 +207,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-01 21:20`: Phase 11 complete — genre/tone-adaptive prompts, long-audio output cap, Naval podcast demo.
 - `2026-12-01 04:50`: Phase 9B §5 mobile polish shipped.
 - `2026-12-01 00:40`: Phase 10 complete — A/B benchmark, Gemini STT fix, writer/design prompt improvements.
 - `2026-11-30 23:59`: Phase 9B complete — pay-after-preview, UI refinements, sample record, copy diet; migration 0005.

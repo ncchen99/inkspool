@@ -207,15 +207,22 @@ export const CRAFT_FACTOR: Record<CraftLevel, { estimate: number; max: number }>
   crafted: { estimate: 1, max: 1 },
 };
 
-export function maxTokensFor(mode: Mode, depth: Depth, chart: ChartDensity, craft: CraftLevel = "crafted"): number {
+/**
+ * Output headroom per audio minute beyond the first 20. A flat 56k cap truncated a 68-minute podcast
+ * (Phase 11): adaptive thinking and a longer record both grow with the source.
+ */
+export const LONG_AUDIO_TOKENS_PER_MIN = 400;
+
+export function maxTokensFor(mode: Mode, depth: Depth, chart: ChartDensity, craft: CraftLevel = "crafted", minutes = 0): number {
   if (mode === "transcript") return TRANSCRIPT_MODE_BUDGET.max;
-  return Math.min(MAX_OUTPUT_TOKENS, Math.round((GENERATION_BUDGET[mode][depth].max + CHART_EXTRA[chart].max) * CRAFT_FACTOR[craft].max));
+  const base = (GENERATION_BUDGET[mode][depth].max + CHART_EXTRA[chart].max) * CRAFT_FACTOR[craft].max;
+  return Math.min(MAX_OUTPUT_TOKENS, Math.round(base + Math.max(0, minutes - 20) * LONG_AUDIO_TOKENS_PER_MIN));
 }
 
 export function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity, minutes: number, craft: CraftLevel = "crafted"): number {
   if (mode === "transcript") return TRANSCRIPT_MODE_BUDGET.estimate;
   const base = (GENERATION_BUDGET[mode][depth].estimate + CHART_EXTRA[chart].estimate) * CRAFT_FACTOR[craft].estimate;
-  return Math.min(Math.round(base + minutes * 40), maxTokensFor(mode, depth, chart, craft));
+  return Math.min(Math.round(base + minutes * 40), maxTokensFor(mode, depth, chart, craft, minutes));
 }
 
 /** Stage-1 manuscript (Gemini) size: the prose of the record, without markup. Includes a small thinking budget. */
@@ -345,7 +352,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     const inTok = estimateClaudeInputTokens(input, minutes, writer?.outputEstimate);
     const inCapTok = writer ? estimateClaudeInputTokens(input, minutes, writer.maxTokens) : inTok;
     const outEst = outputEstimateFor(input.mode, input.depth, input.chartDensity, minutes, craft);
-    const maxTok = maxTokensFor(input.mode, input.depth, input.chartDensity, craft);
+    const maxTok = maxTokensFor(input.mode, input.depth, input.chartDensity, craft, minutes);
     const est = Math.round(inTok * r.input + outEst * r.output);
     const cap = Math.round(inCapTok * INPUT_ESTIMATE.capFactor * r.input + maxTok * r.output);
     claude = { model, inputTokens: inTok, outputEstimate: outEst, maxTokens: maxTok };
