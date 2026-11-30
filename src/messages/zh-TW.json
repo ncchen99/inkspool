@@ -45,7 +45,7 @@
   },
   "hero": {
     "title": "把錄音與簡報，壓成值得分享的紀錄",
-    "sub": "丟進錄音，選個版型，幾分鐘後拿到排好版的網頁。用多少付多少，原始音檔轉完就刪。",
+    "sub": "錄音丟進來，幾分鐘拿到排好版的網頁紀錄",
     "storyAria": "流程示意：錄音和簡報進來，墨軸整理排版，產出可分享的網頁紀錄",
     "storyIn": "錄音・簡報・照片",
     "storyWork": "轉錄、比對、排版",
@@ -54,14 +54,13 @@
     "storyDecision": "決定",
     "storyCheck": "需確認",
     "storyOffline": "離線 HTML",
-    "replay": "再播一次",
     "sample": "看成品範例"
   },
   "drop": {
-    "title": "把錄音拖進來",
+    "title": "放進錄音與簡報",
     "titleMore": "再加錄音、簡報或照片",
     "titleDragging": "放開就好",
-    "hint": "錄音、簡報（PDF、PPTX）、照片都可以，一次放多個",
+    "hint": "錄音 · PDF · PPTX · 照片",
     "choose": "選擇檔案"
   },
   "studio": {

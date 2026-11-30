@@ -45,7 +45,7 @@
   },
   "hero": {
     "title": "Turn recordings and slides into records worth sharing",
-    "sub": "Drop in a recording, pick a layout, and get a typeset web page in minutes. Pay per use. Audio is deleted right after transcription.",
+    "sub": "Drop in a recording, get a typeset web page in minutes.",
     "storyAria": "How it works: a recording and slides go in, Inkspool transcribes and typesets them, a shareable web record comes out",
     "storyIn": "Audio · slides · photos",
     "storyWork": "Transcribe, cross-check, typeset",
@@ -54,14 +54,13 @@
     "storyDecision": "Decided",
     "storyCheck": "Check",
     "storyOffline": "Offline",
-    "replay": "Play again",
     "sample": "See a sample record"
   },
   "drop": {
-    "title": "Drop a recording here",
+    "title": "Add recordings and slides",
     "titleMore": "Add more audio, slides or photos",
     "titleDragging": "Let go",
-    "hint": "Recordings, slides (PDF, PPTX) and photos, as many as you like",
+    "hint": "Audio · PDF · PPTX · Photos",
     "choose": "Choose files"
   },
   "studio": {

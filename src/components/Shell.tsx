@@ -82,7 +82,7 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
         {t("nav.skip")}
       </a>
       <header className="topbar">
-        <Link to="/" className="brand" aria-label={t("nav.home")}>
+        <Link to="/" className="brand" aria-label="Inkspool">
           <Wordmark />
         </Link>
         <nav className="topnav" aria-label={t("nav.main")}>

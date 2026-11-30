@@ -644,10 +644,6 @@
   margin-left: calc(-1 * var(--s-3));
   color: var(--rule-strong);
 }
-.hero-replay {
-  justify-self: end;
-  font-size: 0.82rem;
-}
 @media (prefers-reduced-motion: reduce) {
   .hero-story * {
     animation: none !important;
@@ -1813,4 +1809,13 @@
 }
 .sample-link:hover {
   border-bottom-color: var(--vermilion-ink);
+}
+
+/* Phase 9B §5: phone hero — trust checks as a balanced 2×2 grid */
+@media (max-width: 640px) {
+  .trust-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s-2) var(--s-3);
+  }
 }

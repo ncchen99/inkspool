@@ -4,8 +4,11 @@ import { useI18n } from "../lib/i18n";
 /**
  * Hero story (docs/DESIGN_OVERHAUL_NOTES.md §5): recordings, slides and photos land, spool through
  * the reel, and print as a shareable page. One SVG, CSS keyframes, plays once when half in view and
- * fonts are ready. Reduced motion shows the final frame as a static triptych.
+ * fonts are ready, then loops gently: the finished page rests for a few seconds before the next run.
+ * Reduced motion shows the final frame as a static triptych.
  */
+const LOOP_PAUSE_MS = 4_500;
+
 export function HeroStory() {
   const { t, locale } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
@@ -36,6 +39,24 @@ export function HeroStory() {
       io.disconnect();
     };
   }, [reduced, phase]);
+
+  // calm loop: hold the finished page, then replay (only while the tab is visible)
+  useEffect(() => {
+    if (reduced || phase !== "done") return;
+    const replay = () => {
+      setRun((n) => n + 1);
+      setPhase("playing");
+    };
+    const onVisible = () => document.visibilityState === "visible" && replay();
+    const id = window.setTimeout(() => {
+      if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", onVisible, { once: true });
+      else replay();
+    }, LOOP_PAUSE_MS);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [reduced, phase, run]);
 
   const bars = [10, 18, 26, 14, 30, 22, 12, 28, 20, 16, 24, 10];
   const lang = locale === "zh-TW" ? "zh-Hant" : "en";
@@ -126,18 +147,6 @@ export function HeroStory() {
         <li>{t("hero.storyWork")}</li>
         <li>{t("hero.storyOut")}</li>
       </ol>
-      {!reduced && phase === "done" && (
-        <button
-          type="button"
-          className="link-btn hero-replay"
-          onClick={() => {
-            setRun((n) => n + 1);
-            setPhase("playing");
-          }}
-        >
-          {t("hero.replay")}
-        </button>
-      )}
     </div>
   );
 }

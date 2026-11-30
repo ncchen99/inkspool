@@ -734,14 +734,6 @@
     padding: 0 6px;
     white-space: nowrap;
   }
-  /* mobile wordmark: mark + one name, 墨軸 in Chinese, Inkspool in English */
-  :root:lang(zh-Hant) .wordmark-latin {
-    display: none;
-  }
-  :root:lang(zh-Hant) .wordmark-cjk {
-    display: inline;
-    font-size: 1.25rem;
-  }
 }
 @media (max-width: 420px) {
   /* the wordmark already links home */
@@ -750,12 +742,6 @@
   }
   .topbar {
     gap: var(--s-3);
-  }
-}
-@media (max-width: 420px) {
-  /* English on small phones: the mark alone carries the brand */
-  .wordmark-latin {
-    display: none;
   }
 }
 
@@ -877,5 +863,13 @@
 @media (prefers-reduced-motion: reduce) {
   .ai-fab {
     transition: none;
+  }
+}
+
+/* Phase 9B §5: on phones the Moku mark alone is the brand (link keeps aria-label="Inkspool") */
+@media (max-width: 640px) {
+  .wordmark-latin,
+  .wordmark-cjk {
+    display: none;
   }
 }

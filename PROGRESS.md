@@ -130,6 +130,7 @@ Same real recording through the local skill (A) and the live pipeline (B, then B
 | 3 Generate, then pay | `migrations/0005_record_paywall.sql` (`records.payment_status`, `jobs.preview`); `worker/lib/records/paywall.ts`: eligibility (≤30 min audio, not BYOAI, no other unpaid record, 1 preview per IP per 24 h via `rate_limits`), `paywallMiddleware` (402 `PAYMENT_REQUIRED` for owners on download/pack/prompt/report/transcript/host/editor/content/checkpoint/assets/revisions/chat/republish/edit/print; non-owners still 404), `/r/:id/view` serves the first ~35% cut at a block boundary + frosted fade + copy/print/context-menu deterrents. Unlock via wallet (atomic debit + flip, idempotent) or checkout/NewebPay (`?unlocked=1`); overpayment credited back. Auto-host skipped for unpaid records; export.zip skips them. Studio defaults to 先整理預覽 when eligible; Record shows a 預覽 chip and the unlock bar. Tests: `tests/integration/paywall.test.ts` (5), NewebPay unlock, `tests/e2e/preview.spec.ts` |
 | 4 Landing + copy | `public/sample/index.html` is a real two-stage render of a fictional book-club transcript (`scripts/sample/book-club-transcript.json`, `scripts/render-record.ts`), served under the user-HTML sandbox CSP; 「看成品範例 →」 link under the drop zone. Cost card: one `約 NT$X` + small `上限 NT$Y`, line items folded into 明細; payment badges (Apple Pay · Google Pay · 信用卡 · 藍新) replace the long paragraph; one-line trust footer; helper texts cut to ≤18 characters |
 | Fixes found on the way | Sanitizer kept dropping the `/` of self-closing SVG tags, so `<rect …/>` swallowed its siblings and charts rendered empty (fixed + regression test). `gemini-2.5-flash` is closed to new projects: STT now uses `gemini-3.5-flash-lite`; the writer tries `gemini-3.8-flash` then falls back to `gemini-3.5-flash-lite` on 404/429/5xx/timeout, each priced per model (`GEMINI_RATES`) |
+| 5 Mobile polish | Phones (≤ 640 px) show only the Moku mark (link `aria-label="Inkspool"`); hero story loops on its own with a 4.5 s rest on the finished page (resumes when the tab is visible again, static under reduced motion), replay button removed; trust checks in a 2×2 grid on phones; one-line hero subtitle; dropzone 「放進錄音與簡報」 / 「錄音 · PDF · PPTX · 照片」 (en: "Add recordings and slides" / "Audio · PDF · PPTX · Photos") |
 | Ops | Email Routing verified (`support@`, `billing@` → owner, enabled). Screenshots refreshed (+ `record-preview-zh`), NewebPay store images re-exported |
 
 ## Phase 9 progress (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
@@ -200,6 +201,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-01 04:50`: Phase 9B §5 mobile polish shipped.
 - `2026-12-01 00:40`: Phase 10 complete — A/B benchmark, Gemini STT fix, writer/design prompt improvements.
 - `2026-11-30 23:59`: Phase 9B complete — pay-after-preview, UI refinements, sample record, copy diet; migration 0005.
 - `2026-11-30 00:10`: Phase 6 complete — inkspool-* D1/R2/KV provisioned and migrated, dry-run deploy verified, README + DEPLOY_CHECKLIST + deploy script.
