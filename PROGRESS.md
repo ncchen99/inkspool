@@ -122,7 +122,7 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | 5 Pricing copy | ✅ | US$0.10 line renamed 「雜支」 / "Misc. overhead"; landing/FAQ no longer explain it |
 | 7 Email allowlist | ✅ | `shared/emailPolicy.ts` (global + Taiwan providers, .edu/.edu.tw/.ac.jp/.ac.uk/.gov.tw, disposable denylist, `EMAIL_ALLOWLIST_EXTRA`); enforced in `/api/auth/email/start` before any challenge/email (400 `email_not_allowed`) and instantly in the Login form |
 | 8 NewebPay | ✅ (code) | `worker/lib/billing/newebpay.ts` (Web Crypto AES-256-CBC with NewebPay's 32-byte padding, uppercase SHA-256 TradeSha; tested byte-for-byte against OpenSSL), `worker/routes/newebpay.ts` (checkout page that auto-posts the MPG form, verified idempotent NotifyURL, ReturnURL, signed local mock gateway), migration `0004_newebpay.sql`, TWD pricing (cap rounded up, NT$30 minimum, top-ups NT$100/300/500), overpayment and failed jobs credited to the wallet (guests on sign-in), `PAYMENT_PROVIDER` switch (Stripe kept). Unit + `integration-newebpay` project + E2E on NewebPay. Live keys pending the user's NewebPay store approval |
-| 6 Mascot via ChatGPT | ⏳ | |
+| 6 Mascot via ChatGPT | ✅ | One ChatGPT generation (Claude in Chrome) → `design/mascot-chatgpt/chatgpt-sheet-v1.png`; Moku v3 SVG redrawn from it (standing bear/tapir, face patch with dip, warm smiles, side-tail scarf, props per state); favicon, icons 32/192/512, apple-touch, OG card regenerated and visually checked |
 | 4 Live keys + deploy | ⏳ | |
 
 Also fixed while testing: the studio quote now refreshes after PDF page images finish uploading.

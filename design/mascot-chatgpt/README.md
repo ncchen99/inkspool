@@ -1,25 +1,28 @@
-# Moku v2: mascot redesign notes
+# Moku v3: mascot from a ChatGPT reference
 
-## What happened to the ChatGPT step
+## The ChatGPT reference (Phase 9 §6)
 
-Phase 7 §2 asked for the mascot concept to be generated with ChatGPT through Claude in Chrome. The
-session that ran Phase 7 had **no browser-control tools** (no Claude in Chrome or computer use), so it
-could not open ChatGPT. Rather than skip the redesign, Moku v2 was drawn by hand as code, following the
-spec in `docs/DESIGN_OVERHAUL_NOTES.md` §4. No ChatGPT output exists in this folder.
+On 2026-11-30 the reference sheet `chatgpt-sheet-v1.png` (1536 × 1024) was generated in ChatGPT
+through Claude in Chrome. **One image generation**, within the 1–2 budget. The prompt asked for one
+3 × 2 character sheet in flat riso style, using the Inkspool palette (sumi #2A2622, cream #FAF7F2,
+vermilion #D94B2B, with cobalt and sage accents) and the six product states. It explicitly ruled out an
+open O-shaped mouth, creepy eyes and text. The result was cute and on-brief on the first try, so no
+second generation was used.
 
-To run the ChatGPT pass later, paste the prompt below into ChatGPT (image generation), save the
-reference images here as `concept-*.png`, then adjust `src/components/mascot/Moku.tsx` to match. The
-React component stays the single source of truth for every exported asset.
+`src/components/mascot/Moku.tsx` redraws that reference as flat SVG. Every exported asset still comes
+from the component:
 
-> A cute mascot for a Taiwanese note-taking app, flat riso-print style, no outlines. A round soft
-> bean-shaped creature in warm sumi black (#2A2622) with small round ears (pink-cream inner), a big
-> cream face patch like a Malayan tapir's saddle, two small solid black dot eyes set low and wide with
-> a white catch-light, a short rounded nub snout, soft vermilion blush, a vermilion (#D94B2B) scarf
-> with one short wavy tail, and tiny nub arms holding a cream cassette tape with two black dots.
-> A slight cobalt (#2554C7) misregistration offset behind the silhouette. Cream paper background
-> (#FAF7F2). Six poses on one sheet: idle, listening with headphones and happy closed eyes,
-> typesetting with a brass composing stick, ready holding up a printed sheet with a green check stamp,
-> celebrating with both arms up and confetti dots, error with a spilled loop of tape and worried brows.
+| From the reference | In the SVG |
+|---|---|
+| Standing little sumi-black bear/tapir with grey feet | Separate head and body shapes, grey oval feet |
+| Round ears with pink inner | Ears r 13, inner #F2B8A8 |
+| Wide cream face patch with a soft dip at the top | `FACE` path with a centre notch |
+| Dot eyes with catch-light, button nose, small warm smile | Same, plus a mouth per state (never an O) |
+| Vermilion scarf with a side tail | Scarf band and right tail |
+| Props: cassette, headphones + amber sparks, composing stick, printed page with green check, confetti, film reel with spilled tape | One prop group per state |
+
+Earlier versions: v2 and v2.1 were hand-drawn (when Chrome tools weren't available). v2.1 fixed v2's
+snout, which read as an O mouth.
 
 ## The drawing
 

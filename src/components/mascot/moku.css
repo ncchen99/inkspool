@@ -6,14 +6,6 @@
   transform-box: fill-box;
   transform-origin: center;
 }
-.moku-misreg {
-  opacity: 0.5;
-  mix-blend-mode: multiply;
-}
-:root[data-theme="dark"] .moku-misreg {
-  mix-blend-mode: screen;
-  opacity: 0.35;
-}
 .moku-figure {
   transform-box: view-box;
   transform-origin: 80px 140px;
@@ -28,13 +20,13 @@
 .moku[data-state="listening"] .moku-spin {
   animation: moku-spin 1.6s linear infinite;
 }
-.moku[data-state="listening"] .moku-sound circle {
+.moku[data-state="listening"] .moku-sound > * {
   animation: moku-bob 1.2s var(--ease-in-out) infinite;
 }
-.moku[data-state="listening"] .moku-sound circle:nth-child(2) {
+.moku[data-state="listening"] .moku-sound > :nth-child(2) {
   animation-delay: 0.15s;
 }
-.moku[data-state="listening"] .moku-sound circle:nth-child(3) {
+.moku[data-state="listening"] .moku-sound > :nth-child(3) {
   animation-delay: 0.3s;
 }
 
