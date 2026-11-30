@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 7 in progress (see "Phase 7 progress" below)
-- **Overall Status**: Phase 1–6 complete; Phase 7 §1–5 (redesign, mascot v2, copy, bilingual i18n, PM audit) done
+- **Current Phase**: Phase 7 complete. Waiting on the user for Anthropic, Gemini and Stripe keys
+- **Overall Status**: Phase 1–6 complete; Phase 1–7 complete; live at https://inkspool.app (payments and Claude off until keys are added)
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -15,7 +15,7 @@
 - [x] **Phase 4.6**: Client-Side Audio Enhancement & Noise Reduction (`docs/AUDIO_ENHANCEMENT_SPEC.md` — loudness normalization, high-pass hum removal, speech presence EQ, adaptive noise floor suppression, audio health badge, toggle in 更多選項, unit tests)
 - [x] **Phase 5**: Security Audit & Full Test Suite (Vitest Unit + Integration + Playwright E2E + Real Audio E2E with `/Users/ncchen/Downloads/10月16日 下午1-25.m4a` + Typecheck + Build)
 - [x] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
-- [ ] **Phase 7**: Brand & UX Overhaul (Design Review Subagent + web references, Cute Mascot via ChatGPT in Chrome, `zh-tw-writing` copy tightening + SVG storytelling + hero animation, zero periods on headings, full `zh-TW`/`en` bilingual i18n, PM real PDF/PPTX/feature audit in `docs/PM_AUDIT_REPORT.md`) + `inkspool.app` Domain, Email Service, API Keys & Live Deploy (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
+- [x] **Phase 7**: Brand & UX Overhaul (Design Review Subagent + web references, Cute Mascot via ChatGPT in Chrome, `zh-tw-writing` copy tightening + SVG storytelling + hero animation, zero periods on headings, full `zh-TW`/`en` bilingual i18n, PM real PDF/PPTX/feature audit in `docs/PM_AUDIT_REPORT.md`) + `inkspool.app` Domain, Email Service, API Keys & Live Deploy (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
 
 ## Phase 1 deliverables (done)
 | File | What |
@@ -119,7 +119,7 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | 4 Bilingual i18n | ✅ | `src/messages/{zh-TW,en}.json`, `useI18n()/t()`, 繁中/EN switch in the header, persisted in `localStorage`, default from `navigator.language`; server error codes translated via `errors.*`; audio-health and upload problems return keys. `tests/unit/i18n.test.ts`: key parity, placeholders, **zero trailing 。/. on headings**, zh house style, zero Han characters in UI source, every `t()` key exists. `tests/e2e/i18n.spec.ts`: EN default, switch, persistence, 375 px EN overflow |
 | 5 PM audit | ✅ | `docs/PM_AUDIT_REPORT.md`. Real fixtures (3-page CJK PDF with image, 4-slide PPTX with notes + picture, JPEG photos; generators in `scripts/make-fixtures.mjs`, `scripts/make-pptx.py`). `tests/unit/real-fixtures.test.ts` + `tests/e2e/pm-audit.spec.ts` cover PDF/PPTX/photos → record, offline HTML, print, BYOAI ZIP, no PPTX export. Fixed: PDF Kangxi-radical text (「⽉」→「月」), mock records now show slides/notes/all images, English job failure messages |
 | 6 Domain, email, keys, deploy | ✅ live, ⚠️ keys | **https://inkspool.app is live** (custom domain route, Let's Encrypt, `mock:false`, security headers verified, live UI checked in zh/en). Email Service on `inkspool.app` with `send_email` → `EMAIL`, `EMAIL_FROM="Inkspool <noreply@inkspool.app>"`; a live sign-in send returned 200. Secrets set: `SESSION_SECRET`, `SONIOX_API_KEY`. **Not created:** Anthropic, Gemini and Stripe keys (no Claude in Chrome tools in this session). Payments and Claude are off in production with a visible notice. `~/.config/inkspool/secrets.env` (chmod 600) is ready and `scripts/deploy.sh` reads it. Steps are in `DEPLOY_CHECKLIST.md` |
-| 7 GitHub + README | ⏳ | |
+| 7 GitHub + README | ✅ | History scan: no API keys, tokens, `.env`/`.dev.vars`, or audio files in any commit; the real Soniox key was compared against every commit and tracked file (never printed): absent. Only fake strings in the redaction unit test. 9 WebP screenshots in `docs/screenshots/` (540 KB, `scripts/readme-shots.mjs`). New README: mascot, Shields.io badges, screenshot grid, Mermaid workflow, local setup, tests, deploy. Public repo **github.com/ncchen99/inkspool** with description, homepage and topics; `main` pushed |
 
 Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint · build. Screenshots reviewed at 1440 and 375 px, light and dark, zh-TW and en.
 

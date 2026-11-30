@@ -1,0 +1,77 @@
+// Captures the README screenshots into docs/screenshots/ against a mock-mode dev server.
+// Usage: INKSPOOL_MOCK_EXTERNAL=1 npx vite dev --port 5173 &  node scripts/readme-shots.mjs
+// Then convert to WebP for the repo: uv run --with pillow python (1600 px wide, quality 82).
+import { chromium } from "@playwright/test";
+import { mkdirSync, readFileSync } from "node:fs";
+
+const base = process.env.BASE ?? "http://localhost:5173";
+const out = "docs/screenshots";
+const FX = "tests/fixtures/pm";
+mkdirSync(out, { recursive: true });
+
+function wav(seconds = 4, rate = 16000) {
+  const n = seconds * rate * 2;
+  const b = Buffer.alloc(44 + n);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n, 4); b.write("WAVE", 8); b.write("fmt ", 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n, 40);
+  for (let i = 0; i < n / 2; i++) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * i) / rate) * 900 + (Math.random() - 0.5) * 60), 44 + i * 2);
+  return { name: "book-club.wav", mimeType: "audio/wav", buffer: b };
+}
+
+const browser = await chromium.launch();
+const shoot = async (p, name, opts = {}) => {
+  await p.waitForTimeout(opts.wait ?? 600);
+  await p.screenshot({ path: `${out}/${name}.png`, ...opts.shot });
+  console.log("✓", name);
+};
+
+// desktop, zh-TW: home → workspace → job → record → editor + AI drawer → library
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  await p.goto(base + "/");
+  await shoot(p, "home-zh", { wait: 3800 });
+  await p.setInputFiles('[data-testid="file-input"]', [wav(), ...[["book-club-deck.pdf", "application/pdf"], ["book-club-notes.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"], ["photo-1.jpg", "image/jpeg"]].map(([name, mimeType]) => ({ name, mimeType, buffer: readFileSync(`${FX}/${name}`) }))]);
+  await p.locator(".file-row.is-done").nth(3).waitFor({ timeout: 90_000 });
+  await p.getByText("已附上 3 頁").waitFor({ timeout: 60_000 });
+  await shoot(p, "studio-zh", { wait: 1200 });
+  await p.getByTestId("start-job").click();
+  await p.waitForURL(/dev\/checkout/);
+  await p.getByTestId("mock-pay").click();
+  await p.getByTestId("open-record").waitFor({ timeout: 90_000 });
+  await shoot(p, "job-zh", { wait: 1200 });
+  await p.getByTestId("open-record").click();
+  await p.waitForSelector('[data-testid="record-frame"]');
+  await shoot(p, "record-zh", { wait: 1800 });
+  await p.getByTestId("mode-edit").click();
+  await p.getByTestId("ai-toggle").click();
+  await shoot(p, "editor-ai-zh", { wait: 1800 });
+  await p.goto(base + "/library");
+  await shoot(p, "library-zh", { wait: 1200 });
+  await ctx.close();
+}
+
+// desktop, English + dark
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US", deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  await p.goto(base + "/");
+  await shoot(p, "home-en", { wait: 3800 });
+  await ctx.close();
+  const dark = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", colorScheme: "dark", deviceScaleFactor: 2 });
+  const d = await dark.newPage();
+  await d.goto(base + "/");
+  await shoot(d, "home-dark", { wait: 3800 });
+  await dark.close();
+}
+
+// mobile, zh-TW
+{
+  const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, locale: "zh-TW", deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+  const p = await ctx.newPage();
+  await p.goto(base + "/");
+  await shoot(p, "mobile-home-zh", { wait: 2000 });
+  await ctx.close();
+}
+await browser.close();
