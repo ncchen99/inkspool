@@ -17,10 +17,11 @@
   <img alt="Claude" src="https://img.shields.io/badge/Claude-Opus%205.5-171614?style=flat-square">
   <img alt="Soniox" src="https://img.shields.io/badge/STT-Soniox%20%2B%20Gemini-2554C7?style=flat-square">
   <br>
-  <img alt="Vitest" src="https://img.shields.io/badge/Vitest-155%20passing-2E7D5B?style=flat-square&logo=vitest&logoColor=white">
+  <img alt="Vitest" src="https://img.shields.io/badge/Vitest-196%20passing-2E7D5B?style=flat-square&logo=vitest&logoColor=white">
   <img alt="Playwright" src="https://img.shields.io/badge/Playwright-11%20E2E%20passing-2E7D5B?style=flat-square&logo=playwright&logoColor=white">
   <img alt="i18n" src="https://img.shields.io/badge/i18n-%E7%B9%81%E4%B8%AD%20%7C%20EN-B23A1E?style=flat-square">
   <img alt="Pay as you go" src="https://img.shields.io/badge/pricing-pay%20as%20you%20go-C47A1E?style=flat-square">
+  <img alt="NewebPay" src="https://img.shields.io/badge/payments-%E8%97%8D%E6%96%B0%E9%87%91%E6%B5%81%20NT%24-2554C7?style=flat-square">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-171614?style=flat-square"></a>
 </p>
 
@@ -30,12 +31,13 @@
 
 Drop in a one-to-four-hour recording, with slides and photos if you have them, and pick a layout.
 Inkspool cleans up the audio in your browser, transcribes it twice with two different engines,
-flags every place they disagree, and has Claude typeset a self-contained HTML record that opens
-offline forever. Edit it like a document, ask AI to revise one paragraph, and share it with a short
+flags every place they disagree. Gemini then writes the record in clear, natural prose, and Claude
+designs it into a self-contained HTML page that opens offline forever. Edit it like a document, ask AI to revise one paragraph, and share it with a short
 link.
 
-You pay the itemised pass-through cost plus US$0.10 per record. You see the maximum before you
-start, and the original audio is deleted right after transcription.
+You pay the itemised pass-through cost plus a small flat 雜支 (misc. overhead) line, in New Taiwan
+dollars through NewebPay（藍新金流）. You see the maximum before you start, and the original audio
+is deleted right after transcription.
 
 ## Screenshots
 
@@ -62,8 +64,9 @@ flowchart LR
   E --> F
   F --> G[Cross-check<br>names, numbers, terms]
   G --> H{Layout}
-  H -->|Illustrated record| I[Claude typesets HTML<br>chapters, charts, figures]
-  H -->|Detailed minutes| I
+  H -->|Illustrated record| W[Gemini writes the manuscript<br>zh-tw-writing principles]
+  H -->|Detailed minutes| W
+  W --> I[Claude designs the HTML<br>palette, charts, figures<br>樸素 or 精緻]
   H -->|Full transcript| J[Transcript page<br>+ index]
   H -->|Bring your own AI| K[ZIP pack<br>transcript, report,<br>slides, photos, prompt]
   I --> L[Offline HTML · PDF<br>short link · editor]
@@ -71,8 +74,9 @@ flowchart LR
 ```
 
 Each job runs as a Cloudflare Workflow with durable steps. The quote is a cap: the wallet holds it
-(or Stripe charges it), the job settles the exact cost, and the difference is refunded. Failed jobs
-are never charged.
+(or a NewebPay payment covers it), the job settles the exact cost, and anything paid above that goes
+back as wallet balance. Failed jobs are never charged. Without a Gemini key the pipeline falls back
+to Claude writing and designing on its own.
 
 ## Features
 
@@ -84,12 +88,22 @@ are never charged.
   Nova-3), aligned into a discrepancy and verification report.
 - **Slides and photos in context**: PDF text and rendered pages, PPTX text, **speaker notes** and
   embedded pictures, and resized photos are all placed next to the parts of the talk they belong to.
-- **Claude editorial engine** (`claude-opus-5-5`): a three-column summary, chapters by topic, inline
-  SVG charts drawn only from real data, and an honest 「沒把握的地方」 (things we're not sure about)
-  section.
+- **Two-stage writing and design**: Gemini 2.5 Flash writes the manuscript with the zh-tw-writing
+  principles (no AI tone, no translationese, details kept). Claude (`claude-opus-5-5`) keeps that prose
+  and designs the page: a three-column summary, chapters by topic, SVG charts drawn only from real
+  data, and an honest 「沒把握的地方」 (things we're not sure about) section. Each stage is its own
+  line on the receipt.
+- **Craft tier**: 樸素一點 (clean, cheaper, palette still taken from your slides) or 精緻一點 (bespoke
+  illustrations redrawn from your slides). The quote shows the difference before you start.
 - **Inline editor**: Word-style editing inside a sandbox, an Ask-AI drawer scoped to a block or the
   whole document (exact micro-billing), version history, and republishing to the same short link.
 - **Library**: folders, CJK full-text search (FTS5 trigram), export everything as a ZIP.
+- **Payments in TWD**: NewebPay（藍新金流）MPG 2.0 with cards, Apple Pay, Google Pay and Taiwan Pay.
+  Wallet top-ups of NT$100 / 300 / 500, one-off payments from NT$30. AES-256-CBC and TradeSha are
+  implemented with Web Crypto and tested byte-for-byte against OpenSSL. Stripe stays available behind
+  `PAYMENT_PROVIDER=stripe`.
+- **Sign-in**: email code or magic link from major providers and school or government addresses.
+  Disposable inboxes are refused before any email is sent.
 - **Bilingual UI**: Traditional Chinese and English with 100% key parity. A test fails the build if
   any heading ends with 。 or `.`, or if UI code contains a hardcoded Chinese string.
 - **Security**: user HTML is served from an opaque origin with no network access, plus a strict CSP,
@@ -130,7 +144,8 @@ at a recording and is skipped otherwise.
 
 Production runs at **https://inkspool.app** on one Cloudflare Worker with brand-new `inkspool-*`
 resources: D1 `inkspool-db`, R2 `inkspool-storage`, KV `inkspool-shortlinks`, the Workflow
-`inkspool-job-workflow` and Cloudflare Email Service on `inkspool.app`.
+`inkspool-job-workflow`, Cloudflare Email Service (sending) and Email Routing (`support@` and
+`billing@`) on `inkspool.app`.
 
 ```bash
 # secrets live in ~/.config/inkspool/secrets.env (chmod 600) and are piped to `wrangler secret put` on stdin
@@ -138,7 +153,7 @@ resources: D1 `inkspool-db`, R2 `inkspool-storage`, KV `inkspool-shortlinks`, th
 ```
 
 The script refuses a world-readable secrets file, generates `SESSION_SECRET` once, runs the checks,
-applies migrations and deploys with mocks off. Without Anthropic or Stripe keys the matching
+applies migrations and deploys with mocks off. Without Anthropic or NewebPay keys the matching
 features are switched off and the UI says so. The full list is in
 [`DEPLOY_CHECKLIST.md`](DEPLOY_CHECKLIST.md). It needs the Workers Paid plan.
 

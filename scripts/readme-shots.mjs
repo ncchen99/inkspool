@@ -37,7 +37,7 @@ const shoot = async (p, name, opts = {}) => {
   await p.getByText("已附上 3 頁").waitFor({ timeout: 60_000 });
   await shoot(p, "studio-zh", { wait: 1200 });
   await p.getByTestId("start-job").click();
-  await p.waitForURL(/dev\/checkout/);
+  await p.waitForURL(/dev\/(checkout|newebpay)\//);
   await p.getByTestId("mock-pay").click();
   await p.getByTestId("open-record").waitFor({ timeout: 90_000 });
   await shoot(p, "job-zh", { wait: 1200 });

@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 8 complete (code + tests); Phase 9 in progress
+- **Current Phase**: Phase 9 complete; Phase 10 (A/B benchmark) next
 - **Overall Status**: Phase 1–8 complete; live at https://inkspool.app (Phase 8 deploy goes out with Phase 9 §4)
 
 ## Milestones
@@ -17,7 +17,7 @@
 - [x] **Phase 6**: Fresh Cloudflare Provisioning (`inkspool-*` D1/R2/KV via `wrangler` CLI) & Ship Readiness (`README.md`, `DEPLOY_CHECKLIST.md`)
 - [x] **Phase 7**: Brand & UX Overhaul (Design Review Subagent + web references, Cute Mascot via ChatGPT in Chrome, `zh-tw-writing` copy tightening + SVG storytelling + hero animation, zero periods on headings, full `zh-TW`/`en` bilingual i18n, PM real PDF/PPTX/feature audit in `docs/PM_AUDIT_REPORT.md`) + `inkspool.app` Domain, Email Service, API Keys & Live Deploy (`docs/PHASE7_REDESIGN_AND_AUDIT_SPEC.md`)
 - [x] **Phase 8**: Mascot Mouth Fix (Moku v2.1 — committed `c4f850b`), MIT License, Web Analytics CSP Allowlist & Deep Performance/Security Audit (`docs/PHASE8_MASCOT_AND_PERF_SEC_SPEC.md`)
-- [ ] **Phase 9**: Record/Editor UI Distillation (2nd-Reviewer critique, icon-only secondary controls, calm chrome), Craft Tier (`樸素一點` / `精緻一點`), Gemini-Prose + Claude-Design Hybrid Pipeline & Live Chrome API Keys + E2E (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
+- [x] **Phase 9**: Record/Editor UI Distillation (2nd-Reviewer critique, icon-only secondary controls, calm chrome), Craft Tier (`樸素一點` / `精緻一點`), Gemini-Prose + Claude-Design Hybrid Pipeline & Live Chrome API Keys + E2E (`docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md`)
 - [ ] **Phase 10**: A/B Quality Benchmark (Same real recording `10月16日 下午1-25.m4a`: Local `recording-to-notes-page` Skill vs. Live Inkspool Platform → 6-dimension rubric comparison + PM 2nd-Reviewer screenshot review → prompt/design optimization loop; personal outputs gitignored in `benchmarks/`, see `docs/PHASE10_AB_QUALITY_BENCHMARK_PLAN.md`)
 
 ## Phase 1 deliverables (done)
@@ -123,7 +123,8 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | 7 Email allowlist | ✅ | `shared/emailPolicy.ts` (global + Taiwan providers, .edu/.edu.tw/.ac.jp/.ac.uk/.gov.tw, disposable denylist, `EMAIL_ALLOWLIST_EXTRA`); enforced in `/api/auth/email/start` before any challenge/email (400 `email_not_allowed`) and instantly in the Login form |
 | 8 NewebPay | ✅ (code) | `worker/lib/billing/newebpay.ts` (Web Crypto AES-256-CBC with NewebPay's 32-byte padding, uppercase SHA-256 TradeSha; tested byte-for-byte against OpenSSL), `worker/routes/newebpay.ts` (checkout page that auto-posts the MPG form, verified idempotent NotifyURL, ReturnURL, signed local mock gateway), migration `0004_newebpay.sql`, TWD pricing (cap rounded up, NT$30 minimum, top-ups NT$100/300/500), overpayment and failed jobs credited to the wallet (guests on sign-in), `PAYMENT_PROVIDER` switch (Stripe kept). Unit + `integration-newebpay` project + E2E on NewebPay. Live keys pending the user's NewebPay store approval |
 | 6 Mascot via ChatGPT | ✅ | One ChatGPT generation (Claude in Chrome) → `design/mascot-chatgpt/chatgpt-sheet-v1.png`; Moku v3 SVG redrawn from it (standing bear/tapir, face patch with dip, warm smiles, side-tail scarf, props per state); favicon, icons 32/192/512, apple-touch, OG card regenerated and visually checked |
-| 4 Live keys + deploy | ⏳ | |
+| Email Routing + showcase | ✅ | Cloudflare Email Routing enabled on `inkspool.app`: `support@` and `billing@` forward to the owner's verified address. Four 1280×800 JPG store images exported to `~/Downloads/inkspool-newebpay-images/` (not in git) |
+| 4 Live keys + deploy | ✅ | `ANTHROPIC_API_KEY` (Claude Console, key `inkspool-prod`, no expiry) and `GEMINI_API_KEY` (AI Studio, new project `inkspool`, key `inkspool-prod`) created in Chrome, copied to `~/.config/inkspool/secrets.env` (chmod 600) via clipboard, clipboard cleared, both verified with HTTP 200. Stripe skipped (NewebPay instead); NewebPay keys pending store approval |
 
 Also fixed while testing: the studio quote now refreshes after PDF page images finish uploading.
 
