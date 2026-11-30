@@ -110,7 +110,7 @@ export function config(env: Env): Config {
     sonioxModel: env.SONIOX_MODEL || "stt-async-v6",
     usdTwdRate: Number.isFinite(rate) && rate > 0 ? rate : 32,
     rates: { ...DEFAULT_RATES, ...ratesFromEnv(env as unknown as Record<string, unknown>) },
-    emailFrom: env.EMAIL_FROM || "Inkspool 墨軸 <no-reply@inkspool.app>",
+    emailFrom: env.EMAIL_FROM || "Inkspool <noreply@inkspool.app>",
     stripeEnabled: mock || !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
     googleEnabled: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
   };

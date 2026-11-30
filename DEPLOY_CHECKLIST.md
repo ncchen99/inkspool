@@ -11,6 +11,26 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 - [x] `npm run deploy:dry` passes (1.43 MB gzipped upload, all bindings resolved).
 - [x] Full suite green: 145 Vitest + 7 Playwright E2E, typecheck, lint, build, `npm audit` 0.
 
+## Live (2026-11-30)
+- [x] **https://inkspool.app** is live: custom domain bound via `routes` in `wrangler.jsonc`, Let's Encrypt certificate (valid to 2027-02-27), `INKSPOOL_MOCK_EXTERNAL=0`. Also reachable at `https://inkspool.ncchen99.workers.dev`.
+- [x] `/healthz` returns `{"ok":true,"service":"inkspool","mock":false}`. HSTS, CSP, nosniff, referrer and permissions policies are present.
+- [x] **Cloudflare Email Service**: Email Sending enabled on `inkspool.app`, `send_email` binding `EMAIL`, `EMAIL_FROM="Inkspool <noreply@inkspool.app>"`. A live sign-in request returned 200 (the route returns 503 if the binding rejects a send).
+- [x] Secrets set: `SESSION_SECRET` (generated), `SONIOX_API_KEY` (from `~/.config/soniox/env`, piped on stdin).
+- [ ] **Still missing, so these features are off in production** (the UI says so and nothing is charged): `ANTHROPIC_API_KEY` (Claude layouts, AI revisions), `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET` (all payments, so no job can start yet), `GEMINI_API_KEY` (secondary engine). These keys were not created because the Phase 7 session had no browser-control tools (Claude in Chrome) and could not open the consoles. No login or 2FA step was bypassed.
+- [ ] Zone setting to decide: Cloudflare **Web Analytics automatic injection** is on for `inkspool.app`, and the app's CSP blocks the beacon (one console error). Either turn injection off (Dashboard → inkspool.app → Web Analytics) or allow `static.cloudflareinsights.com` in `public/_headers`.
+
+### Add the missing keys (about 10 minutes)
+1. Create each key in its console, press its **Copy** button, then append it without printing it:
+   ```bash
+   printf 'ANTHROPIC_API_KEY=%s\n' "$(pbpaste)" >> ~/.config/inkspool/secrets.env && pbcopy < /dev/null
+   ```
+   Repeat for `GEMINI_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` and `STRIPE_WEBHOOK_SECRET`. The file already exists with `chmod 600`.
+   - Anthropic: platform.claude.com → Settings → API keys → name `inkspool-prod`
+   - Gemini: aistudio.google.com/apikey
+   - Stripe (**test mode** first): Developers → API keys. Then Webhooks → endpoint `https://inkspool.app/api/webhooks/stripe` with the four events below → signing secret
+2. Run `SKIP_CHECK=1 ./scripts/deploy.sh`. It refuses to run unless the file is `chmod 600`, and it pipes every value to `wrangler secret put` on stdin.
+3. Run the smoke test below with the Stripe test card.
+
 ## You need to provide
 | Secret | Required | Where to get it |
 |---|---|---|
@@ -25,15 +45,12 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 
 ## Deploy
 1. **Plan**: the account needs **Workers Paid** (CPU time for PPTX/ZIP/diffing; Workflows; bundle > 3 MB uncompressed).
-2. **Pick the URL**: `https://inkspool.<your-subdomain>.workers.dev`, or attach a custom domain in the dashboard after the first deploy.
+2. **URL**: `https://inkspool.app` (set in `wrangler.jsonc`; `scripts/deploy.sh` defaults to it).
 3. **Stripe webhook**: endpoint `https://<APP_URL>/api/webhooks/stripe`, events
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`.
 4. **Run**:
    ```bash
-   APP_URL=https://inkspool.<subdomain>.workers.dev \
-   ANTHROPIC_API_KEY=… STRIPE_SECRET_KEY=… STRIPE_PUBLISHABLE_KEY=… STRIPE_WEBHOOK_SECRET=… \
-   GEMINI_API_KEY=… RESEND_API_KEY=… \
-   ./scripts/deploy.sh
+   ./scripts/deploy.sh   # reads ~/.config/inkspool/secrets.env (chmod 600) and ~/.config/soniox/env
    ```
    It pipes secrets to `wrangler secret put` over stdin (never echoed), runs `npm run check`, applies migrations and deploys with `INKSPOOL_MOCK_EXTERNAL=0`.
 5. **Smoke test**:
@@ -44,7 +61,7 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
    - Open the editor, fix a word, ask AI to revise a paragraph, undo, republish.
 
 ## Email (magic link / OTP)
-- **Cloudflare Email Service** (preferred): onboard a sender domain (`npx wrangler email sending enable <domain>`), add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`, set the `EMAIL_FROM` var to an address on that domain.
+- **Cloudflare Email Service** (configured): `inkspool.app` is onboarded, `send_email` binding `EMAIL`, `EMAIL_FROM="Inkspool <noreply@inkspool.app>"`.
 - **Resend**: verify the domain, set `RESEND_API_KEY` and `EMAIL_FROM`.
 
 ## Optional hardening

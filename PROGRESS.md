@@ -118,7 +118,7 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | 3 Copy + hero story | ✅ | zh-TW/en copy rewritten short; animated SVG hero story (`HeroStory.tsx`: inputs land → reel spools → page prints → link + offline stamp; plays once in view after fonts, replay button, reduced-motion static frame); trust strip; 「怎麼運作」 and FAQ collapsed into `<details>`; FAQ prices checked against `quote()` (1 h ≈ US$1.30 editorial, US$0.54 transcript) |
 | 4 Bilingual i18n | ✅ | `src/messages/{zh-TW,en}.json`, `useI18n()/t()`, 繁中/EN switch in the header, persisted in `localStorage`, default from `navigator.language`; server error codes translated via `errors.*`; audio-health and upload problems return keys. `tests/unit/i18n.test.ts`: key parity, placeholders, **zero trailing 。/. on headings**, zh house style, zero Han characters in UI source, every `t()` key exists. `tests/e2e/i18n.spec.ts`: EN default, switch, persistence, 375 px EN overflow |
 | 5 PM audit | ✅ | `docs/PM_AUDIT_REPORT.md`. Real fixtures (3-page CJK PDF with image, 4-slide PPTX with notes + picture, JPEG photos; generators in `scripts/make-fixtures.mjs`, `scripts/make-pptx.py`). `tests/unit/real-fixtures.test.ts` + `tests/e2e/pm-audit.spec.ts` cover PDF/PPTX/photos → record, offline HTML, print, BYOAI ZIP, no PPTX export. Fixed: PDF Kangxi-radical text (「⽉」→「月」), mock records now show slides/notes/all images, English job failure messages |
-| 6 Domain, email, keys, deploy | ⏳ | |
+| 6 Domain, email, keys, deploy | ✅ live, ⚠️ keys | **https://inkspool.app is live** (custom domain route, Let's Encrypt, `mock:false`, security headers verified, live UI checked in zh/en). Email Service on `inkspool.app` with `send_email` → `EMAIL`, `EMAIL_FROM="Inkspool <noreply@inkspool.app>"`; a live sign-in send returned 200. Secrets set: `SESSION_SECRET`, `SONIOX_API_KEY`. **Not created:** Anthropic, Gemini and Stripe keys (no Claude in Chrome tools in this session). Payments and Claude are off in production with a visible notice. `~/.config/inkspool/secrets.env` (chmod 600) is ready and `scripts/deploy.sh` reads it. Steps are in `DEPLOY_CHECKLIST.md` |
 | 7 GitHub + README | ⏳ | |
 
 Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint · build. Screenshots reviewed at 1440 and 375 px, light and dark, zh-TW and en.
@@ -143,13 +143,14 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 
 ## Missing API Keys / User Actions Needed
 - `SONIOX_API_KEY`: ✅ present (`~/.config/soniox/env`); live adapter verified
+- **Live site**: https://inkspool.app (deployed 2026-11-30). Add keys to `~/.config/inkspool/secrets.env`, then rerun `SKIP_CHECK=1 ./scripts/deploy.sh`
 - `ANTHROPIC_API_KEY`: ❌ needed for Claude generation + AI revisions (BYOAI mode works without it)
 - `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET`: ❌ needed for payments (webhook endpoint `/api/webhooks/stripe`)
 - `GEMINI_API_KEY` or `DEEPGRAM_API_KEY`: ⚠️ recommended (otherwise Soniox-only, not billed for a secondary engine)
-- Email sender: ❌ Cloudflare Email Service domain or `RESEND_API_KEY` for sign-in emails
+- Email sender: ✅ Cloudflare Email Service on `inkspool.app`
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: optional
-- Workers **Paid** plan and the production `APP_URL` (workers.dev subdomain or custom domain)
-- Then run `./scripts/deploy.sh` (see `DEPLOY_CHECKLIST.md`)
+- Stripe webhook endpoint `https://inkspool.app/api/webhooks/stripe` (4 checkout events), test mode first
+- Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
 - `2026-11-30 00:10`: Phase 6 complete — inkspool-* D1/R2/KV provisioned and migrated, dry-run deploy verified, README + DEPLOY_CHECKLIST + deploy script.

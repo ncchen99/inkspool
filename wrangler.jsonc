@@ -9,6 +9,8 @@
   "account_id": "be5f9e827161c443f2ec29b99bfae347",
   "workers_dev": true,
   "preview_urls": false,
+  // Production custom domain (zone inkspool.app is on this account). Cloudflare issues the certificate.
+  "routes": [{ "pattern": "inkspool.app", "custom_domain": true }],
 
   "assets": {
     "directory": "./dist/client",
@@ -36,12 +38,15 @@
     { "name": "RL_AUTH", "namespace_id": "71002", "simple": { "limit": 8, "period": 60 } },
     { "name": "RL_UPLOAD", "namespace_id": "71003", "simple": { "limit": 600, "period": 60 } }
   ],
+  // Cloudflare Email Service (Email Sending enabled on inkspool.app). Sign-in links and codes.
+  "send_email": [{ "name": "EMAIL" }],
   "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "limits": { "cpu_ms": 300000 },
 
   "vars": {
-    "APP_URL": "http://localhost:5173",
+    // Local dev overrides this to http://localhost:<port> in vite.config.ts (serve only).
+    "APP_URL": "https://inkspool.app",
     "INKSPOOL_MOCK_EXTERNAL": "0",
     "SECONDARY_STT": "gemini",
     "CLAUDE_MODEL": "claude-opus-5-5",
@@ -49,6 +54,6 @@
     "DEEPGRAM_MODEL": "nova-3",
     "SONIOX_MODEL": "stt-async-v6",
     "USD_TWD_RATE": "32.0",
-    "EMAIL_FROM": "Inkspool 墨軸 <no-reply@inkspool.app>"
+    "EMAIL_FROM": "Inkspool <noreply@inkspool.app>"
   }
 }

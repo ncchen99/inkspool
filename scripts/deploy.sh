@@ -1,39 +1,53 @@
 #!/usr/bin/env bash
-# Inkspool（墨軸）production deploy. Secrets are read from the environment and piped to
-# `wrangler secret put` on stdin — values are never echoed or passed on the command line.
+# Inkspool（墨軸）production deploy to https://inkspool.app.
 #
-#   APP_URL=https://inkspool.example.com \
-#   ANTHROPIC_API_KEY=… STRIPE_SECRET_KEY=… STRIPE_WEBHOOK_SECRET=… STRIPE_PUBLISHABLE_KEY=… \
-#   [GEMINI_API_KEY=… | DEEPGRAM_API_KEY=…] [GOOGLE_CLIENT_ID=… GOOGLE_CLIENT_SECRET=…] [RESEND_API_KEY=…] \
-#   ./scripts/deploy.sh
+# Secrets are read from the environment, from ~/.config/inkspool/secrets.env (must be chmod 600) and
+# from ~/.config/soniox/env, then piped to `wrangler secret put` on stdin. Values are never echoed,
+# logged or passed on a command line.
 #
-# SONIOX_API_KEY is taken from ~/.config/soniox/env when not already exported.
+#   ./scripts/deploy.sh                 # deploy with whatever secrets exist
+#   SKIP_CHECK=1 ./scripts/deploy.sh    # skip `npm run check` (already run)
+#
+# Required: SONIOX_API_KEY. Without ANTHROPIC_API_KEY the Claude layouts are off; without the Stripe
+# keys payments are off. The UI shows a clear notice for both, and nothing is ever charged.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[[ -z "${SONIOX_API_KEY:-}" && -f "$HOME/.config/soniox/env" ]] && source "$HOME/.config/soniox/env"
-
 fail() { echo "✘ $*" >&2; exit 1; }
-[[ "${APP_URL:-}" =~ ^https://[^/]+$ ]] || fail "APP_URL must be https://host (no trailing slash), e.g. https://inkspool.<subdomain>.workers.dev"
-for req in SONIOX_API_KEY ANTHROPIC_API_KEY STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET; do
-  [[ -n "${!req:-}" ]] || fail "$req is required"
-done
+
+SECRETS_FILE="$HOME/.config/inkspool/secrets.env"
+if [[ -f "$SECRETS_FILE" ]]; then
+  perms="$(stat -f '%Lp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE")"
+  [[ "$perms" == "600" ]] || fail "$SECRETS_FILE must be chmod 600 (is $perms)"
+  set -a; source "$SECRETS_FILE"; set +a
+fi
+[[ -z "${SONIOX_API_KEY:-}" && -f "$HOME/.config/soniox/env" ]] && { set -a; source "$HOME/.config/soniox/env"; set +a; }
+
+APP_URL="${APP_URL:-https://inkspool.app}"
+[[ "$APP_URL" =~ ^https://[^/]+$ ]] || fail "APP_URL must be https://host (no trailing slash)"
+[[ -n "${SONIOX_API_KEY:-}" ]] || fail "SONIOX_API_KEY is required"
+[[ -n "${ANTHROPIC_API_KEY:-}" ]] || echo "• no ANTHROPIC_API_KEY: Claude layouts and AI revisions disabled"
+[[ -n "${STRIPE_SECRET_KEY:-}" && -n "${STRIPE_WEBHOOK_SECRET:-}" ]] || echo "• no Stripe keys: payments disabled (UI shows a notice)"
 [[ -n "${GEMINI_API_KEY:-}${DEEPGRAM_API_KEY:-}" ]] || echo "• no GEMINI_API_KEY / DEEPGRAM_API_KEY: secondary engine disabled (Soniox-only, never billed)"
+
+[[ -n "${SKIP_CHECK:-}" ]] || npm run check
+npm run build
 
 existing="$(npx wrangler secret list 2>/dev/null || echo '[]')"
 put() {
-  local name="$1" value="$2"
-  printf '%s' "$value" | npx wrangler secret put "$name" >/dev/null
+  local name="$1"
+  printf '%s' "${!name}" | npx wrangler secret put "$name" >/dev/null
   echo "✓ secret $name"
 }
 if ! grep -q '"SESSION_SECRET"' <<<"$existing"; then
-  put SESSION_SECRET "$(openssl rand -base64 48 | tr -d '\n')"
+  SESSION_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
+  put SESSION_SECRET
+  unset SESSION_SECRET
 fi
 for name in SONIOX_API_KEY ANTHROPIC_API_KEY STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT; do
-  [[ -n "${!name:-}" ]] && put "$name" "${!name}"
+  [[ -n "${!name:-}" ]] && put "$name"
 done
 
-npm run check
 npx wrangler d1 migrations apply inkspool-db --remote
 npx wrangler deploy --var "APP_URL:${APP_URL}" --var "INKSPOOL_MOCK_EXTERNAL:0"
 echo "✓ deployed. Smoke test: curl -fsS ${APP_URL}/healthz"
