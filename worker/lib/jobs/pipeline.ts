@@ -1,3 +1,4 @@
+import { blueprintTailGap } from "../generation/blueprint";
 import { artDirectionWarnings } from "../generation/recordCss";
 import { config, ConfigError, type Env } from "../../env";
 import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask } from "../../../shared/pricing";
@@ -568,6 +569,8 @@ async function generateRecord(
         const b = await gen.blueprint(input, blueprintTokens(q, minutes).outMax);
         input.blueprint = b.text;
         architectUsage = b.usage;
+        const gap = blueprintTailGap(b.text, a.primary.durationMs);
+        if (gap > Math.max(180, a.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: a.job.id, uncoveredSeconds: gap });
         await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text });
       } catch (err) {
         log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });

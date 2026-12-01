@@ -22,6 +22,7 @@ export const SUPPORT_EMAIL = "support@inkspool.app";
 export const BILLING_EMAIL = "billing@inkspool.app";
 export const MIN_CHARGE_TWD = 30;
 export const TOPUP_PACKS_TWD = [100, 300, 500] as const;
+// 1-hour examples below = quote-engine estimates (2026-12-02, Gemini 4 Hydrogen writer, blueprint sized from a measured 68-min run)
 
 const PRICING: Record<Locale, LegalDoc> = {
   "zh-TW": {
@@ -43,8 +44,8 @@ const PRICING: Record<Locale, LegalDoc> = {
           head: ["版型", "約略金額"],
           rows: [
             ["完整逐字稿", "約 NT$15（單次付款以 NT$30 計，差額轉入錢包）"],
-            ["精美圖文紀錄・樸素一點", "約 NT$40–45"],
-            ["精美圖文紀錄・精緻一點", "約 NT$50–60"],
+            ["精美圖文紀錄・樸素一點", "約 NT$60–70"],
+            ["精美圖文紀錄・精緻一點", "約 NT$70–80"],
           ],
         },
       },
@@ -77,8 +78,8 @@ const PRICING: Record<Locale, LegalDoc> = {
           head: ["Edition", "Approximate price"],
           rows: [
             ["Full transcript", "about NT$15 (a one-off payment is NT$30; the difference goes to your wallet)"],
-            ["Illustrated record, clean", "about NT$40–45"],
-            ["Illustrated record, crafted", "about NT$50–60"],
+            ["Illustrated record, clean", "about NT$60–70"],
+            ["Illustrated record, crafted", "about NT$70–80"],
           ],
         },
       },

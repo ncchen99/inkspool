@@ -284,7 +284,9 @@ export function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity,
  * Stage-1 editorial blueprint (Claude architect): dense notes, not HTML, so it is small next to the
  * design stage. Includes adaptive thinking at effort medium. Grows with the recording.
  */
-export const BLUEPRINT_BUDGET = { estimate: 4_000, max: 12_000, estimatePerMin: 90, maxPerMin: 220 };
+// measured: a dense 68-minute, 4-speaker podcast produced a 46.5k-token blueprint at effort medium
+// (≈ 685 tokens/min incl. thinking); a 12k + 220/min cap truncated it. Estimate from data, generous cap.
+export const BLUEPRINT_BUDGET = { estimate: 3_000, max: 16_000, estimatePerMin: 600, maxPerMin: 700 };
 export const BLUEPRINT_SYSTEM_TOKENS = 3_500;
 
 export function blueprintTokens(input: QuoteInput, minutes: number): { input: number; outEstimate: number; outMax: number } {

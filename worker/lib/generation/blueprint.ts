@@ -29,6 +29,9 @@ ${GENRE_GUIDE}
 # 密度：寧可多，不可漏
 藍圖是撰稿人唯一的清單。逐字稿裡每一段有內容的討論都要對到藍圖的某一行：例子、比喻、故事的起因和轉折、數字和講者算給對方聽的算式、人名、書名、公司名、年份、當場提出的點子、反駁、笑點裡帶的資訊、講者自己下的結論。只拿掉口頭禪、重講的話、寒暄、純閒聊和人身調侃。
 
+# 寫法：電報式筆記
+藍圖是給撰稿人的清單，不是文章。每個要點一行、不超過約 40 字，用短句或片語，不寫完整段落、不重複前後文、不寫推論過程。逐條列，但不要把同一件事寫兩次。
+
 # 交稿格式：只輸出一段 <blueprint>…</blueprint>，裡面用 Markdown，依序：
 ## 類型與語氣
 類型（meeting／podcast／lecture／bookclub）、一句話說這場的語氣、建議的視覺基調（broadsheet／nocturne／lecture／reading-room）。
@@ -97,6 +100,16 @@ export function parseBlueprint(text: string): string {
   const body = (m ? m[1]! : text).trim();
   if (!/##\s*章節計畫/.test(body) || body.length < 200) throw new BlueprintFormatError("藍圖缺少章節計畫");
   return body;
+}
+
+/**
+ * Seconds of the recording the chapter plan leaves uncovered at the end (0 when the last chapter
+ * reaches the end, or when no time ranges are found). Logged as a warning by the pipeline.
+ */
+export function blueprintTailGap(blueprint: string, durationMs: number): number {
+  const ends = [...blueprint.matchAll(/^###[^\n]*[–-]\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/gm)].map((m) => (m[3] != null ? +m[1]! * 3600 + +m[2]! * 60 + +m[3] : +m[1]! * 60 + +m[2]!));
+  if (!ends.length) return 0;
+  return Math.max(0, Math.round(durationMs / 1000 - Math.max(...ends)));
 }
 
 /** The blueprint is the source of truth downstream; this is how the writer and designer receive it. */

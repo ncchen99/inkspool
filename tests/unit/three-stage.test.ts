@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BLUEPRINT_BUDGET, DEFAULT_RATES, GEMINI_RATES, WRITER_MODELS, blueprintTokens, finalize, geminiRate, isProseModel, quote, writerChain, type QuoteInput } from "../../shared/pricing";
-import { BLUEPRINT_SYSTEM, buildBlueprintUserText, parseBlueprint, BlueprintFormatError } from "../../worker/lib/generation/blueprint";
+import { BLUEPRINT_SYSTEM, buildBlueprintUserText, parseBlueprint, BlueprintFormatError, blueprintTailGap } from "../../worker/lib/generation/blueprint";
 import { GeminiManuscriptWriter, WRITER_SCRATCH_SYSTEM, WRITER_SYSTEM, WriterError, writerThinking } from "../../worker/lib/generation/hybrid";
 import { MockGenerator } from "../../worker/lib/generation/mock";
 import { reconcile } from "../../worker/lib/crossref/reconcile";
@@ -108,6 +108,13 @@ describe("stage 1: Claude architect blueprint", () => {
     expect(() => parseBlueprint("<blueprint>## 類型與語氣\npodcast</blueprint>")).toThrow(BlueprintFormatError);
   });
 
+  it("measures how much of the recording's end the chapter plan leaves out", () => {
+    const bp = "## 章節計畫\n### 開場｜0:00:00–0:06:40\n- 要點\n### 台灣｜0:52:46–0:58:52\n- 要點";
+    expect(blueprintTailGap(bp, 4072_000)).toBe(4072 - (58 * 60 + 52)); // the Naval v2 defect: ~9 minutes
+    expect(blueprintTailGap(bp.replace("0:58:52", "1:07:52"), 4072_000)).toBe(0);
+    expect(blueprintTailGap("## 章節計畫\n### 無時間", 600_000)).toBe(0);
+  });
+
   it("the mock architect returns a parseable blueprint with usage (E2E runs all three stages)", async () => {
     const b = await new MockGenerator().blueprint(await input());
     expect(() => parseBlueprint(`<blueprint>${b.text}${"\n- 補充".repeat(40)}</blueprint>`)).not.toThrow();
@@ -116,13 +123,14 @@ describe("stage 1: Claude architect blueprint", () => {
 });
 
 describe("three-stage pricing: quote and receipt", () => {
-  it("quotes blueprint + prose + design separately, the blueprint far smaller than the design", () => {
+  it("quotes blueprint + prose + design separately; the blueprint estimate stays under the design cap", () => {
     const q = quote(base);
     expect(q.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
     const b = blueprintTokens(base, 68);
     expect(q.architect!.outputEstimate).toBe(b.outEstimate);
     expect(b.outMax).toBe(BLUEPRINT_BUDGET.max + Math.round(68 * BLUEPRINT_BUDGET.maxPerMin));
-    expect(q.architect!.outputEstimate * 3).toBeLessThan(q.claude!.outputEstimate);
+    // measured on a 68-min podcast: blueprint 46.5k vs design 53.7k output tokens
+    expect(q.architect!.outputEstimate).toBeLessThan(q.claude!.maxTokens);
     for (const l of q.lines) expect(l.capMicros).toBeGreaterThanOrEqual(l.estimateMicros);
   });
 

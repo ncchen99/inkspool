@@ -101,7 +101,7 @@ export class ClaudeGenerator implements HtmlGenerator {
     this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 30 * 60 * 1000, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
   }
 
-  private async run(model: string, maxTokens: number, system: string, content: Anthropic.Beta.Messages.BetaContentBlockParam[], effort: "medium" | "high") {
+  private async run(model: string, maxTokens: number, system: string, content: Anthropic.Beta.Messages.BetaContentBlockParam[], effort: "low" | "medium" | "high") {
     try {
       const stream = this.client.beta.messages.stream({
         model,
@@ -130,12 +130,16 @@ export class ClaudeGenerator implements HtmlGenerator {
 
   /** Stage 1: the fact-checked editorial blueprint (notes, not HTML), effort medium. */
   async blueprint(input: GenerationInput, maxTokens: number): Promise<BlueprintOutput> {
-    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_SYSTEM, [{ type: "text", text: buildBlueprintUserText(input) }], "medium");
+    // effort low: the blueprint is careful extraction, not open-ended reasoning (medium thinking made it ~45% of the job's cost)
+    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_SYSTEM, [{ type: "text", text: buildBlueprintUserText(input) }], "low");
     if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    // a blueprint cut off by the token cap silently drops the end of the recording (Naval v2 lost its
+    // last 9 minutes and the glossary this way): reject it so the job falls back instead
+    if (final.stop_reason === "max_tokens") throw new GenerationError("編輯藍圖超過長度上限，內容不完整", "truncated", false, usage);
     try {
       return { text: parseBlueprint(text), usage };
     } catch (err) {
-      if (err instanceof BlueprintFormatError) throw new GenerationError(`編輯藍圖不完整：${err.message}`, final.stop_reason === "max_tokens" ? "truncated" : "format", false, usage);
+      if (err instanceof BlueprintFormatError) throw new GenerationError(`編輯藍圖不完整：${err.message}`, "format", false, usage);
       throw err;
     }
   }

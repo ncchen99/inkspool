@@ -57,17 +57,18 @@ async function enInput() {
 }
 
 describe("hybrid writer pricing", () => {
-  it("adds a Gemini writing line and shrinks Claude's input to the manuscript", () => {
+  it("adds blueprint and Gemini writing lines; the designer reads prose + blueprint", () => {
     const short = { ...base, audioDurationsMs: [30 * 60_000] };
     const solo = quote({ ...short, writer: "none" });
     const hybrid = quote({ ...short, writer: "gemini" });
     expect(solo.lines.map((l) => l.item)).not.toContain("writer");
     expect(hybrid.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
-    expect(hybrid.architect!.outputEstimate).toBeLessThan(hybrid.claude!.outputEstimate); // a blueprint, not HTML
+    expect(hybrid.architect!.outputEstimate).toBeLessThan(hybrid.claude!.maxTokens); // notes, not HTML
     // long recordings stay three-stage now: the blueprint is what keeps long drafts complete
     expect(quote({ ...base, audioDurationsMs: [68 * 60_000], writer: "gemini" }).lines.map((l) => l.item)).toEqual(expect.arrayContaining(["architect", "writer", "claude"]));
     expect(usesWriter({ writer: "gemini", mode: "editorial", byoai: false, audioDurationsMs: [68 * 60_000] })).toBe(true);
-    expect(hybrid.claude!.inputTokens).toBeLessThan(solo.claude!.inputTokens);
+    // the designer reads prose + blueprint instead of both transcripts: roughly the same size (Naval: 58.6k vs 59.5k)
+    expect(hybrid.claude!.inputTokens).toBeLessThan(solo.claude!.inputTokens * 1.3);
     expect(hybrid.writer!.inputTokens).toBeGreaterThan(0);
     // transcript mode and BYOAI never run the writer
     expect(usesWriter({ writer: "gemini", mode: "transcript", byoai: false })).toBe(false);

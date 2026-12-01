@@ -24,11 +24,11 @@ describe("public pricing, refund and privacy pages (NewebPay store review)", () 
     const twd = (m: number) => (m / 1e6) * 32;
     expect(twd(quote({ ...base, mode: "transcript" }).estimateMicros)).toBeLessThanOrEqual(20);
     const clean = twd(quote({ ...base, mode: "editorial", craftLevel: "clean" }).estimateMicros);
-    expect(clean).toBeGreaterThanOrEqual(35);
-    expect(clean).toBeLessThanOrEqual(46);
+    expect(clean).toBeGreaterThanOrEqual(58);
+    expect(clean).toBeLessThanOrEqual(70);
     const crafted = twd(quote({ ...base, mode: "editorial", craftLevel: "crafted" }).estimateMicros);
-    expect(crafted).toBeGreaterThanOrEqual(45);
-    expect(crafted).toBeLessThanOrEqual(60);
+    expect(crafted).toBeGreaterThanOrEqual(68);
+    expect(crafted).toBeLessThanOrEqual(80);
   });
 
   it("terms cover failed-job refunds, cap refunds, the CPA Art. 19 exception, the 7-day / 3–5 day window and wallet refunds", () => {
