@@ -138,7 +138,7 @@ if (!noWriter) {
   actual.architect = b.usage.map((u) => ({ model: u.model, usage: u.usage }));
   writeFileSync(path.join(out, "blueprint.md"), b.text);
   log("stage 2: Gemini prose (full-tier Flash, never Lite)");
-  const m = await new GeminiManuscriptWriter(need("GEMINI_API_KEY"), writerChain(process.env.WRITER_MODEL)).write(input, writerTokens(q, minutes).outMax);
+  const m = await new GeminiManuscriptWriter(need("GEMINI_API_KEY"), writerChain(process.env.WRITER_MODEL, "expand", craft)).write(input, writerTokens(q, minutes).outMax);
   input.manuscript = m.text;
   actual.writer = m.usage;
   writeFileSync(path.join(out, "manuscript.md"), m.text);

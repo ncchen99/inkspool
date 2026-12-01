@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Moku, type MokuState } from "../components/mascot/Moku";
+import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { Shell } from "../components/Shell";
-import { HeroStory } from "../components/HeroStory";
-import { Phrase } from "../components/Phrase";
+import { Gallery } from "../components/Gallery";
 import { QuoteLedger } from "../components/CostLedger";
-import { Badge, Button, Segmented, TextArea, TextInput, useToast } from "../components/ui";
-import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage, IconPackage, IconShield, IconSlides, IconUpload } from "../components/icons";
+import { Button, useToast } from "../components/ui";
+import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage, IconPlus, IconShield, IconSlides, IconUpload } from "../components/icons";
 import { api, ApiError, errorText } from "../lib/api";
 import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob } from "../lib/upload";
 import { enhanceAudioFile, type HealthMsg } from "../lib/audioEnhance";
@@ -37,28 +36,30 @@ interface Item {
   health?: { tone: "sage" | "amber" | "ink"; msg: Msg };
 }
 
-const MODES: { value: Mode; recommended?: boolean }[] = [{ value: "editorial", recommended: true }, { value: "minutes" }, { value: "transcript" }];
+/** Phase 17 §2.4: the illustrated record is the product; transcript-only and the BYOAI pack sit behind one quiet link. */
+type Output = "editorial" | "transcript" | "byoai";
 
 const ACCEPT = [...KIND_RULES.audio.extensions, ...KIND_RULES.slides.extensions, ...KIND_RULES.photo.extensions].map((e) => `.${e}`).join(",");
 
 const KIND_ICON = { audio: IconAudio, slides: IconSlides, photo: IconImage, slide_image: IconSlides } as const;
 const KIND_LABEL = { audio: "studio.kindAudio", slides: "studio.kindSlides", photo: "studio.kindPhoto", slide_image: "studio.kindSlides" } as const;
-const TRUST = ["offline", "payg", "cap", "noAudio"] as const;
 
 export function Studio() {
   const { me, refresh } = useSession();
   const { navigate } = useRouter();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const toast = useToast();
   const [job, setJob] = useState<JobDTO | null>(null);
   const jobRef = useRef<Promise<JobDTO> | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [mode, setMode] = useState<Mode>("editorial");
   const [byoai, setByoai] = useState(false);
-  const [options, setOptions] = useState<JobOptions>(() => ({ ...DEFAULT_JOB_OPTIONS, language: locale === "en" ? "en" : DEFAULT_JOB_OPTIONS.language }));
+  // everything except the craft tier is inferred: language follows the recording, slides and photos are
+  // used when present, audio is analysed and enhanced only when it needs it, terms come from the slides
+  const [options, setOptions] = useState<JobOptions>(() => ({ ...DEFAULT_JOB_OPTIONS, language: "auto" }));
   const [context, setContext] = useState<JobContext>(EMPTY_CONTEXT);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [altOpen, setAltOpen] = useState(false);
+  const reduced = !!useReducedMotion();
   const [quote, setQuote] = useState<Quote | null>(null);
   const [preview, setPreview] = useState<{ eligible: boolean; reason: string | null } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -208,7 +209,6 @@ export function Studio() {
   const busy = items.some((i) => i.state === "uploading" || i.state === "preparing");
   const audioDone = items.some((i) => i.kind === "audio" && i.state === "done");
   const totalAudioMs = items.filter((i) => i.kind === "audio").reduce((a, i) => a + (i.durationMs ?? 0), 0);
-  const mokuState: MokuState = dragging ? "listening" : busy ? "listening" : items.some((i) => i.state === "error") ? "error" : audioDone ? "ready" : "idle";
 
   const start = async (method: "preview" | "wallet" | "checkout") => {
     if (!job) return;
@@ -227,6 +227,48 @@ export function Studio() {
     }
   };
 
+  // the whole page is a drop target (gallery home and work view alike)
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: globalThis.DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    const enter = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth++;
+      setDragging(true);
+    };
+    const leave = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setDragging(false);
+    };
+    const over = (e: globalThis.DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const drop = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      if (e.dataTransfer?.files.length) void addFiles(e.dataTransfer.files);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, [addFiles]);
+
+  const output: Output = byoai ? "byoai" : mode === "transcript" ? "transcript" : "editorial";
+  const setOutput = (o: Output) => {
+    setByoai(o === "byoai");
+    setMode(o === "transcript" ? "transcript" : "editorial");
+  };
+
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
@@ -239,69 +281,45 @@ export function Studio() {
     return g;
   }, [items]);
 
-  const onOff = [
-    { value: "on" as const, label: t("common.on") },
-    { value: "off" as const, label: t("common.off") },
-  ];
   const working = items.length > 0;
-
-  const dropZone = (
-    <div
-      className={`drop-plate${dragging ? " is-dragging" : ""}${working ? " has-files" : ""}`}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
-      }}
-      onDrop={onDrop}
-    >
-      <Moku state={mokuState} size={working ? 72 : 104} decorative />
-      <div className="drop-copy">
-        <p className="drop-title">{dragging ? t("drop.titleDragging") : working ? t("drop.titleMore") : t("drop.title")}</p>
-        <p className="drop-hint">{t("drop.hint")}</p>
-      </div>
-      <Button variant={working ? "secondary" : "primary"} size={working ? "md" : "lg"} icon={<IconUpload size={18} />} onClick={() => inputRef.current?.click()}>
-        {t("drop.choose")}
-      </Button>
-      <input ref={inputRef} type="file" multiple accept={ACCEPT} hidden data-testid="file-input" onChange={(e) => e.target.files && (void addFiles(e.target.files), (e.target.value = ""))} />
-    </div>
-  );
+  const fileInput = <input ref={inputRef} type="file" multiple accept={ACCEPT} hidden data-testid="file-input" onChange={(e) => e.target.files && (void addFiles(e.target.files), (e.target.value = ""))} />;
+  const enter = reduced ? {} : { initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { type: "spring" as const, stiffness: 220, damping: 28 } };
 
   return (
     <Shell>
+      {fileInput}
+      <AnimatePresence>
+        {dragging && (
+          <m.div className="drop-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.18 }} aria-hidden="true">
+            <m.p initial={reduced ? false : { scale: 0.96 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 24 }}>
+              {t("drop.titleDragging")}
+            </m.p>
+          </m.div>
+        )}
+      </AnimatePresence>
       {!working ? (
-        <section className="studio-hero" aria-labelledby="studio-title">
-          <div className="hero-copy">
-            <h1 id="studio-title" className="studio-title">
-              <Phrase>{t("hero.title")}</Phrase>
-            </h1>
-            <p className="studio-sub">{t("hero.sub")}</p>
-            {dropZone}
-            <a className="sample-link" href="/sample/" target="_blank" rel="noopener" data-testid="sample-link">
-              {t("hero.sample")} →
-            </a>
-            <p className="pricing-strip" data-testid="pricing-strip">
-              {t("hero.pricing")} · <Link to="/pricing">{t("legal.link.pricing")}</Link>
-            </p>
-            <ul className="trust-strip" aria-label={t("trust.aria")}>
-              {TRUST.map((k) => (
-                <li key={k} title={t(`trust.${k}Body`)}>
-                  <IconCheck size={14} aria-hidden="true" />
-                  {t(`trust.${k}`)}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <HeroStory />
+        <section className="home" aria-labelledby="studio-title">
+          <m.h1 id="studio-title" className="home-line" {...enter}>
+            {t("home.line")}
+          </m.h1>
+          <Gallery />
+          <m.div className="home-drop" {...enter} transition={{ ...(enter.transition ?? {}), delay: reduced ? 0 : 0.12 }}>
+            <button type="button" className="drop-pill" onClick={() => inputRef.current?.click()} data-testid="drop-pill">
+              <IconUpload size={18} aria-hidden="true" />
+              {t("home.drop")}
+            </button>
+            <p className="drop-hint">{t("home.dropHint")}</p>
+          </m.div>
         </section>
       ) : (
         <header className="studio-compact">
           <h1 id="studio-title" className="studio-compact-title">
             {t("studio.compactTitle")}
           </h1>
-          {dropZone}
+          <button type="button" className="add-more" onClick={() => inputRef.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+            <IconPlus size={16} aria-hidden="true" />
+            {t("drop.titleMore")}
+          </button>
         </header>
       )}
 
@@ -364,38 +382,20 @@ export function Studio() {
               )}
             </section>
 
-            <section aria-labelledby="mode-title">
-              <h2 id="mode-title" className="section-title">
-                {t("studio.modeTitle")}
-              </h2>
-              <div className="mode-cards" role="radiogroup" aria-label={t("modes.groupAria")}>
-                {MODES.map((m) => {
-                  const on = mode === m.value && !byoai;
-                  return (
-                    <label key={m.value} className={`mode-card mode-${m.value}${on ? " is-on" : ""}`}>
-                      <input type="radio" name="mode" value={m.value} checked={on} onChange={() => (setMode(m.value), setByoai(false))} />
-                      <span className="mode-thumb" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      <span className="mode-title">
-                        {t(`modes.${m.value}.title`)}
-                        {m.recommended && <Badge tone="vermilion">{t("modes.recommended")}</Badge>}
-                        {on && <IconCheck size={16} className="mode-check" aria-hidden="true" />}
-                      </span>
-                      <span className="mode-body">{t(`modes.${m.value}.body`)}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </section>
-
-            {mode !== "transcript" && !byoai && (
-              <section aria-labelledby="craft-title" className="craft">
-                <h2 id="craft-title" className="section-title">
-                  {t("craft.title")}
-                </h2>
+            <section className="intent" aria-label={t("studio.intentAria")}>
+              <label className="note-line">
+                <span className="sr-only">{t("studio.noteLabel")}</span>
+                <input
+                  className="note-input"
+                  value={context.notes}
+                  maxLength={600}
+                  placeholder={t("studio.notePh")}
+                  onChange={(e) => setContext({ ...context, notes: e.target.value })}
+                  data-testid="studio-note"
+                />
+                <span className="note-hint">{t("studio.noteHint")}</span>
+              </label>
+              {output === "editorial" && (
                 <div className="craft-options" role="radiogroup" aria-label={t("craft.aria")}>
                   {(["clean", "crafted"] as const).map((c) => (
                     <label key={c} className={`craft-option${options.craftLevel === c ? " is-on" : ""}`} data-testid={`craft-${c}`}>
@@ -405,49 +405,26 @@ export function Studio() {
                     </label>
                   ))}
                 </div>
-              </section>
-            )}
-
-            <section className="disclosure">
-              <button className="disclosure-toggle" aria-expanded={contextOpen} onClick={() => setContextOpen((v) => !v)}>
-                <IconChevronDown size={18} className="chev" />
-                {t("studio.contextToggle")}
-              </button>
-              {contextOpen && (
-                <div className="disclosure-body context-grid">
-                  <TextInput label={t("context.eventTitle")} placeholder={t("context.eventTitlePh")} value={context.title} maxLength={120} onChange={(e) => setContext({ ...context, title: e.target.value })} />
-                  <TextInput label={t("context.date")} type="date" value={context.eventDate ?? ""} onChange={(e) => setContext({ ...context, eventDate: e.target.value || undefined })} />
-                  <TextInput label={t("context.speakers")} placeholder={t("context.speakersPh")} hint={t("context.speakersHint")} value={context.speakers} maxLength={400} onChange={(e) => setContext({ ...context, speakers: e.target.value })} />
-                  <TextArea label={t("context.terms")} placeholder={t("context.termsPh")} hint={t("context.termsHint")} value={context.terms} maxLength={2000} rows={2} onChange={(e) => setContext({ ...context, terms: e.target.value })} />
-                  <TextArea label={t("context.notes")} placeholder={t("context.notesPh")} value={context.notes} maxLength={6000} rows={3} onChange={(e) => setContext({ ...context, notes: e.target.value })} />
-                </div>
               )}
-            </section>
-
-            <section className="disclosure">
-              <button className="disclosure-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
-                <IconChevronDown size={18} className="chev" />
-                {t("studio.moreToggle")}
-              </button>
-              {moreOpen && (
-                <div className="disclosure-body options-grid">
-                  <Segmented label={t("options.depth")} value={options.depth} onChange={(v) => setOptions({ ...options, depth: v })} options={[{ value: "brief", label: t("options.depthBrief") }, { value: "standard", label: t("options.depthStandard") }, { value: "detailed", label: t("options.depthDetailed") }]} />
-                  <Segmented label={t("options.charts")} value={options.chartDensity} onChange={(v) => setOptions({ ...options, chartDensity: v })} options={[{ value: "lean", label: t("options.chartsLean") }, { value: "balanced", label: t("options.chartsBalanced") }, { value: "rich", label: t("options.chartsRich") }]} />
-                  <Segmented label={t("options.transcript")} value={options.attachTranscript ? "on" : "off"} onChange={(v) => setOptions({ ...options, attachTranscript: v === "on" })} options={onOff} />
-                  <Segmented label={t("options.slides")} value={options.useSlides ? "on" : "off"} onChange={(v) => setOptions({ ...options, useSlides: v === "on" })} options={onOff} />
-                  <Segmented label={t("options.language")} value={options.language} onChange={(v) => setOptions({ ...options, language: v })} options={[{ value: "zh-TW", label: t("options.langZh") }, { value: "en", label: t("options.langEn") }, { value: "auto", label: t("options.langAuto") }]} />
-                  <Segmented label={t("options.enhance")} value={options.enhanceAudio ? "on" : "off"} onChange={(v) => setOptions({ ...options, enhanceAudio: v === "on" })} options={[{ value: "on", label: t("options.enhanceOn") }, { value: "off", label: t("options.enhanceOff") }]} />
-                  <Segmented label={t("options.host")} value={options.host ? "on" : "off"} onChange={(v) => setOptions({ ...options, host: v === "on" })} options={[{ value: "off", label: t("options.hostOff") }, { value: "on", label: t("options.hostOn") }]} />
-                  <label className={`byoai${byoai ? " is-on" : ""}`}>
-                    <input type="checkbox" checked={byoai} onChange={(e) => setByoai(e.target.checked)} />
-                    <IconPackage size={22} />
-                    <span>
-                      <strong>{t("options.byoaiTitle")}</strong>
-                      <span className="muted">{t("options.byoaiBody")}</span>
-                    </span>
-                  </label>
-                </div>
-              )}
+              <div className="alt">
+                <button type="button" className="alt-link" aria-expanded={altOpen} onClick={() => setAltOpen((v) => !v)} data-testid="alt-toggle">
+                  {output === "editorial" ? t("studio.altLink") : t(`studio.alt.${output}`)}
+                  <IconChevronDown size={14} className="chev" aria-hidden="true" />
+                </button>
+                <AnimatePresence initial={false}>
+                  {altOpen && (
+                    <m.div className="alt-choices" role="radiogroup" aria-label={t("studio.altAria")} initial={reduced ? false : { opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: reduced ? 0 : 0.2 }}>
+                      {(["editorial", "transcript", "byoai"] as const).map((o) => (
+                        <label key={o} className={`alt-choice${output === o ? " is-on" : ""}`} data-testid={`alt-${o}`}>
+                          <input type="radio" name="output" checked={output === o} onChange={() => setOutput(o)} />
+                          <span className="alt-name">{t(`studio.alt.${o}`)}</span>
+                          <span className="alt-body">{t(`studio.alt.${o}Body`)}</span>
+                        </label>
+                      ))}
+                    </m.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </section>
           </div>
 
@@ -515,6 +492,9 @@ export function Studio() {
 
       {!working && (
         <section className="how" aria-labelledby="how-title">
+          <p className="pricing-strip" data-testid="pricing-strip">
+            {t("hero.pricing")} · <Link to="/pricing">{t("legal.link.pricing")}</Link>
+          </p>
           <details className="how-details">
             <summary>
               <IconChevronDown size={18} className="chev" />

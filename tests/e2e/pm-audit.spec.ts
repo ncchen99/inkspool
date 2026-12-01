@@ -88,8 +88,8 @@ test("editorial record uses PDF pages, PPTX text + speaker notes + picture, and 
 test("BYOAI pack: transcript, discrepancy report, slide text with speaker notes, images and prompt", async ({ page }) => {
   test.setTimeout(240_000);
   await uploadAll(page);
-  await page.getByRole("button", { name: "更多選項" }).click();
-  await page.locator(".byoai input").check();
+  await page.getByTestId("alt-toggle").click();
+  await page.getByTestId("alt-byoai").click();
   await payAndOpen(page);
   await expect(page.getByTestId("pack-download")).toBeVisible();
   const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("pack-download").click()]);

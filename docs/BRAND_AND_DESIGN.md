@@ -143,7 +143,7 @@ itemised bill.
 
 ## 9. Components (inventory)
 Button (primary vermilion / secondary ink outline / quiet text / danger), Field (label above, hint
-below, error in `--danger` with icon), Segmented control (for 更多選項), Mode card (3-up radio group),
+below, error in `--danger` with icon), Segmented control, Craft choice (樸素／精緻), Gallery card (3D coverflow), Drop pill + full-page drop veil, Note line,
 Drop zone, File row (name, type chip, size mono, progress rule, remove), Cost ledger (two-column,
 mono numbers, totals rule), Stage track (5 stages with Moku), Drawer (discrepancy report), Toast
 (bottom-left, auto-dismiss 5 s, `role=status`), Folder tree (HackMD-style sidebar), Record row,
@@ -155,3 +155,29 @@ Records produced by Claude follow their own embedded stylesheet (see
 `worker/lib/generation/prompt.ts`) that shares this palette and fonts but is self-contained and
 offline: inline CSS, inline SVG, data-URI images, system-font fallbacks. They carry no Inkspool chrome
 apart from a one-line colophon「由 墨軸 Inkspool 排版」 that the user can remove.
+
+## 11. The spatial layer (Phase 17)
+
+The printshop gains depth. One language on every page, defined in `src/styles/spatial.css`:
+
+- **Space, not chrome.** Objects that are genuinely objects (a record, a cost card, the creation pill)
+  float on `--depth-1` / `--depth-2` paper shadows; everything else is hairlines and air. No cards
+  inside cards, no option walls.
+- **The gallery is the hero.** The home page is one quiet line, a CSS 3D coverflow
+  (`perspective: var(--stage-perspective)` = 1200px; `rotateY`, `translateZ`, depth scale and a
+  slight edge blur, all derived from one spring position) of four real records, and one pill:
+  「放進錄音或簡報，開始整理」. Dropping a file anywhere on the page opens the Studio (full-page veil).
+- **Spring choreography.** `motion/react` springs (stiffness ≈170–260, damping ≈24–28) for the gallery,
+  presence (drop veil, disclosure) and entrances; CSS `--spring-out` for hover/press micro-motion
+  (buttons scale to .98 on press). Animation features load lazily (`LazyMotion` + `m.*`).
+  `prefers-reduced-motion`: no spring, no blur, a flatter fan, no hover lift.
+- **Mind-reading Studio.** After a drop: a borderless file list, one optional instruction line
+  「有什麼想特別留意的？（選填）」, the 樸素／精緻 choice, the TWD quote and one primary button.
+  Transcript-only and the AI pack hide behind one small link 「只要逐字稿或素材包？」. Genre, language,
+  depth, diagrams, slide use, audio enhancement and Soniox terms (from slide text and file names) are
+  inferred.
+- **Showcase records** live at `/showcase/<slug>/` as static, sandboxed files with a floating pill
+  (← 墨軸 · 原始影片 · 做一份自己的 →). Each keeps its own art direction; the gallery covers are
+  screenshots of their real first screens.
+- **Legal pages and footer** keep the Phase 16 calm two-column footer and the three NewebPay
+  disclosures (TWD pricing, support contact and hours, refund policy) in plain sight.

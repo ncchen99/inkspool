@@ -104,7 +104,21 @@
     "optionsAria": "Cost and start",
     "compactTitle": "New record",
     "startPreview": "Make a preview",
-    "trustLine": "Audio deleted after transcription · Failed jobs are free"
+    "trustLine": "Audio deleted after transcription · Failed jobs are free",
+    "intentAria": "This record",
+    "noteLabel": "Anything to pay attention to? (optional)",
+    "notePh": "Anything to pay attention to? (optional)",
+    "altLink": "Just the transcript or an AI pack?",
+    "altAria": "Record type",
+    "alt": {
+      "editorial": "Illustrated record",
+      "editorialBody": "A laid-out web record with charts",
+      "transcript": "Transcript only",
+      "transcriptBody": "Speakers and timestamps, cross-checked by two engines",
+      "byoai": "AI pack",
+      "byoaiBody": "Transcription and cross-check only; paste the pack into your own AI"
+    },
+    "noteHint": "e.g. speakers are Fang and Nien, focus on the budget, write in English"
   },
   "modes": {
     "editorial": {
@@ -649,5 +663,15 @@
       "terms": "Refunds & terms",
       "privacy": "Privacy"
     }
+  },
+  "home": {
+    "line": "Recordings in, records out",
+    "drop": "Drop audio or slides to start",
+    "dropHint": "Audio · PDF · PPTX · photos — or drop anywhere on the page"
+  },
+  "gallery": {
+    "aria": "Records made with Inkspool",
+    "open": "Open record: {title}",
+    "pick": "Pick a record"
   }
 }

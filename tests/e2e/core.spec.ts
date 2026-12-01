@@ -1,18 +1,38 @@
 import { expect, test } from "@playwright/test";
 import { choosePayNow, createRecord, wavFile } from "./helpers";
 
+test("home: 3D gallery of four real records; arrows, dots and the active card open /showcase/<slug>/", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
+  await expect(page.getByTestId("gallery-card")).toHaveCount(4);
+  await expect(page.getByTestId("gallery-open")).toHaveAttribute("href", "/showcase/naval/");
+  await page.locator(".gallery-stage").focus();
+  await page.getByTestId("gallery-card").first().focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("gallery-open")).toHaveAttribute("href", "/showcase/threshold-happiness/");
+  await page.locator(".gallery-dots button").nth(3).click();
+  await expect(page.getByTestId("gallery-open")).toHaveAttribute("href", "/showcase/ai-capital/");
+  await expect(page.getByTestId("drop-pill")).toBeVisible();
+  await page.getByTestId("gallery-open").click();
+  await page.waitForURL(/\/showcase\/ai-capital\/$/);
+  await expect(page.locator("article.ink-record h1")).toBeVisible();
+  await expect(page.locator(".ink-showcase-bar")).toContainText("做一份自己的");
+});
+
 test("guest: upload → mode → mock pipeline → preview → download HTML → share link", async ({ page, context }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("把錄音與簡報");
-  // three mode cards, more options with BYOAI toggle
+  // Phase 17 §2.4: after the drop only the files, one note line, 樸素/精緻, the quote and one CTA
   await page.setInputFiles('[data-testid="file-input"]', wavFile(3));
-  await expect(page.locator(".mode-card")).toHaveCount(3);
-  await page.getByRole("button", { name: "更多選項" }).click();
-  await expect(page.getByText("自行使用 AI（素材包）")).toBeVisible();
-  await expect(page.getByText("人聲增強與降噪")).toBeVisible();
+  await expect(page.getByTestId("studio-note")).toBeVisible();
+  await expect(page.locator(".mode-card")).toHaveCount(0);
+  await expect(page.getByTestId("craft-crafted")).toBeVisible();
+  await page.getByTestId("alt-toggle").click();
+  await expect(page.getByTestId("alt-byoai")).toBeVisible();
+  await expect(page.getByTestId("alt-transcript")).toBeVisible();
+  await page.getByTestId("alt-toggle").click();
+  await page.getByTestId("studio-note").fill("講者是方方和念誠");
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
   await expect(page.locator(".ledger")).toContainText("雜支");
-  await page.locator(".mode-card", { hasText: "詳細會議紀錄" }).click();
   await choosePayNow(page);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
@@ -122,7 +142,8 @@ test("account: OTP login claims guest work, wallet top-up, wallet-paid job", asy
   await page.getByTestId("login-code").fill(code);
   await page.getByRole("button", { name: "登入", exact: true }).click();
   await page.waitForURL(/\/library/);
-  await expect(page.getByTestId("record-row").filter({ hasText: "登入前的記錄" })).toBeVisible();
+  // the guest record (made with only the optional note line) is claimed into the new account
+  await expect(page.getByTestId("record-row")).toHaveCount(1);
 
   await page.goto("/wallet");
   await page.getByTestId("topup-300").click();

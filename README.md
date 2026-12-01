@@ -26,10 +26,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home-zh.webp" alt="Inkspool home page in Traditional Chinese: headline, drop zone and the animated story of a recording becoming a shareable page" width="900">
+  <img src="docs/screenshots/home-zh.webp" alt="Inkspool home page in Traditional Chinese: one quiet line, a 3D coverflow of four real records, and one upload pill" width="900">
 </p>
 
-Drop in a one-to-four-hour recording, with slides and photos if you have them, and pick a layout.
+Drop in a one-to-four-hour recording, with slides and photos if you have them. There is nothing to configure: genre, language, depth, diagrams and the speech-recognition glossary are inferred, and one optional line takes anything you want to point out.
 Inkspool cleans up the audio in your browser, transcribes it twice with two different engines,
 flags every place they disagree. Gemini then writes the record in clear, natural prose, and Claude
 designs it into a self-contained HTML page that opens offline forever. Edit it like a document, ask AI to revise one paragraph, and share it with a short
@@ -44,13 +44,21 @@ is deleted right after transcription.
 | | |
 |---|---|
 | ![Studio with a recording, a PDF, a PPTX and a photo uploaded, and the cost card](docs/screenshots/studio-zh.webp) | ![Finished record with the three-column summary](docs/screenshots/record-zh.webp) |
-| **Studio**: audio health badge, PDF pages attached, one TWD price, free preview first | **Record**: summary, chapters, grounded charts, verification badges |
+| **Studio**: files, one optional note line, 樸素／精緻, one TWD price and one button | **Record**: summary, chapters, grounded charts, verification badges |
 | ![Inline editor with the Ask AI drawer open](docs/screenshots/editor-ai-zh.webp) | ![Library with folders and search](docs/screenshots/library-zh.webp) |
 | **Editor**: free manual edits, AI revisions with exact cost, version history | **Library**: folders, CJK full-text search, export everything |
 | ![English home page](docs/screenshots/home-en.webp) | ![Dark mode home page](docs/screenshots/home-dark.webp) |
 | **English** UI, chosen from the browser or the 繁中 / EN switch | **Dark mode**, with Moku keeping its colours |
 | ![Unpaid preview with the unlock bar](docs/screenshots/record-preview-zh.webp) | |
 | **Pay after preview**: the first part of the record, then one tap to unlock | |
+
+| ![Naval showcase record](docs/screenshots/showcase-naval.webp) | ![AI capital war showcase record](docs/screenshots/showcase-ai-capital.webp) |
+| **Showcase**: Naval Podcast (English, 68 min) → 活在未來 | **Showcase**: a 19-minute video explainer with moving visuals |
+| ![Erick showcase record](docs/screenshots/showcase-inner-wealth.webp) | ![Yang Shih-yi showcase record](docs/screenshots/showcase-threshold-happiness.webp) |
+| **Showcase**: a podcast with one static frame for the whole episode | **Showcase**: a two-person radio-studio interview |
+
+The four showcase records are real Inkspool output from public talks, served as static, sandboxed pages
+at `/showcase/<slug>/` (no API cost per visit) and shown on the home page as a 3D gallery.
 
 <p align="center"><img src="docs/screenshots/mobile-home-zh.webp" width="280" alt="Home page on a 375 px phone"></p>
 
@@ -90,13 +98,18 @@ to Claude writing and designing on its own.
   Nova-3), aligned into a discrepancy and verification report.
 - **Slides and photos in context**: PDF text and rendered pages, PPTX text, **speaker notes** and
   embedded pictures, and resized photos are all placed next to the parts of the talk they belong to.
-- **Two-stage writing and design**: Gemini 2.5 Flash writes the manuscript with the zh-tw-writing
+- **Three-stage writing and design**: Claude drafts a fact-checked blueprint, Gemini 4 writes the manuscript with the zh-tw-writing
   principles (no AI tone, no translationese, details kept). Claude (`claude-opus-5-5`) keeps that prose
   and designs the page: a three-column summary, chapters by topic, SVG charts drawn only from real
   data, and an honest 「沒把握的地方」 (things we're not sure about) section. Each stage is its own
   line on the receipt.
-- **Craft tier**: 樸素一點 (clean, cheaper, palette still taken from your slides) or 精緻一點 (bespoke
-  illustrations redrawn from your slides). The quote shows the difference before you start.
+- **Craft tier**: 樸素一點 (clean, cheaper; Gemini 4 Hydrogen writes) or 精緻一點 (Gemini 4 Neon writes,
+  bespoke illustrations redrawn from your slides). The quote shows the difference before you start.
+- **Design Director**: the design stage works from Anthropic's frontend-design principles (one committed
+  tone, one memorable element, wide-and-narrow rhythm): 760–800 px prose with 1000 px breakouts and a
+  quiet side table of contents on wide screens.
+- **Nothing to configure**: one optional instruction line; Soniox terms are pulled from your slides and
+  file names automatically.
 - **Inline editor**: Word-style editing inside a sandbox, an Ask-AI drawer scoped to a block or the
   whole document (exact micro-billing), version history, and republishing to the same short link.
 - **Library**: folders, CJK full-text search (FTS5 trigram), export everything as a ZIP.

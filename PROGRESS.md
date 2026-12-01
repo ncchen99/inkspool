@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 17A complete; Phase 17B in progress
+- **Current Phase**: Phase 17 complete
 - **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,13 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 17B deliverables — spec §2–§3
+- Home is a 3D spatial gallery: one quiet line, a `motion/react` coverflow (perspective 1200px, spring position → rotateY / translateZ / scale / edge blur; drag, wheel, arrow keys, dots; reduced-motion flat fan) of four real records, one creation pill, full-page drop veil; pricing / how / FAQ tucked below
+- Four public showcase records, rendered with the Phase 17A pipeline and published as static sandboxed pages in `public/showcase/<slug>/` (index.html + cover.webp; `scripts/publish-showcase.mjs`): Naval 〈Live in the Future〉 (68 min, English; nocturne), 楊士毅〈沒有門檻的幸福〉 (55 min radio-studio interview; reading-room), 愛瑞克 50+Talk EP.52 (34 min, one static frame; reading-room), 小Lin說 AI 巨頭資本混戰 (19 min, moving visuals; lecture). Model cost US$2.67 / 2.08 / 1.47 / 1.60. No audio or video committed (sources stayed in /tmp)
+- Mind-reading Studio: files (borderless), one optional note line 「有什麼想特別留意的？（選填）」, 樸素／精緻, TWD quote, one CTA; 「只要逐字稿或素材包？」 link for transcript-only / AI pack. Mode cards, event form and the 更多選項 wall removed; language auto; Soniox terms auto-extracted from slide text + file names (`worker/lib/stt/autoTerms.ts`, new pipeline step `auto-terms`)
+- Spatial design layer `src/styles/spatial.css` + `docs/BRAND_AND_DESIGN.md` §11; LazyMotion keeps the entry at 110 KB gzip (motion features in a lazy 16 KB chunk); dead hero / mode-card CSS and HeroStory removed
+- Tests 273 unit/integration + 14 Playwright (gallery keyboard/dots → /showcase/<slug>/, 375 px gallery + three showcases without overflow); fresh screenshots incl. showcase-*.webp and home-gallery-zh.webp
 
 ## Phase 17A deliverables — `docs/PHASE17_DESIGN_DIRECTOR_AND_3D_GALLERY_SPEC.md` §1
 - Design Director section (frontend-design: purpose / tone / constraints / one memorable thing; type scale, wide-and-narrow rhythm, restrained colour, no generic AI chrome) in both Claude design prompts — part of the cached system prompt
@@ -251,6 +258,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 06:00`: Phase 17 complete — Design Director records, 3D gallery home, four showcases, mind-reading Studio.
 - `2026-12-02 01:00`: Phase 16 complete — copy, link tokens, footer, three-track audit fixes.
 - `2026-12-02 16:40`: Phase 15 §3 Naval v2 experiment + blueprint sizing / truncation fixes, TOC kicker fix.
 - `2026-12-02 15:40`: Phase 15 §4/§1/§2 + Gemini 4 routing shipped; NewebPay production keys live (store still under review).

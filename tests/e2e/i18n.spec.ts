@@ -6,15 +6,15 @@ test.describe("bilingual UI", () => {
   test("defaults to English from the browser, switches to 繁中, and remembers the choice", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Turn recordings and slides into records worth sharing");
-    await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Recordings in, records out");
+    await expect(page.getByRole("button", { name: "Drop audio or slides to start" })).toBeVisible();
 
     await page.getByTestId("lang-switch").getByRole("radio", { name: "繁中" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hant-TW");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("把錄音與簡報，壓成值得分享的紀錄");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
 
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("把錄音與簡報，壓成值得分享的紀錄");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
     await page.goto("/library");
     await expect(page.getByRole("link", { name: "紀錄庫" })).toBeVisible();
 

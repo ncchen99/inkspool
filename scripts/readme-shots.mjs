@@ -1,8 +1,9 @@
 // Captures the README screenshots into docs/screenshots/ against a mock-mode dev server.
 // Usage: INKSPOOL_MOCK_EXTERNAL=1 npx vite dev --port 5173 &  node scripts/readme-shots.mjs
-// Then convert to WebP for the repo: uv run --with pillow python (1600 px wide, quality 82).
+// Each PNG is converted to WebP (1600 px wide, quality 82) and the PNG removed.
 import { chromium } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import sharp from "sharp";
 
 const base = process.env.BASE ?? "http://localhost:5173";
 const out = "docs/screenshots";
@@ -100,4 +101,23 @@ const shoot = async (p, name, opts = {}) => {
   await shoot(p, "mobile-home-zh", { wait: 2000 });
   await ctx.close();
 }
+// Phase 17 showcase records (static, sandboxed): first screen on desktop, and the 3D gallery mid-flip
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  for (const slug of ["naval", "ai-capital", "inner-wealth", "threshold-happiness"]) {
+    await p.goto(`${base}/showcase/${slug}/`);
+    await shoot(p, `showcase-${slug}`, { wait: 1800 });
+  }
+  await p.goto(base + "/");
+  await p.locator(".gallery-dots button").nth(3).click();
+  await shoot(p, "home-gallery-zh", { wait: 1400 });
+  await ctx.close();
+}
 await browser.close();
+
+for (const f of readdirSync(out).filter((f) => f.endsWith(".png"))) {
+  await sharp(`${out}/${f}`).resize({ width: 1600, withoutEnlargement: true }).webp({ quality: 82 }).toFile(`${out}/${f.replace(/\.png$/, ".webp")}`);
+  unlinkSync(`${out}/${f}`);
+}
+console.log("converted to WebP");

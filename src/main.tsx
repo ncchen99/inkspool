@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/pages.css";
+import "./styles/spatial.css";
 import { App } from "./App";
 import { detectLocale, loadLocale } from "./lib/i18n";
 

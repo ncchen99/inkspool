@@ -104,7 +104,21 @@
     "optionsAria": "費用與開始",
     "compactTitle": "新紀錄",
     "startPreview": "先整理預覽",
-    "trustLine": "音檔轉完即刪・失敗不收費"
+    "trustLine": "音檔轉完即刪・失敗不收費",
+    "intentAria": "這份紀錄",
+    "noteLabel": "有什麼想特別留意的？（選填）",
+    "notePh": "有什麼想特別留意的？（選填）",
+    "altLink": "只要逐字稿或素材包？",
+    "altAria": "紀錄類型",
+    "alt": {
+      "editorial": "圖文紀錄",
+      "editorialBody": "排好版、有圖表的網頁紀錄",
+      "transcript": "只要逐字稿",
+      "transcriptBody": "分講者、附時間，兩個引擎比對過",
+      "byoai": "AI 素材包",
+      "byoaiBody": "只轉錄比對，素材和提示詞自己貼給 AI"
+    },
+    "noteHint": "例：講者是方方和念誠、重點放在預算、輸出英文"
   },
   "modes": {
     "editorial": {
@@ -649,5 +663,15 @@
       "terms": "退款政策與服務條款",
       "privacy": "隱私權政策"
     }
+  },
+  "home": {
+    "line": "錄音進來，紀錄出去",
+    "drop": "放進錄音或簡報，開始整理",
+    "dropHint": "錄音・PDF・PPTX・照片，拖進頁面任何地方也可以"
+  },
+  "gallery": {
+    "aria": "墨軸做的紀錄",
+    "open": "打開紀錄：{title}",
+    "pick": "選一份紀錄"
   }
 }

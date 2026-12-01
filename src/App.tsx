@@ -7,6 +7,10 @@ import { Moku } from "./components/mascot/Moku";
 import { Spinner } from "./components/ui";
 import { Studio } from "./pages/Studio";
 import { lazy, Suspense, useEffect } from "react";
+import { LazyMotion } from "motion/react";
+
+// motion features (springs, presence, layout) load after first paint; m.* components animate once they arrive
+const motionFeatures = () => import("./lib/motionFeatures").then((m) => m.default);
 
 // The studio is the landing page and ships in the entry chunk; every other route is split out
 // and prefetched when the browser is idle, so first visits download only what the studio needs.
@@ -57,10 +61,20 @@ function NotFound() {
   );
 }
 
+/** /showcase/<slug> without the trailing slash: hand over to the static, sandboxed record. */
+function ShowcaseRedirect({ slug }: { slug: string }) {
+  useEffect(() => {
+    if (/^[a-z0-9-]{1,40}$/.test(slug)) window.location.replace(`/showcase/${slug}/`);
+  }, [slug]);
+  return <RouteFallback />;
+}
+
 function Routes() {
   const { path } = useRouter();
   usePrefetchRoutes();
   if (path === "/") return <Studio />;
+  const sc = match("/showcase/:slug", path);
+  if (sc) return <ShowcaseRedirect slug={sc.slug!} />;
   let m = match("/jobs/:id", path);
   if (m) return <JobPage key={m.id} id={m.id!} />;
   m = match("/records/:id", path);
@@ -78,9 +92,11 @@ export function App() {
       <RouterProvider>
         <SessionProvider>
           <ToastProvider>
-            <Suspense fallback={<RouteFallback />}>
-              <Routes />
-            </Suspense>
+            <LazyMotion features={motionFeatures} strict>
+              <Suspense fallback={<RouteFallback />}>
+                <Routes />
+              </Suspense>
+            </LazyMotion>
           </ToastProvider>
         </SessionProvider>
       </RouterProvider>

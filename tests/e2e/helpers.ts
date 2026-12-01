@@ -40,8 +40,8 @@ export async function createRecord(page: Page, opts: { title?: string; file?: st
   await page.setInputFiles('[data-testid="file-input"]', opts.file ?? wavFile(3));
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
   if (opts.title) {
-    await page.getByRole("button", { name: /活動資訊/ }).click();
-    await page.getByLabel("活動名稱").fill(opts.title);
+    // Phase 17: no event form — the one optional instruction line carries names and focus
+    await page.getByTestId("studio-note").fill(opts.title);
   }
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
   await choosePayNow(page);

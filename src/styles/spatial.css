@@ -1,0 +1,401 @@
+/*
+ * Phase 17 §2.3 — the spatial layer of the design system. One quiet language on every page:
+ * architectural hairlines instead of boxes, depth from perspective and soft paper shadows, spring
+ * choreography from motion/react (always off under prefers-reduced-motion), generous air.
+ * Tokens: --depth-* (shadows for objects that float in space), --spring-* (CSS fallbacks for the
+ * motion springs), --stage-perspective.
+ */
+:root {
+  --stage-perspective: 1200px;
+  --depth-1: 0 1px 1px rgb(23 22 20 / 0.05), 0 18px 40px -24px rgb(23 22 20 / 0.28);
+  --depth-2: 0 2px 4px rgb(23 22 20 / 0.06), 0 40px 80px -36px rgb(23 22 20 / 0.42);
+  --spring-out: cubic-bezier(0.22, 1.2, 0.36, 1);
+  --hairline: color-mix(in srgb, var(--rule) 75%, transparent);
+}
+:root[data-theme="dark"] {
+  --depth-1: 0 1px 1px rgb(0 0 0 / 0.3), 0 18px 40px -24px rgb(0 0 0 / 0.7);
+  --depth-2: 0 2px 4px rgb(0 0 0 / 0.35), 0 40px 80px -36px rgb(0 0 0 / 0.85);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --depth-1: 0 1px 1px rgb(0 0 0 / 0.3), 0 18px 40px -24px rgb(0 0 0 / 0.7);
+    --depth-2: 0 2px 4px rgb(0 0 0 / 0.35), 0 40px 80px -36px rgb(0 0 0 / 0.85);
+  }
+}
+
+/* ───────────── home: one line, the gallery, one pill ───────────── */
+.home {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-5);
+  padding: clamp(var(--s-5), 5vh, var(--s-8)) 0 var(--s-6);
+  text-align: center;
+}
+.home-line {
+  font: 500 clamp(1.05rem, 0.95rem + 0.5vw, 1.3rem) / 1.5 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  max-width: 28em;
+}
+.gallery {
+  width: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+  padding-block: 8px;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-4);
+}
+.gallery-stage {
+  position: relative;
+  width: 100%;
+  perspective: var(--stage-perspective);
+  perspective-origin: 50% 45%;
+  transform-style: preserve-3d;
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+  overflow: visible;
+}
+.gallery-stage:active {
+  cursor: grabbing;
+}
+.gallery-card {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--depth-1);
+  transform-style: preserve-3d;
+  will-change: transform;
+  outline: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  outline-offset: -1px;
+  -webkit-tap-highlight-color: transparent;
+}
+.gallery-card.is-active {
+  box-shadow: var(--depth-2);
+}
+.gallery-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  pointer-events: none;
+}
+.gallery-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.gallery-caption {
+  display: grid;
+  gap: 2px;
+  min-height: 3.4em;
+}
+.gallery-meta {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+}
+.gallery-title {
+  display: inline-block;
+  max-width: 22em;
+  padding-inline: var(--s-4);
+  font: 600 var(--step-1) / 1.35 var(--font-display);
+  color: var(--ink);
+  text-decoration: none;
+  text-wrap: balance;
+}
+.gallery-title svg {
+  vertical-align: -2px;
+  margin-left: 4px;
+  transition: transform var(--dur-2) var(--spring-out);
+}
+.gallery-title:hover svg {
+  transform: translateX(3px);
+}
+.gallery-dots {
+  display: flex;
+  gap: 6px;
+}
+.gallery-dots button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.gallery-dots button::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--rule-strong);
+  transition:
+    width var(--dur-2) var(--spring-out),
+    background var(--dur-2);
+}
+.gallery-dots button[aria-selected="true"]::before {
+  width: 18px;
+  background: var(--ink);
+}
+.home-drop {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+.drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 26px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  background: var(--ink);
+  color: var(--paper);
+  font: 500 1rem / 1 var(--font-sans);
+  cursor: pointer;
+  box-shadow: var(--depth-1);
+  transition:
+    transform var(--dur-2) var(--spring-out),
+    box-shadow var(--dur-2) var(--ease-out);
+}
+.drop-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--depth-2);
+}
+.drop-pill:active {
+  transform: translateY(0) scale(0.98);
+}
+.drop-pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.home .drop-hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+/* full-page drop veil */
+.drop-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--paper) 82%, transparent);
+  pointer-events: none;
+}
+.drop-veil::before {
+  content: "";
+  position: absolute;
+  inset: 16px;
+  border: 1.5px dashed var(--vermilion);
+  border-radius: 18px;
+}
+.drop-veil p {
+  font: 600 var(--step-3) / 1.2 var(--font-display);
+  color: var(--ink);
+}
+
+/* ───────────── studio work view: files, one line, one choice ───────────── */
+.add-more {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px dashed var(--rule-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-muted);
+  font: 500 0.9rem var(--font-sans);
+  cursor: pointer;
+  transition:
+    color var(--dur-1),
+    border-color var(--dur-1);
+}
+.add-more:hover {
+  color: var(--ink);
+  border-color: var(--ink-muted);
+}
+.studio-work .file-list,
+.studio-work .file-row {
+  border: 0;
+}
+.studio-work .file-row {
+  padding: 10px 0;
+}
+.studio-work .files .section-title {
+  margin-bottom: var(--s-2);
+}
+.intent {
+  display: grid;
+  gap: var(--s-5);
+}
+.note-line {
+  display: block;
+}
+.note-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  padding: 12px 0;
+  font: 400 1.08rem / 1.5 var(--font-sans);
+  color: var(--ink);
+  border-radius: 0;
+  transition: border-color var(--dur-2) var(--ease-out);
+}
+.note-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+.note-input::placeholder {
+  color: var(--ink-muted);
+}
+.note-input:focus {
+  outline: none;
+  border-bottom-color: var(--ink);
+}
+.note-input:focus-visible {
+  box-shadow: 0 2px 0 0 var(--focus);
+}
+.alt {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+}
+.alt-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: 400 0.88rem var(--font-sans);
+  text-decoration: underline;
+  text-decoration-color: var(--link-underline);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.alt-link:hover {
+  color: var(--link-hover);
+}
+.alt-link .chev {
+  transition: transform var(--dur-2) var(--ease-out);
+}
+.alt-link[aria-expanded="true"] .chev {
+  transform: rotate(180deg);
+}
+.alt-choices {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  overflow: hidden;
+}
+.alt-choice {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: baseline;
+  padding: 8px 12px;
+  border-radius: var(--r-2);
+  cursor: pointer;
+  color: var(--ink-muted);
+}
+.alt-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.alt-choice:hover {
+  background: var(--surface);
+}
+.alt-choice.is-on {
+  background: var(--surface);
+  color: var(--ink);
+}
+.alt-choice.is-on .alt-name::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 99px;
+  background: var(--vermilion);
+  vertical-align: 2px;
+}
+.alt-choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.alt-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+.alt-body {
+  font-size: 0.86rem;
+}
+.studio-side .side-card {
+  border-color: var(--hairline);
+  box-shadow: var(--depth-1);
+}
+
+/* below the gallery: pricing + how + FAQ, quiet */
+.home + .how .pricing-strip {
+  text-align: center;
+  margin-bottom: var(--s-5);
+}
+
+@media (max-width: 640px) {
+  .home {
+    padding-top: var(--s-4);
+    gap: var(--s-4);
+  }
+  .alt-choice {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .drop-pill {
+    min-height: 48px;
+    padding: 0 20px;
+    font-size: 0.95rem;
+  }
+}
+
+/* ───────────── site-wide spatial details ───────────── */
+.btn {
+  transition:
+    transform var(--dur-1) var(--spring-out),
+    background var(--dur-1),
+    border-color var(--dur-1),
+    box-shadow var(--dur-2) var(--ease-out);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-pill,
+  .gallery-title svg,
+  .gallery-dots button::before,
+  .btn {
+    transition: none;
+  }
+  .drop-pill:hover,
+  .drop-pill:active,
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+}

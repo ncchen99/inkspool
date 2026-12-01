@@ -8,6 +8,7 @@ import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
 import { generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
 import type { WriterUsage } from "../generation/hybrid";
 import { mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
+import { autoTerms } from "../stt/autoTerms";
 import { ProviderError, type AudioSource, type ProviderHandle, type STTProvider, type TranscribeOptions, type Transcript } from "../stt/types";
 import { signUrlParams, randomId } from "../security/crypto";
 import { log } from "../security/redact";
@@ -215,6 +216,32 @@ async function copyObject(env: Env, from: string, to: string, mime: string): Pro
 /** Largest PDF whose text the Worker extracts (bigger decks rely on browser-rendered page images). */
 export const PDF_TEXT_MAX_BYTES = 32 * 1024 * 1024;
 
+/** Slide text for term inference only (small decks; the full extraction runs later in "assets"). */
+const TERMS_PDF_MAX_BYTES = 8 * 1024 * 1024;
+async function slidesTextForTerms(env: Env, uploads: UploadRow[]): Promise<string | null> {
+  const parts: string[] = [];
+  for (const up of uploads.filter((u) => u.kind === "slides")) {
+    try {
+      const obj = await env.STORAGE.get(up.r2_key);
+      if (!obj) continue;
+      if (up.detected_type === "application/pdf") {
+        if (obj.size > TERMS_PDF_MAX_BYTES) {
+          await obj.body.cancel();
+          continue;
+        }
+        const pdf = await extractPdfText(await readAll(obj.body, TERMS_PDF_MAX_BYTES));
+        parts.push(...pdf.pages.map((p) => p.text));
+      } else {
+        const deck = await extractPptx(obj.body);
+        parts.push(...deck.slides.map((x) => [x.title, x.text, x.notes].filter(Boolean).join("\n")));
+      }
+    } catch {
+      // unreadable deck: the assets step reports it; terms just come from the file names
+    }
+  }
+  return parts.length ? parts.join("\n") : null;
+}
+
 async function extractAssets(env: Env, jobId: string, recordId: string, uploads: UploadRow[]): Promise<AssetManifest> {
   const manifest: AssetManifest = { slidesMarkdown: null, slidePages: 0, assets: {} };
   const md: string[] = [];
@@ -356,6 +383,8 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     const audio = uploads.filter((u) => u.kind === "audio");
     if (audio.length === 0) throw new PipelineError("no audio", "no_audio", false);
     const opts = transcribeOptions(context);
+    // Phase 17 §2.4: no glossary form — bias Soniox with names and jargon from the slides and file names
+    opts.terms = await step.do("auto-terms", async () => autoTerms({ userTerms: opts.terms, slidesText: await slidesTextForTerms(env, uploads), filenames: uploads.map((u) => u.filename) }));
 
     const primary = primaryProvider(env);
     const transcribedMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
