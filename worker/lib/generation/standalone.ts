@@ -41,7 +41,8 @@ export function buildToc(articleHtml: string): string {
     if (!text) continue;
     // time range: the kicker right above the h2 (Phase 15), else the first timestamp after it
     const before = articleHtml.slice(Math.max(0, m.index! - 300), m.index!);
-    const kicker = /<p class="ink-kicker">\s*<span class="ts">\s*(\d{1,2}:\d{2}(?::\d{2})?)[^<]*<\/span>\s*<\/p>\s*$/.exec(before)?.[1];
+    // (block ids are added to every <p> before rendering, so allow extra attributes)
+    const kicker = /<p\b[^>]*\bclass="ink-kicker"[^>]*>\s*<span\b[^>]*\bclass="ts"[^>]*>\s*(\d{1,2}:\d{2}(?::\d{2})?)[^<]*<\/span>[\s\S]{0,80}?<\/p>\s*$/.exec(before)?.[1];
     const after = articleHtml.slice(m.index! + m[0].length, m.index! + m[0].length + 600);
     const ts = kicker ?? /<span class="ts">\s*(\d{1,2}:\d{2}(?::\d{2})?)/.exec(after)?.[1] ?? null;
     items.push({ id: m[1]!, text, ts });

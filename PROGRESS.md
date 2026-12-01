@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 15 — compliance, Gemini 4 routing, favicon/OG and readability shipped; Naval v2 experiment next
+- **Current Phase**: Phase 15 complete (compliance, Gemini 4, favicon/OG, readability, Naval v2 experiment)
 - **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
@@ -119,6 +119,7 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 - **NewebPay production**: store status on the member center is **商店審核中 (under review) for every payment method**. MerchantID / HashKey / HashIV were copied from the member center via selection + ⌘C → clipboard → `~/.config/inkspool/secrets.env` (chmod 600, never seen) → `wrangler secret put` over stdin. `NEWEBPAY_ENV=production`; live checkout verified (no payment): form posts to `https://core.newebpay.com/MPG/mpg_gateway`, TradeSha verifies with the stored keys, decrypted order has the correct NotifyURL / ReturnURL, card only. NewebPay will decline payments until the review passes. Store logo and store-level API URLs were not saved (the store-data form is under review; URLs are sent per order anyway)
 - **Gemini 4 routing**: blueprint expansion → `gemini-4-hydrogen` ($1.50 / $7.50); whole article from scratch → `gemini-4-neon` ($3 / $15). Ids verified on the key (`/v1beta/models`, 200 with thinkingLevel). No older Flash/Pro by default, never Flash-Lite
 - **§1 favicon + meta/OG**: every standalone record embeds an inline SVG reel favicon tinted with the record's accent, and always emits description, og:title/description/type/image (fallback `og-default.png` 1200×630, type from extension), og:image:width/height, twitter:card `summary_large_image`, article:published_time (build date fallback). `tests/unit/standalone.test.ts`
+- **§3 Naval v2** (`docs/NAVAL_V2_EXPERIMENT.md`): reused transcripts and stills; Claude blueprint → Gemini 4 Hydrogen → Claude design: US$2.12, 622 s, full 0:00–1:07 coverage, 0% paragraphs over 160 chars (v1: 24%), 14 kickers, 15 accent h3, TOC with times, SVG favicon, full OG. The run exposed blueprint sizing: effort medium needed 46.5k tokens and a truncated blueprint dropped the last 9 minutes → now effort low + compact notes (16k tokens here), larger cap, hard reject on `max_tokens`, tail-gap log; the quote's blueprint estimate is now data-based, so `/pricing` 1-hour examples moved to clean ≈ NT$60–70, crafted ≈ NT$70–80. TOC parser fixed for block ids; `scripts/rebuild-record.ts` rebuilds HTML from raw.json without model calls; prompts stop inline 「（推測）」 hedges
 - **§2 readability** (from Variant A): 2–4 sentence paragraphs (writer + designer; designer may split long paragraphs without rewording), accent time-range kicker `<p class="ink-kicker">` above every h2, accent h3 with a left rule, single-idea diagrams, sticky TOC from 1100px (narrow 1100–1299px, wide ≥1300px) with the kicker's start time, collapsed `<details>` on phones
 
 ## Phase 14 (in progress) — paid Gemini routing + NewebPay production
@@ -239,6 +240,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 16:40`: Phase 15 §3 Naval v2 experiment + blueprint sizing / truncation fixes, TOC kicker fix.
 - `2026-12-02 15:40`: Phase 15 §4/§1/§2 + Gemini 4 routing shipped; NewebPay production keys live (store still under review).
 - `2026-12-02 10:30`: Phase 14 part 1 — paid Gemini Pro/Flash routing, explicit NewebPay method flags; NewebPay production keys wait on the user's login.
 - `2026-12-02 02:40`: Phase 13 complete — three-stage pipeline, Flash-Lite banned for prose, migration 0006.

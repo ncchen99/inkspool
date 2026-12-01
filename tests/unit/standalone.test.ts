@@ -48,6 +48,10 @@ describe("readability: kickers, accent subheadings, short paragraphs, TOC (Phase
     expect(toc).toContain('<a href="#c0"><span class="ts">0:00:00</span>');
     expect(toc).toContain('<a href="#c4"><span class="ts">0:40:00</span>');
   });
+  it("still finds the kicker after block ids are added to every paragraph", () => {
+    const withIds = article.replace(/<p class="ink-kicker">/g, (_, i) => `<p class="ink-kicker" data-block-id="b${i}">`);
+    expect(buildToc(withIds)).toContain('<a href="#c2"><span class="ts">0:20:00</span>');
+  });
   it("base CSS styles the kicker and accent h3; the sticky rail starts at 1100px", () => {
     expect(RECORD_BASE_CSS).toContain(".ink-record .ink-kicker{");
     expect(RECORD_BASE_CSS).toMatch(/\.ink-record h3\{[^}]*color:var\(--vermilion-ink\)[^}]*border-left:3px solid var\(--vermilion\)/);
