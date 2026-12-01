@@ -345,11 +345,12 @@
   border: 0;
   background: transparent;
   padding: 0;
-  color: var(--cobalt);
+  color: var(--link);
   font-size: 0.8rem;
   font-weight: 600;
   text-decoration: underline;
-  text-underline-offset: 0.18em;
+  text-decoration-color: var(--link-underline);
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 .ai-compose {
@@ -471,4 +472,9 @@
   .mode-pill .mode-label {
     display: none;
   }
+}
+
+.link-btn:hover {
+  color: var(--link-hover);
+  text-decoration-color: var(--link-underline-hover);
 }

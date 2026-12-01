@@ -69,6 +69,15 @@ const shoot = async (p, name, opts = {}) => {
   await ctx.close();
 }
 
+// desktop, zh-TW: public pricing page with the global footer (NewebPay review disclosures)
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  await p.goto(base + "/pricing");
+  await shoot(p, "pricing-zh", { wait: 1500, shot: { fullPage: true } });
+  await ctx.close();
+}
+
 // desktop, English + dark
 {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US", deviceScaleFactor: 2 });

@@ -21,6 +21,13 @@
   --vermilion-wash: rgb(217 75 43 / 0.1);
   --cobalt: #2554c7;
   --cobalt-wash: rgb(37 84 199 / 0.1);
+  /* Editorial links (Phase 16): ink text, soft vermilion underline, warmer on hover. AA: ink 16.9:1,
+     hover --vermilion-ink 5.6:1 on paper (dark: 16.1:1 / 7.5:1). Never browser blue. */
+  --link: var(--ink);
+  --link-hover: var(--vermilion-ink);
+  --link-underline: color-mix(in srgb, var(--vermilion) 45%, transparent);
+  --link-underline-hover: var(--vermilion);
+  --focus: var(--cobalt);
   --sage: #2e7d5b;
   --sage-ink: #256b4c;
   --sage-wash: rgb(46 125 91 / 0.12);

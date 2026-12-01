@@ -9,7 +9,7 @@ test("pricing, terms, privacy and support contacts are visible without signing i
   await expect(footer).toContainText("billing@inkspool.app");
   await expect(footer).toContainText("週一至週五 10:00–18:00");
 
-  await footer.getByRole("link", { name: "收費標準（新台幣）" }).click();
+  await footer.getByRole("link", { name: "收費標準" }).click();
   await expect(page).toHaveURL(/\/pricing$/);
   const pricing = page.getByTestId("legal-pricing");
   for (const s of ["NT$30", "NT$100", "NT$300", "NT$500", "不會自動續扣"]) await expect(pricing).toContainText(s);

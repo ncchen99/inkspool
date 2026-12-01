@@ -134,17 +134,6 @@
   max-width: none;
   padding: 0;
 }
-.colophon {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-3);
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--s-5) clamp(var(--s-4), 4vw, var(--s-7));
-  border-top: 1px solid var(--rule);
-  color: var(--ink-muted);
-  font-size: 0.82rem;
-}
 .shell-wide .colophon {
   display: none;
 }

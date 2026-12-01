@@ -116,20 +116,33 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
         {children}
       </main>
       <footer className="colophon" data-testid="site-footer">
-        <div className="colophon-brand">
-          <span>
-            Inkspool <span lang="zh-Hant">{t("meta.brandZh")}</span> · {t("footer.line")}
-          </span>
-          <span className="colophon-contact">
-            {t("footer.support")} <a href="mailto:support@inkspool.app">support@inkspool.app</a> · {t("footer.billing")} <a href="mailto:billing@inkspool.app">billing@inkspool.app</a> · {t("footer.hours")}
-          </span>
+        <div className="colophon-left">
+          <p className="colophon-brand">
+            <img src="/favicon.svg" alt="" width={18} height={18} />
+            <span>
+              Inkspool <span lang="zh-Hant">{t("meta.brandZh")}</span>
+            </span>
+          </p>
+          <address className="colophon-contact">
+            <span>
+              {t("footer.support")} <a href="mailto:support@inkspool.app">support@inkspool.app</a>
+            </span>
+            <span>
+              {t("footer.billing")} <a href="mailto:billing@inkspool.app">billing@inkspool.app</a>
+            </span>
+            <span>{t("footer.hours")}</span>
+            <span>{t("footer.reply")}</span>
+          </address>
         </div>
-        <nav className="colophon-links" aria-label={t("legal.navAria")}>
-          <Link to="/pricing">{t("legal.link.pricing")}</Link>
-          <Link to="/terms">{t("legal.link.terms")}</Link>
-          <Link to="/privacy">{t("legal.link.privacy")}</Link>
-        </nav>
-        {me?.mock && <span className="badge badge-amber">{t("footer.mock")}</span>}
+        <div className="colophon-right">
+          <nav className="colophon-links" aria-label={t("legal.navAria")}>
+            <Link to="/pricing">{t("footer.pricing")}</Link>
+            <Link to="/terms">{t("footer.terms")}</Link>
+            <Link to="/privacy">{t("footer.privacy")}</Link>
+          </nav>
+          <span className="colophon-copy">© 2026 Inkspool</span>
+          {me?.mock && <span className="badge badge-amber">{t("footer.mock")}</span>}
+        </div>
       </footer>
     </div>
   );

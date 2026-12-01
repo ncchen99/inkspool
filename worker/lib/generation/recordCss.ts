@@ -19,8 +19,8 @@ body{margin:0;background:var(--paper);color:var(--ink);font:16.5px/var(--leading
 .ink-record p{max-width:44em}
 .ink-record p,.ink-record li{text-wrap:pretty}
 .ink-record p{margin:0 0 1em}
-.ink-record a{color:var(--cobalt);text-decoration-thickness:1px;text-underline-offset:.18em}
-.ink-record a:hover{text-decoration-thickness:2px}
+.ink-record a{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--vermilion) 45%,transparent);text-decoration-thickness:1px;text-underline-offset:3px;transition:color .15s,text-decoration-color .15s}
+.ink-record a:hover{color:var(--vermilion-ink);text-decoration-color:var(--vermilion)}
 .ink-record ul,.ink-record ol{padding-left:1.3em;margin:0 0 1.1em}
 .ink-record li{margin:.3em 0}
 .ink-record blockquote{margin:1.4em 0;padding:.2em 0 .2em 1.1em;border-left:1px solid var(--vermilion);font-family:var(--serif);font-size:1.08em;color:var(--ink)}
