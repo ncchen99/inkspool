@@ -119,7 +119,7 @@ describe("prompts: speakers, captions, structure, charts", () => {
   it("podcasts are chaptered chronologically with time ranges; charts keep one variable per axis", () => {
     expect(GENRE_GUIDE).toMatch(/訪談／Podcast[\s\S]*章節照時間順序走/);
     expect(GENRE_GUIDE).toContain("引句先寫中文意思，英文原句放在下一行");
-    expect(SYSTEM_PROMPT).toContain('每個 h2 後面緊接一行 <span class="ts">起–迄</span>');
+    expect(SYSTEM_PROMPT).toContain('每個 h2 前面放時間眉標 <p class="ink-kicker"><span class="ts">起–迄</span></p>');
     expect(SYSTEM_PROMPT).toContain("一個軸只放一種變數");
     expect(SYSTEM_PROMPT).toContain("最多約 6 項");
   });

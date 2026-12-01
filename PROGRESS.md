@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 14 in progress — paid Gemini routing shipped; NewebPay production keys waiting on the user's NewebPay login
+- **Current Phase**: Phase 15 — compliance, Gemini 4 routing, favicon/OG and readability shipped; Naval v2 experiment next
 - **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,13 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 15 deliverables — `docs/PHASE15_READABILITY_OG_AND_NEON_EXPERIMENT.md`
+- **§4 NewebPay store review** (live): `/pricing` 收費標準（新台幣）, `/terms` 退款政策與服務條款, `/privacy` 隱私權政策 — bilingual, public; content in `src/content/legal.ts` (prices are the quote engine's real 1-hour estimates: transcript ≈ NT$15, clean ≈ NT$40–45, crafted ≈ NT$50–60; NT$30 one-off minimum; wallet NT$100/300/500, no expiry, no auto-renew; failed-job and cap refunds; CPA Art. 19 exception with 7-day window and 3–5 business-day refunds; wallet refunds). Quiet global footer (support@ / billing@ / hours / links), TWD pricing strip + FAQ on the landing page. Unit + E2E
+- **NewebPay production**: store status on the member center is **商店審核中 (under review) for every payment method**. MerchantID / HashKey / HashIV were copied from the member center via selection + ⌘C → clipboard → `~/.config/inkspool/secrets.env` (chmod 600, never seen) → `wrangler secret put` over stdin. `NEWEBPAY_ENV=production`; live checkout verified (no payment): form posts to `https://core.newebpay.com/MPG/mpg_gateway`, TradeSha verifies with the stored keys, decrypted order has the correct NotifyURL / ReturnURL, card only. NewebPay will decline payments until the review passes. Store logo and store-level API URLs were not saved (the store-data form is under review; URLs are sent per order anyway)
+- **Gemini 4 routing**: blueprint expansion → `gemini-4-hydrogen` ($1.50 / $7.50); whole article from scratch → `gemini-4-neon` ($3 / $15). Ids verified on the key (`/v1beta/models`, 200 with thinkingLevel). No older Flash/Pro by default, never Flash-Lite
+- **§1 favicon + meta/OG**: every standalone record embeds an inline SVG reel favicon tinted with the record's accent, and always emits description, og:title/description/type/image (fallback `og-default.png` 1200×630, type from extension), og:image:width/height, twitter:card `summary_large_image`, article:published_time (build date fallback). `tests/unit/standalone.test.ts`
+- **§2 readability** (from Variant A): 2–4 sentence paragraphs (writer + designer; designer may split long paragraphs without rewording), accent time-range kicker `<p class="ink-kicker">` above every h2, accent h3 with a left rule, single-idea diagrams, sticky TOC from 1100px (narrow 1100–1299px, wide ≥1300px) with the kicker's start time, collapsed `<details>` on phones
 
 ## Phase 14 (in progress) — paid Gemini routing + NewebPay production
 - **Gemini paid billing confirmed** (2026-12-02, key probed, never printed): `gemini-3.1-pro-preview` and all full-tier Flash (3.5–3.8) return 200; 2.5 models still 404. Paid tier: prompts not used for training
@@ -232,6 +239,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 15:40`: Phase 15 §4/§1/§2 + Gemini 4 routing shipped; NewebPay production keys live (store still under review).
 - `2026-12-02 10:30`: Phase 14 part 1 — paid Gemini Pro/Flash routing, explicit NewebPay method flags; NewebPay production keys wait on the user's login.
 - `2026-12-02 02:40`: Phase 13 complete — three-stage pipeline, Flash-Lite banned for prose, migration 0006.
 - `2026-12-01 10:10`: Phase 12 complete — Naval A/B review, speakers/captions/structure/art-direction/TOC fixes.
