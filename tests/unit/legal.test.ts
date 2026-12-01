@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { BILLING_EMAIL, LEGAL, MIN_CHARGE_TWD, SUPPORT_EMAIL, TOPUP_PACKS_TWD } from "../../src/content/legal";
+import { quote } from "../../shared/pricing";
+
+const docs = Object.entries(LEGAL).flatMap(([kind, byLocale]) => Object.entries(byLocale).map(([loc, d]) => ({ id: `${kind}/${loc}`, d })));
+
+describe("public pricing, refund and privacy pages (NewebPay store review)", () => {
+  it("both languages have the same sections, and no heading ends with a period", () => {
+    for (const kind of Object.keys(LEGAL) as (keyof typeof LEGAL)[]) expect(LEGAL[kind].en.sections.length, kind).toBe(LEGAL[kind]["zh-TW"].sections.length);
+    for (const { id, d } of docs) for (const h of [d.title, ...d.sections.map((s) => s.heading)]) expect(h, `${id}: ${h}`).not.toMatch(/[。.]\s*$/);
+  });
+
+  it("pricing discloses the NT$30 minimum, the three wallet packs, no expiry and no auto-renewal", () => {
+    const zh = JSON.stringify(LEGAL.pricing["zh-TW"]);
+    const en = JSON.stringify(LEGAL.pricing.en);
+    expect(MIN_CHARGE_TWD).toBe(30);
+    expect(TOPUP_PACKS_TWD).toEqual([100, 300, 500]);
+    for (const s of ["NT$30", "NT$100", "NT$300", "NT$500", "沒有使用期限", "不會自動續扣"]) expect(zh).toContain(s);
+    for (const s of ["NT$30", "NT$100", "never expires", "No automatic renewal"]) expect(en).toContain(s);
+  });
+
+  it("the published 1-hour examples match the quote engine (within the stated ranges)", () => {
+    const base = { audioDurationsMs: [3_600_000], byoai: false, depth: "standard" as const, chartDensity: "balanced" as const, useSlides: false, slidePages: 0, slideImages: 0, photoCount: 0, secondary: "gemini" as const, host: false, writer: "gemini" as const };
+    const twd = (m: number) => (m / 1e6) * 32;
+    expect(twd(quote({ ...base, mode: "transcript" }).estimateMicros)).toBeLessThanOrEqual(20);
+    const clean = twd(quote({ ...base, mode: "editorial", craftLevel: "clean" }).estimateMicros);
+    expect(clean).toBeGreaterThanOrEqual(35);
+    expect(clean).toBeLessThanOrEqual(46);
+    const crafted = twd(quote({ ...base, mode: "editorial", craftLevel: "crafted" }).estimateMicros);
+    expect(crafted).toBeGreaterThanOrEqual(45);
+    expect(crafted).toBeLessThanOrEqual(60);
+  });
+
+  it("terms cover failed-job refunds, cap refunds, the CPA Art. 19 exception, the 7-day / 3–5 day window and wallet refunds", () => {
+    const zh = JSON.stringify(LEGAL.terms["zh-TW"]);
+    for (const s of ["全額自動退款", "差額自動退回", "第 19 條", "7 天內", "3–5 個工作天", "錢包餘額退款", SUPPORT_EMAIL, BILLING_EMAIL, "週一至週五 10:00–18:00"]) expect(zh).toContain(s);
+    const en = JSON.stringify(LEGAL.terms.en);
+    for (const s of ["automatic full refund", "Article 19", "within 7 days", "3–5 business days", "wallet balance"]) expect(en).toContain(s);
+  });
+});

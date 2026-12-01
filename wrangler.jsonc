@@ -58,6 +58,6 @@
     "EMAIL_FROM": "Inkspool <noreply@inkspool.app>",
     // 藍新金流 MPG 2.0 (TWD). Keys are secrets; NEWEBPAY_ENV can be overridden by scripts/deploy.sh.
     "PAYMENT_PROVIDER": "newebpay",
-    "NEWEBPAY_ENV": "sandbox"
+    "NEWEBPAY_ENV": "production"
   }
 }

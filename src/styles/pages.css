@@ -1819,3 +1819,24 @@
     gap: var(--s-2) var(--s-3);
   }
 }
+
+/* Phase 15 §4: quiet global footer + public pricing / terms / privacy pages */
+.colophon { align-items: flex-start; }
+.colophon-brand { display: grid; gap: 4px; }
+.colophon-contact { color: var(--ink-faint, var(--ink-muted)); }
+.colophon a { color: inherit; text-underline-offset: 0.18em; }
+.colophon-links { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.colophon-links a { text-decoration: none; }
+.colophon-links a:hover { text-decoration: underline; }
+.pricing-strip { margin: 0; font-size: 0.88rem; color: var(--ink-muted); }
+.pricing-strip a { color: inherit; }
+.legal { max-width: 720px; margin: 0 auto; padding: var(--s-6) 0 var(--s-8); }
+.legal h1 { font-family: var(--font-display); font-size: clamp(1.8rem, 1.4rem + 1.6vw, 2.4rem); margin: 0 0 var(--s-3); }
+.legal h2 { font-size: 1.15rem; margin: var(--s-6) 0 var(--s-2); }
+.legal-lede { font-size: 1.05rem; color: var(--ink); }
+.legal-updated { font-size: 0.85rem; color: var(--ink-muted); }
+.legal p, .legal li { line-height: 1.8; }
+.legal-table { width: 100%; border-collapse: collapse; margin: var(--s-3) 0; font-size: 0.95rem; }
+.legal-table th, .legal-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.legal-table th { font-weight: 600; }
+.legal-nav { display: flex; gap: var(--s-4); margin-top: var(--s-7); padding-top: var(--s-4); border-top: 1px solid var(--rule); font-size: 0.92rem; }

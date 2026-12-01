@@ -9,7 +9,7 @@ import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage,
 import { api, ApiError, errorText } from "../lib/api";
 import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob } from "../lib/upload";
 import { enhanceAudioFile, type HealthMsg } from "../lib/audioEnhance";
-import { useRouter } from "../lib/router";
+import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDuration, KIND_RULES } from "../../shared/files";
@@ -282,6 +282,9 @@ export function Studio() {
             <a className="sample-link" href="/sample/" target="_blank" rel="noopener" data-testid="sample-link">
               {t("hero.sample")} →
             </a>
+            <p className="pricing-strip" data-testid="pricing-strip">
+              {t("hero.pricing")} · <Link to="/pricing">{t("legal.link.pricing")}</Link>
+            </p>
             <ul className="trust-strip" aria-label={t("trust.aria")}>
               {TRUST.map((k) => (
                 <li key={k} title={t(`trust.${k}Body`)}>

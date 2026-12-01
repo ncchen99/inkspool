@@ -115,10 +115,20 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
       <main id="main" className="main" tabIndex={-1}>
         {children}
       </main>
-      <footer className="colophon">
-        <span>
-          Inkspool <span lang="zh-Hant">{t("meta.brandZh")}</span> · {t("footer.line")}
-        </span>
+      <footer className="colophon" data-testid="site-footer">
+        <div className="colophon-brand">
+          <span>
+            Inkspool <span lang="zh-Hant">{t("meta.brandZh")}</span> · {t("footer.line")}
+          </span>
+          <span className="colophon-contact">
+            {t("footer.support")} <a href="mailto:support@inkspool.app">support@inkspool.app</a> · {t("footer.billing")} <a href="mailto:billing@inkspool.app">billing@inkspool.app</a> · {t("footer.hours")}
+          </span>
+        </div>
+        <nav className="colophon-links" aria-label={t("legal.navAria")}>
+          <Link to="/pricing">{t("legal.link.pricing")}</Link>
+          <Link to="/terms">{t("legal.link.terms")}</Link>
+          <Link to="/privacy">{t("legal.link.privacy")}</Link>
+        </nav>
         {me?.mock && <span className="badge badge-amber">{t("footer.mock")}</span>}
       </footer>
     </div>

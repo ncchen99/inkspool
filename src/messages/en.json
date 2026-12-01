@@ -41,7 +41,10 @@
   },
   "footer": {
     "line": "Audio deleted after transcription · your records stay yours",
-    "mock": "Test mode: external services are simulated"
+    "mock": "Test mode: external services are simulated",
+    "support": "Support",
+    "billing": "Billing & disputes",
+    "hours": "Mon–Fri 10:00–18:00 Taiwan time, replies within 1–2 business days"
   },
   "hero": {
     "title": "Turn recordings and slides into records worth sharing",
@@ -54,7 +57,8 @@
     "storyDecision": "Decided",
     "storyCheck": "Check",
     "storyOffline": "Offline",
-    "sample": "See a sample record"
+    "sample": "See a sample record",
+    "pricing": "From NT$30 per run · Wallet NT$100 / 300 / 500 · No auto-renewal"
   },
   "drop": {
     "title": "Add recordings and slides",
@@ -604,7 +608,7 @@
     "q1": "Do I need an account?",
     "a1": "No. Pay once and go; sign in with email when you want a wallet or a library",
     "q2": "What does a record cost?",
-    "a2": "An hour of audio is about US$1.30 as an illustrated record, or about US$0.50 as a transcript. You see the cap first and are never charged more",
+    "a2": "One-off payments start at NT$30; a one-hour recording costs about NT$15 (transcript) to NT$60 (crafted record). Wallet packs are NT$100 / 300 / 500, never expire and never auto-renew. You see a cap before each run and are never charged above it",
     "q3": "Is my audio used for training?",
     "a3": "No. Original audio is deleted after transcription, and the paid APIs we use don't train on customer data under their terms",
     "q4": "I already pay for Claude or ChatGPT",
@@ -633,5 +637,13 @@
     "note": "Includes misc. overhead. Unlocks the full record",
     "cta": "Pay to unlock",
     "done": "Unlocked. Download, edit and share away"
+  },
+  "legal": {
+    "navAria": "Pricing and policies",
+    "link": {
+      "pricing": "Pricing (NT$)",
+      "terms": "Refunds & terms",
+      "privacy": "Privacy"
+    }
   }
 }

@@ -17,6 +17,7 @@ const loaders = {
   library: () => import("./pages/Library"),
   wallet: () => import("./pages/Wallet"),
   login: () => import("./pages/Login"),
+  legal: () => import("./pages/Legal"),
 };
 const JobPage = lazy(() => loaders.job().then((m) => ({ default: m.JobPage })));
 const RecordPage = lazy(() => loaders.record().then((m) => ({ default: m.RecordPage })));
@@ -24,6 +25,7 @@ const RecordEditor = lazy(() => loaders.editor().then((m) => ({ default: m.Recor
 const Library = lazy(() => loaders.library().then((m) => ({ default: m.Library })));
 const Wallet = lazy(() => loaders.wallet().then((m) => ({ default: m.Wallet })));
 const Login = lazy(() => loaders.login().then((m) => ({ default: m.Login })));
+const LegalPage = lazy(() => loaders.legal().then((m) => ({ default: m.LegalPage })));
 
 function RouteFallback() {
   return (
@@ -66,6 +68,7 @@ function Routes() {
   if (path === "/library") return <Library />;
   if (path === "/wallet") return <Wallet />;
   if (path === "/login") return <Login />;
+  if (path === "/pricing" || path === "/terms" || path === "/privacy") return <LegalPage kind={path.slice(1) as "pricing" | "terms" | "privacy"} />;
   return <NotFound />;
 }
 
