@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLUEPRINT_BUDGET, DEFAULT_RATES, GEMINI_RATES, PRO_WRITER_MODELS, WRITER_MODELS, blueprintTokens, finalize, geminiRate, isProseModel, quote, writerChain, type QuoteInput } from "../../shared/pricing";
+import { BLUEPRINT_BUDGET, DEFAULT_RATES, GEMINI_RATES, WRITER_MODELS, blueprintTokens, finalize, geminiRate, isProseModel, quote, writerChain, type QuoteInput } from "../../shared/pricing";
 import { BLUEPRINT_SYSTEM, buildBlueprintUserText, parseBlueprint, BlueprintFormatError } from "../../worker/lib/generation/blueprint";
 import { GeminiManuscriptWriter, WRITER_SCRATCH_SYSTEM, WRITER_SYSTEM, WriterError, writerThinking } from "../../worker/lib/generation/hybrid";
 import { MockGenerator } from "../../worker/lib/generation/mock";
@@ -47,17 +47,20 @@ describe("prose writer model selection (never Flash-Lite)", () => {
     expect(geminiRate("gemini-3.6-flash")).toEqual({ input: 0.75, audio: 0.75, output: 3.75 });
   });
 
-  it("founder's routing: expanding a blueprint → full-tier Flash; writing from scratch → Gemini Pro", () => {
-    expect(writerChain(null, "expand")).toEqual(["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"]);
-    expect(writerChain(null, "scratch")).toEqual([...PRO_WRITER_MODELS]);
-    // a preference is honoured only within its tier
-    expect(writerChain("gemini-3.1-pro-preview", "expand")).not.toContain("gemini-3.1-pro-preview");
-    expect(writerChain("gemini-3.8-flash", "scratch")).toEqual(["gemini-3.1-pro-preview"]);
-    expect(writerChain("gemini-3.7-flash", "expand")[0]).toBe("gemini-3.7-flash");
-    expect(geminiRate("gemini-3.1-pro-preview")).toEqual({ input: 2, audio: 2, output: 12 });
-    expect(writerThinking("gemini-3.1-pro-preview", "scratch")).toEqual({ thinkingLevel: "medium" });
-    expect(writerThinking("gemini-3.8-flash", "expand")).toEqual({ thinkingLevel: "low" });
+  it("founder's routing: Gemini 4 Hydrogen expands Claude's blueprint, Gemini 4 Neon writes from scratch", () => {
+    expect(writerChain(null, "expand")).toEqual(["gemini-4-hydrogen"]);
+    expect(writerChain(null, "scratch")).toEqual(["gemini-4-neon"]);
+    // a preference is honoured only within its tier; never Flash-Lite
+    expect(writerChain("gemini-4-neon", "expand")).toEqual(["gemini-4-hydrogen"]);
+    expect(writerChain("gemini-4-hydrogen", "scratch")).toEqual(["gemini-4-neon"]);
+    expect(writerChain("gemini-3.5-flash-lite", "expand")).toEqual(["gemini-4-hydrogen"]);
+    expect(geminiRate("gemini-4-neon")).toEqual({ input: 3, audio: 3, output: 15 });
+    expect(geminiRate("gemini-4-hydrogen")).toEqual({ input: 1.5, audio: 1.5, output: 7.5 });
+    expect(writerThinking("gemini-4-neon", "scratch")).toEqual({ thinkingLevel: "medium" });
+    expect(writerThinking("gemini-4-hydrogen", "expand")).toEqual({ thinkingLevel: "low" });
+    expect(isProseModel("gemini-4-neon") && isProseModel("gemini-4-hydrogen")).toBe(true);
   });
+
 
   it("the writer's system prompt follows the task (blueprint → expand rules, none → scratch planner)", async () => {
     const reply = () => json({ candidates: [{ content: { parts: [{ text: `# 稿\n${"內容".repeat(1500)}` }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 } });
@@ -123,15 +126,15 @@ describe("three-stage pricing: quote and receipt", () => {
     for (const l of q.lines) expect(l.capMicros).toBeGreaterThanOrEqual(l.estimateMicros);
   });
 
-  it("architect off: no blueprint line, the prose line is Gemini Pro at Pro rates", () => {
+  it("architect off: no blueprint line, the prose line is Gemini 4 Neon at its rates", () => {
     const q = quote({ ...base, architect: false });
     expect(q.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
     const w = q.lines.find((l) => l.item === "writer")!;
-    expect(w.label).toBe("全文撰寫（Gemini Pro）");
+    expect(w.label).toBe("全文撰寫（Gemini 4 Neon）");
     const flash = quote(base).lines.find((l) => l.item === "writer")!;
     expect(w.estimateMicros).toBeGreaterThan(flash.estimateMicros); // Pro costs more per token
-    const r = finalize({ sonioxDurationsMs: [60_000], writer: { model: "gemini-3.1-pro-preview", inputTokens: 40_000, outputTokens: 10_000 }, claude: [], hosted: false }, 50_000_000);
-    expect(r.lines.find((l) => l.item === "writer")!.amountMicros).toBe(40_000 * 2 + 10_000 * 12);
+    const r = finalize({ sonioxDurationsMs: [60_000], writer: { model: "gemini-4-neon", inputTokens: 40_000, outputTokens: 10_000 }, claude: [], hosted: false }, 50_000_000);
+    expect(r.lines.find((l) => l.item === "writer")!.amountMicros).toBe(40_000 * 3 + 10_000 * 15);
   });
 
   it("the receipt itemises the architect stage and never exceeds the cap", () => {

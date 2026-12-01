@@ -571,7 +571,7 @@ async function generateRecord(
         await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text });
       } catch (err) {
         log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
-        await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Gemini Pro 從逐字稿撰寫全文（藍圖這一步不收費）。");
+        await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
       }
     }
     const task: WriterTask = input.blueprint ? "expand" : "scratch";

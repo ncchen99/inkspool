@@ -18,13 +18,13 @@ async function runJob(notes: string) {
 }
 
 describe("three-stage pipeline fallbacks (mock providers, real D1/R2/KV)", () => {
-  it("no blueprint → Gemini Pro writes from scratch, Claude designs; the failed architect call is not billed", async () => {
+  it("no blueprint → Gemini 4 Neon writes from scratch, Claude designs; the failed architect call is not billed", async () => {
     const r = await runJob("[mock:architect-fail]");
     expect(r.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
-    expect((r.receipt.lines.find((l) => l.item === "writer") as { meta?: { model?: string } }).meta?.model).toBe("gemini-3.1-pro-preview");
+    expect((r.receipt.lines.find((l) => l.item === "writer") as { meta?: { model?: string } }).meta?.model).toBe("gemini-4-neon");
     expect(r.costs).toEqual(expect.arrayContaining(["gemini_writing", "claude_design"]));
     expect(r.costs).not.toContain("claude_blueprint");
-    expect(r.events.some((m) => m.includes("改由 Gemini Pro 從逐字稿撰寫全文"))).toBe(true);
+    expect(r.events.some((m) => m.includes("改由 Gemini 4 Neon 從逐字稿撰寫全文"))).toBe(true);
     expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
   });
 

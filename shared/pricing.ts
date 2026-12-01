@@ -81,6 +81,9 @@ export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
 /** Gemini list prices per model, µ$ per token (USD per 1M). Paid tier: prompts are not used for training. */
 export const GEMINI_RATES: Record<string, { input: number; audio: number; output: number }> = {
   // aistudio.google.com/docs/pricing, checked 2026-12-01. 3.8/3.6 Flash: 1.50 / 7.50 from 2027-01-01 — update before then
+  // Gemini 4 (founder-provided list prices, 2026-12-02; ids verified on the key via /v1beta/models)
+  "gemini-4-neon": { input: 3.0, audio: 3.0, output: 15.0 },
+  "gemini-4-hydrogen": { input: 1.5, audio: 1.5, output: 7.5 },
   "gemini-3.8-flash": { input: 0.75, audio: 0.75, output: 3.75 },
   "gemini-3.6-flash": { input: 0.75, audio: 0.75, output: 3.75 },
   "gemini-3-flash-preview": { input: 0.5, audio: 1.0, output: 3.0 },
@@ -89,28 +92,32 @@ export const GEMINI_RATES: Record<string, { input: number; audio: number; output
   "gemini-2.5-flash": { input: 0.3, audio: 1.0, output: 2.5 },
 };
 /**
- * Prose writer (stage 2): full-tier Flash only, preferred first, then fallbacks when one is
- * overloaded. Flash-Lite is banned for prose (it compressed a 19-minute talk to 40% of the target
+ * Prose writer (stage 2), founder's routing 2026-12-02: Gemini 4 Hydrogen (daily-use tier) expands
+ * Claude's blueprint; Gemini 4 Neon (high tier) writes a whole article from scratch. No older
+ * Flash/Pro by default and never Flash-Lite; if the model fails, the pipeline falls back to Claude.
+ * Historical note: Flash-Lite is banned for prose (it compressed a 19-minute talk to 40% of the target
  * and ignored attribution rules); models without a published price (3.5/3.7 Flash) are left out so
  * a receipt never bills an unpublished rate. Pro can be chosen explicitly with WRITER_MODEL.
  */
-export const WRITER_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"] as const;
+export const WRITER_MODELS = ["gemini-4-hydrogen"] as const;
 /**
  * Founder's routing (paid billing, 2026-12-02): Gemini Pro only when Gemini must build the whole
  * article AND its structure from scratch (no Claude blueprint). Stable model id, not the
  * `gemini-pro-latest` alias, so the billed rate can't silently change.
  */
-export const PRO_WRITER_MODELS = ["gemini-3.1-pro-preview"] as const;
+export const PRO_WRITER_MODELS = ["gemini-4-neon"] as const;
 
 /** True for models allowed to write prose: full-tier Gemini Flash / Pro, never Lite, image, TTS or audio variants. */
 export function isProseModel(model: string): boolean {
-  return /^gemini-[\d.]+-(flash|pro)(-preview)?$/.test(model) && !/lite/.test(model);
+  return (/^gemini-4-(neon|hydrogen)$/.test(model) || /^gemini-[\d.]+-(flash|pro)(-preview)?$/.test(model)) && !/lite/.test(model);
 }
+/** Daily-use tier: rewrites / expands Claude's blueprint (Gemini 4 Hydrogen; full-tier Flash only by explicit override). */
 export function isFlashProseModel(model: string): boolean {
-  return isProseModel(model) && /-flash(-preview)?$/.test(model);
+  return isProseModel(model) && (/^gemini-4-hydrogen$/.test(model) || /-flash(-preview)?$/.test(model));
 }
+/** High tier: whole article + structure from scratch (Gemini 4 Neon; Pro only by explicit override). */
 export function isProProseModel(model: string): boolean {
-  return isProseModel(model) && /-pro(-preview)?$/.test(model);
+  return isProseModel(model) && (/^gemini-4-neon$/.test(model) || /-pro(-preview)?$/.test(model));
 }
 
 /** What Gemini is asked to do: expand/rewrite Claude's blueprint, or write the whole article from scratch. */
@@ -124,6 +131,11 @@ export function writerChain(preferred?: string | null, task: WriterTask = "expan
   const ok = task === "scratch" ? isProProseModel : isFlashProseModel;
   const first = preferred && ok(preferred) ? [preferred] : [];
   return [...new Set([...first, ...(task === "scratch" ? PRO_WRITER_MODELS : WRITER_MODELS)])];
+}
+
+/** Display name for a writer model on quotes and receipts. */
+export function writerLabel(model: string): string {
+  return model === "gemini-4-neon" ? "Gemini 4 Neon" : model === "gemini-4-hydrogen" ? "Gemini 4 Hydrogen" : "Gemini";
 }
 
 /** Unknown Gemini models are priced at the most expensive known rate, so a quote is never understated. */
@@ -421,7 +433,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
     lines.push({
       item: "writer",
-      label: task === "scratch" ? "全文撰寫（Gemini Pro）" : "文字撰寫（Gemini）",
+      label: task === "scratch" ? `全文撰寫（${writerLabel(writerChain(input.writerModel, task)[0]!)}）` : `文字撰寫（${writerLabel(writerChain(input.writerModel, task)[0]!)}）`,
       detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
       estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
       capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
