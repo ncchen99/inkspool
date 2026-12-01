@@ -62,10 +62,11 @@ describe("hybrid writer pricing", () => {
     const solo = quote({ ...short, writer: "none" });
     const hybrid = quote({ ...short, writer: "gemini" });
     expect(solo.lines.map((l) => l.item)).not.toContain("writer");
-    expect(hybrid.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
-    // long recordings go Claude-only (the draft became a ceiling on a 68-minute podcast)
-    expect(quote({ ...base, audioDurationsMs: [60 * 60_000], writer: "gemini" }).lines.map((l) => l.item)).not.toContain("writer");
-    expect(usesWriter({ writer: "gemini", mode: "editorial", byoai: false, audioDurationsMs: [46 * 60_000] })).toBe(false);
+    expect(hybrid.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
+    expect(hybrid.architect!.outputEstimate).toBeLessThan(hybrid.claude!.outputEstimate); // a blueprint, not HTML
+    // long recordings stay three-stage now: the blueprint is what keeps long drafts complete
+    expect(quote({ ...base, audioDurationsMs: [68 * 60_000], writer: "gemini" }).lines.map((l) => l.item)).toEqual(expect.arrayContaining(["architect", "writer", "claude"]));
+    expect(usesWriter({ writer: "gemini", mode: "editorial", byoai: false, audioDurationsMs: [68 * 60_000] })).toBe(true);
     expect(hybrid.claude!.inputTokens).toBeLessThan(solo.claude!.inputTokens);
     expect(hybrid.writer!.inputTokens).toBeGreaterThan(0);
     // transcript mode and BYOAI never run the writer
@@ -87,13 +88,17 @@ describe("hybrid prompts", () => {
     expect(WRITER_SYSTEM).toContain("不是 X，而是 Y");
     expect(WRITER_SYSTEM).toContain("壓太乾");
     expect(buildWriterUserText(i)).toContain("<transcript>");
-    const design = buildDesignUserText({ ...i, manuscript: "# 標題\n方方說三月十五號上線" }, "# 版型");
+    // stage 2 writes from the verified blueprint; the transcript is only for voice and quotes
+    const withBlueprint = buildWriterUserText({ ...i, blueprint: "## 章節計畫\n### 網站搬家｜0:00–0:05\n- 要點：三月十五號上線（方方，0:01:00）" });
+    expect(withBlueprint).toContain("<blueprint>");
+    expect(withBlueprint).toContain("事實以藍圖為準");
+    expect(WRITER_SYSTEM).toContain("藍圖是唯一的事實來源");
+    const design = buildDesignUserText({ ...i, blueprint: "## 章節計畫\n…", manuscript: "# 標題\n方方說三月十五號上線" }, "# 版型");
     expect(design).toContain("<manuscript>");
-    expect(design).toContain("忠實保留撰稿人的句子");
-    // the primary transcript rides along as a reference for restoring details, never the secondary
-    expect(design).toContain("<transcript>");
-    expect(design).toContain("核對用");
-    expect(design.match(/<\/transcript>/g)).toHaveLength(1);
+    expect(design).toContain("逐字保留撰稿人的句子");
+    expect(design).toContain("<blueprint>");
+    // stage 3 no longer reads raw transcripts: the blueprint is the fact source
+    expect(design).not.toContain("<transcript>");
     expect(design).toContain(craftInstruction("clean"));
     const blocks = buildEditorialContent({ ...i, manuscript: "# 標題" });
     expect((blocks[0] as { text: string }).text).toContain("<manuscript>");
@@ -127,12 +132,12 @@ describe("GeminiManuscriptWriter", () => {
       if (req.url.includes("gemini-3.8-flash")) return new Response("busy", { status: 503 });
       return json({ candidates: [{ content: { parts: [{ text: "# 稿" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
     }]]);
-    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch, 1000, []).write(await enInput(), 8_000);
+    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.6-flash"], stub.fetch as typeof fetch, 1000, []).write(await enInput(), 8_000);
     expect(n).toBe(2);
-    expect(m.usage.model).toBe("gemini-3.5-flash-lite"); // billed at the model that actually wrote
+    expect(m.usage.model).toBe("gemini-3.6-flash"); // billed at the model that actually wrote
     // a non-retryable failure (bad request) doesn't burn through the chain
     const bad = fetchStub([[/generateContent/, () => new Response("bad", { status: 400 })]]);
-    await expect(new GeminiManuscriptWriter("k", ["a", "b"], bad.fetch as typeof fetch, 1000, []).write(await enInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
+    await expect(new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.6-flash"], bad.fetch as typeof fetch, 1000, []).write(await enInput(), 8_000)).rejects.toBeInstanceOf(WriterError);
     expect(bad.calls).toHaveLength(1);
   });
   it("retries an overloaded model after a short wait before falling back", async () => {
@@ -142,7 +147,7 @@ describe("GeminiManuscriptWriter", () => {
       if (n === 1) return new Response("busy", { status: 503 });
       return json({ candidates: [{ content: { parts: [{ text: "# 稿" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
     }]]);
-    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch, 1000, [1]).write(await enInput(), 8_000);
+    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.6-flash"], stub.fetch as typeof fetch, 1000, [1]).write(await enInput(), 8_000);
     expect(n).toBe(2);
     expect(m.usage.model).toBe("gemini-3.8-flash"); // same model, second attempt
   });
@@ -153,7 +158,6 @@ describe("GeminiManuscriptWriter", () => {
     expect(targetChars({ ...input, primary: { ...input.primary, durationMs: 19 * 60_000 } })).toBe(3_400);
     expect(targetChars({ ...input, primary: { ...input.primary, durationMs: 60_000 } })).toBe(1_800); // floor
     expect(buildWriterUserText(input)).toMatch(/正文長度：約 \d+ 字以上/);
-    expect(WRITER_SYSTEM).toContain("<inventory>");
   });
   it("a draft far below the length target is retried once with feedback, then the next model is tried", async () => {
     const bodies: string[] = [];
@@ -163,10 +167,10 @@ describe("GeminiManuscriptWriter", () => {
       const short = bodies.length <= 2; // first model: short twice → next model
       return json({ candidates: [{ content: { parts: [{ text: short ? "# 稿\n太短" : `# 稿\n${long}` }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
     }]]);
-    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], stub.fetch as typeof fetch, 1000, []).write(await genInput(), 8_000);
+    const m = await new GeminiManuscriptWriter("k", ["gemini-3.8-flash", "gemini-3.6-flash"], stub.fetch as typeof fetch, 1000, []).write(await genInput(), 8_000);
     expect(bodies).toHaveLength(3);
     expect(bodies[1]).toContain("上一版太短");
-    expect(m.usage.model).toBe("gemini-3.5-flash-lite");
+    expect(m.usage.model).toBe("gemini-3.6-flash");
   });
   it("the mock writer is deterministic and reports usage", async () => {
     const m = await new MockManuscriptWriter().write(await genInput());

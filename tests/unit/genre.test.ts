@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ART_DIRECTION, GENRE_GUIDE, genreHintLine, guessGenre } from "../../worker/lib/generation/genre";
 import { SYSTEM_PROMPT, buildUserText, modeInstruction } from "../../worker/lib/generation/prompt";
-import { WRITER_SYSTEM } from "../../worker/lib/generation/hybrid";
+import { BLUEPRINT_SYSTEM } from "../../worker/lib/generation/blueprint";
 import { normaliseMeta } from "../../worker/lib/generation/parse";
 
 type Seg = { speaker: string | null; text: string; startMs: number; endMs: number };
@@ -68,7 +68,7 @@ describe("guessGenre", () => {
 
 describe("genre- and tone-adaptive prompts", () => {
   it("both writers carry the genre guide; no forced empty decision boxes", () => {
-    for (const p of [SYSTEM_PROMPT, WRITER_SYSTEM]) {
+    for (const p of [SYSTEM_PROMPT, BLUEPRINT_SYSTEM]) {
       expect(p).toContain(GENRE_GUIDE);
       expect(p).toContain("不要寫「無」");
     }

@@ -184,6 +184,7 @@
       "claudeIndex": "標題與目錄（Claude）",
       "hosting": "分享網址與託管",
       "tip": "雜支",
+      "architect": "架構與查核（Claude）",
       "writer": "文字撰寫（Gemini）",
       "claudeDesign": "排版設計（Claude）"
     },

@@ -4,9 +4,11 @@ import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
 import { genreHintLine, guessGenre } from "./genre";
+import { BLUEPRINT_SYSTEM, BlueprintFormatError, blueprintBlock, buildBlueprintUserText, parseBlueprint } from "./blueprint";
 import { SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
 import { buildDesignUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
+import type { BlueprintOutput } from "./types";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -63,7 +65,7 @@ export function buildEditorialContent(input: GenerationInput): Anthropic.Beta.Me
     ? buildDesignUserText({ ...input, manuscript: input.manuscript }, modeInstruction(promptOptions(input)))
     : `${craftInstruction(input.options.craftLevel)}
 
-${buildClaudeOnlyText(input)}`;
+${buildClaudeOnlyText(input)}${input.blueprint ? `\n\n${blueprintBlock(input.blueprint)}\n上面是總編輯查核過的藍圖：講者歸屬、章節和事實照藍圖寫，文字由你直接撰寫並排版。` : ""}`;
   const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = [{ type: "text", text }];
   for (const img of input.images) {
     blocks.push({ type: "text", text: `asset id: ${img.id}` });
@@ -122,6 +124,18 @@ export class ClaudeGenerator implements HtmlGenerator {
       if (err instanceof Anthropic.BadRequestError) throw new GenerationError(`Claude 拒絕了請求：${err.message.slice(0, 200)}`, "api", false);
       if (err instanceof Anthropic.InternalServerError || err instanceof Anthropic.APIConnectionError) throw new GenerationError("Claude 暫時無法連線", "api", true);
       if (err instanceof Anthropic.APIError) throw new GenerationError(`Claude API 錯誤（${err.status ?? "?"}）`, "api", (err.status ?? 500) >= 500);
+      throw err;
+    }
+  }
+
+  /** Stage 1: the fact-checked editorial blueprint (notes, not HTML), effort medium. */
+  async blueprint(input: GenerationInput, maxTokens: number): Promise<BlueprintOutput> {
+    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_SYSTEM, [{ type: "text", text: buildBlueprintUserText(input) }], "medium");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    try {
+      return { text: parseBlueprint(text), usage };
+    } catch (err) {
+      if (err instanceof BlueprintFormatError) throw new GenerationError(`編輯藍圖不完整：${err.message}`, final.stop_reason === "max_tokens" ? "truncated" : "format", false, usage);
       throw err;
     }
   }

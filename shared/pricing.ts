@@ -80,13 +80,32 @@ export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
 
 /** Gemini list prices per model, µ$ per token (USD per 1M). Paid tier: prompts are not used for training. */
 export const GEMINI_RATES: Record<string, { input: number; audio: number; output: number }> = {
-  // through 2026-12-31; Google lists 1.50 / 7.50 from 2027-01-01 — update before then
+  // aistudio.google.com/docs/pricing, checked 2026-12-01. 3.8/3.6 Flash: 1.50 / 7.50 from 2027-01-01 — update before then
   "gemini-3.8-flash": { input: 0.75, audio: 0.75, output: 3.75 },
+  "gemini-3.6-flash": { input: 0.75, audio: 0.75, output: 3.75 },
+  "gemini-3-flash-preview": { input: 0.5, audio: 1.0, output: 3.0 },
+  "gemini-3.1-pro-preview": { input: 2.0, audio: 2.0, output: 12.0 },
   "gemini-3.5-flash-lite": { input: 0.3, audio: 0.3, output: 2.5 },
   "gemini-2.5-flash": { input: 0.3, audio: 1.0, output: 2.5 },
 };
-/** Stage-1 manuscript writer: preferred model first, then the fallback used when it is overloaded. */
-export const WRITER_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
+/**
+ * Prose writer (stage 2): full-tier Flash only, preferred first, then fallbacks when one is
+ * overloaded. Flash-Lite is banned for prose (it compressed a 19-minute talk to 40% of the target
+ * and ignored attribution rules); models without a published price (3.5/3.7 Flash) are left out so
+ * a receipt never bills an unpublished rate. Pro can be chosen explicitly with WRITER_MODEL.
+ */
+export const WRITER_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"] as const;
+
+/** True for models allowed to write prose: full-tier Gemini Flash / Pro, never Lite, image, TTS or audio variants. */
+export function isProseModel(model: string): boolean {
+  return /^gemini-[\d.]+-(flash|pro)(-preview)?$/.test(model) && !/lite/.test(model);
+}
+
+/** The writer chain actually used: an explicit preference first (if allowed), then WRITER_MODELS. */
+export function writerChain(preferred?: string | null): string[] {
+  const first = preferred && isProseModel(preferred) ? [preferred] : [];
+  return [...new Set([...first, ...WRITER_MODELS])];
+}
 
 /** Unknown Gemini models are priced at the most expensive known rate, so a quote is never understated. */
 export function geminiRate(model: string | undefined): { input: number; audio: number; output: number } {
@@ -129,6 +148,7 @@ export type LineItem =
   | "soniox"
   | "gemini"
   | "deepgram"
+  | "architect"
   | "writer"
   | "claude"
   | "hosting"
@@ -148,8 +168,10 @@ export interface Quote {
   capMicros: number;
   audioMinutes: number;
   claude?: { model: string; inputTokens: number; outputEstimate: number; maxTokens: number };
-  /** stage-1 Gemini manuscript, when the hybrid pipeline runs */
+  /** stage-2 Gemini prose, when the three-stage pipeline runs */
   writer?: { inputTokens: number; outputEstimate: number; maxTokens: number };
+  /** stage-1 Claude editorial blueprint, when the three-stage pipeline runs */
+  architect?: { model: string; inputTokens: number; outputEstimate: number; maxTokens: number };
   stripe: StripeAdvice;
   /** provider-aware checkout advice (added by the Worker, which knows the payment provider) */
   pay?: PayAdvice;
@@ -225,7 +247,23 @@ export function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity,
   return Math.min(Math.round(base + minutes * 40), maxTokensFor(mode, depth, chart, craft, minutes));
 }
 
-/** Stage-1 manuscript (Gemini) size: the prose of the record, without markup. Includes a small thinking budget. */
+/**
+ * Stage-1 editorial blueprint (Claude architect): dense notes, not HTML, so it is small next to the
+ * design stage. Includes adaptive thinking at effort medium. Grows with the recording.
+ */
+export const BLUEPRINT_BUDGET = { estimate: 4_000, max: 12_000, estimatePerMin: 90, maxPerMin: 220 };
+export const BLUEPRINT_SYSTEM_TOKENS = 3_500;
+
+export function blueprintTokens(input: QuoteInput, minutes: number): { input: number; outEstimate: number; outMax: number } {
+  const e = INPUT_ESTIMATE;
+  let tokens = BLUEPRINT_SYSTEM_TOKENS + minutes * e.primaryPerMinute;
+  if (input.secondary !== "none") tokens += minutes * e.secondaryPerMinute + e.reportBase + minutes * e.reportPerMinute;
+  if (input.useSlides) tokens += input.slidePages * e.slideTextPerPage;
+  const b = BLUEPRINT_BUDGET;
+  return { input: Math.round(tokens), outEstimate: Math.round(b.estimate + minutes * b.estimatePerMin), outMax: Math.min(MAX_OUTPUT_TOKENS, Math.round(b.max + minutes * b.maxPerMin)) };
+}
+
+/** Stage-2 manuscript (Gemini) size: the prose of the record, without markup. Includes a small thinking budget. */
 export const WRITER_BUDGET: Record<Depth, { estimate: number; max: number }> = {
   brief: { estimate: 5_000, max: 10_000 },
   standard: { estimate: 8_000, max: 16_000 },
@@ -235,33 +273,28 @@ export const WRITER_SYSTEM_TOKENS = 4_500;
 
 export function writerTokens(input: QuoteInput, minutes: number): { input: number; outEstimate: number; outMax: number } {
   const e = INPUT_ESTIMATE;
-  let tokens = WRITER_SYSTEM_TOKENS + minutes * e.primaryPerMinute;
-  if (input.secondary !== "none") tokens += e.reportBase + minutes * e.reportPerMinute;
-  if (input.useSlides) tokens += input.slidePages * e.slideTextPerPage;
+  // the verified blueprint + the primary transcript (for voice and verbatim quotes)
+  const tokens = WRITER_SYSTEM_TOKENS + blueprintTokens(input, minutes).outEstimate + minutes * e.primaryPerMinute;
   const b = WRITER_BUDGET[input.depth];
   return { input: Math.round(tokens), outEstimate: Math.round(b.estimate + minutes * 30), outMax: b.max + Math.round(minutes * 60) };
 }
 
-/** True when the two-stage pipeline runs for this job. */
 /**
- * Above this, the hybrid's Gemini draft becomes a ceiling rather than a head start (Phase 12: a
- * 68-minute podcast got a 40%-length draft that Claude then rewrote ~70% of), so long recordings go
- * Claude-only. Quote and pipeline both decide through usesWriter, so the price matches the path.
+ * True when the three-stage pipeline runs: Claude architect (blueprint) → Gemini prose → Claude
+ * design. Long recordings included: the blueprint is what keeps a long draft complete and correct
+ * (Phase 12 had routed >45 min to Claude-only; the architect stage replaces that workaround).
+ * Quote and pipeline both decide through usesWriter, so the price matches the path.
  */
-export const WRITER_MAX_MINUTES = 45;
-
 export function usesWriter(input: Pick<QuoteInput, "writer" | "mode" | "byoai"> & { audioDurationsMs?: number[] }): boolean {
-  const minutes = (input.audioDurationsMs ?? []).reduce((a, b) => a + b, 0) / 60_000;
-  return input.writer === "gemini" && input.mode !== "transcript" && !input.byoai && minutes <= WRITER_MAX_MINUTES;
+  return input.writer === "gemini" && input.mode !== "transcript" && !input.byoai;
 }
 
-export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, manuscriptTokens?: number): number {
+export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, manuscriptTokens?: number, blueprintTokensOut?: number): number {
   const e = INPUT_ESTIMATE;
   let tokens = e.systemPrompt;
   if (manuscriptTokens != null) {
-    // hybrid: Claude designs from Gemini's manuscript, with the primary transcript as an editing
-    // reference (restore dropped details, check facts) instead of reading both transcripts
-    tokens += manuscriptTokens + e.reportBase + minutes * e.primaryPerMinute;
+    // three-stage: Claude designs from Gemini's prose + the verified blueprint (no raw transcripts)
+    tokens += manuscriptTokens + (blueprintTokensOut ?? 0) + e.reportBase;
   } else {
     tokens += minutes * e.primaryPerMinute;
     if (input.secondary !== "none" && input.mode !== "transcript") {
@@ -341,7 +374,19 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
 
   let claude: Quote["claude"];
   let writer: Quote["writer"];
+  let architect: Quote["architect"];
   if (usesWriter(input)) {
+    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    const r = claudeRate(model, rates);
+    const b = blueprintTokens(input, minutes);
+    architect = { model, inputTokens: b.input, outputEstimate: b.outEstimate, maxTokens: b.outMax };
+    lines.push({
+      item: "architect",
+      label: "架構與查核（Claude）",
+      detail: `約 ${formatTokens(b.input)} 輸入 + ${formatTokens(b.outEstimate)} 輸出 tokens`,
+      estimateMicros: Math.round(b.input * r.input + b.outEstimate * r.output),
+      capMicros: Math.round(b.input * INPUT_ESTIMATE.capFactor * r.input + b.outMax * r.output),
+    });
     const w = writerTokens(input, minutes);
     const wr = geminiRate(input.writerModel ?? WRITER_MODELS[0]);
     writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
@@ -357,8 +402,8 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
     const craft = input.craftLevel ?? "crafted";
     const r = claudeRate(model, rates);
-    const inTok = estimateClaudeInputTokens(input, minutes, writer?.outputEstimate);
-    const inCapTok = writer ? estimateClaudeInputTokens(input, minutes, writer.maxTokens) : inTok;
+    const inTok = estimateClaudeInputTokens(input, minutes, writer?.outputEstimate, architect?.outputEstimate);
+    const inCapTok = writer ? estimateClaudeInputTokens(input, minutes, writer.maxTokens, architect?.maxTokens) : inTok;
     const outEst = outputEstimateFor(input.mode, input.depth, input.chartDensity, minutes, craft);
     const maxTok = maxTokensFor(input.mode, input.depth, input.chartDensity, craft, minutes);
     const est = Math.round(inTok * r.input + outEst * r.output);
@@ -380,7 +425,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
 
   const estimateMicros = lines.reduce((a, l) => a + l.estimateMicros, 0);
   const capMicros = lines.reduce((a, l) => a + l.capMicros, 0);
-  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, writer, stripe: stripeAdvice(capMicros, rates) };
+  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, writer, architect, stripe: stripeAdvice(capMicros, rates) };
 }
 
 export function microsToCentsCeil(micros: number): number {
@@ -437,8 +482,10 @@ export interface ActualUsage {
   sonioxDurationsMs: number[];
   gemini?: { audioTokens: number; textTokens: number; outputTokens: number };
   deepgramDurationMs?: number;
-  /** stage-1 manuscript written by Gemini (hybrid pipeline) */
+  /** stage-2 prose written by Gemini (three-stage pipeline) */
   writer?: { model: string; inputTokens: number; outputTokens: number };
+  /** stage-1 editorial blueprint written by Claude (three-stage pipeline) */
+  architect?: { model: string; usage: ClaudeUsage }[];
   claude?: { model: string; usage: ClaudeUsage }[];
   hosted: boolean;
 }
@@ -491,6 +538,17 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       detail: `${formatMinutes(actual.deepgramDurationMs / 60_000)} 音訊`,
       meta: { minutes: actual.deepgramDurationMs / 60_000 },
       amountMicros: deepgramCostMicros(actual.deepgramDurationMs, rates),
+    });
+  }
+  for (const c of actual.architect ?? []) {
+    const u = c.usage;
+    const inTok = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    lines.push({
+      item: "architect",
+      label: `架構與查核（${c.model}）`,
+      detail: `${formatTokens(inTok)} 輸入 + ${formatTokens(u.output_tokens)} 輸出 tokens`,
+      meta: { inputTokens: inTok, outputTokens: u.output_tokens, model: c.model },
+      amountMicros: claudeCostMicros(u, c.model, rates),
     });
   }
   if (actual.writer) {

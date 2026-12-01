@@ -1,6 +1,6 @@
 import { artDirectionWarnings } from "../generation/recordCss";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote } from "../../../shared/pricing";
+import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
@@ -419,6 +419,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         hosted: options.host,
         claude: result.claude.map((u) => ({ model: u.model, usage: u.usage })),
         ...(result.writer ? { writer: result.writer } : {}),
+        ...(result.architect ? { architect: result.architect.map((u) => ({ model: u.model, usage: u.usage })) } : {}),
       };
       if (s?.usage.kind === "gemini") actual.gemini = { audioTokens: s.usage.audioTokens, textTokens: s.usage.textTokens, outputTokens: s.usage.outputTokens };
       else if (s && config(env).secondary === "deepgram") actual.deepgramDurationMs = s.durationMs;
@@ -428,7 +429,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         env.DB.prepare("INSERT INTO cost_events (id, job_id, item, quantity, unit, unit_cost_micros, amount_micros, meta_json, created_at) VALUES (?, ?, ?, 1, 'line', ?, ?, ?, ?)").bind(
           randomId("cost"),
           jobId,
-          l.item === "claude" ? (result.writer ? "claude_design" : "claude_output") : l.item === "writer" ? "gemini_writing" : l.item,
+          l.item === "claude" ? (result.writer ? "claude_design" : "claude_output") : l.item === "writer" ? "gemini_writing" : l.item === "architect" ? "claude_blueprint" : l.item,
           l.amountMicros,
           l.amountMicros,
           JSON.stringify({ label: l.label, detail: l.detail }),
@@ -477,11 +478,13 @@ export async function failJob(env: Env, jobId: string, code: string, message: st
 export interface GenerationResult {
   claude: ModelUsage[];
   writer?: WriterUsage;
+  /** stage-1 blueprint usage (three-stage pipeline) */
+  architect?: ModelUsage[];
 }
 
 export function normaliseResult(r: GenerationResult | ModelUsage[] | null | undefined): GenerationResult {
   if (!r) return { claude: [] };
-  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}) };
+  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}), ...(r.architect?.length ? { architect: r.architect } : {}) };
 }
 
 async function generateRecord(
@@ -548,23 +551,37 @@ async function generateRecord(
     model: cfg.claudeModel,
     maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity, a.options.craftLevel ?? "crafted", a.primary.durationMs / 60_000),
   };
-  // Stage 1 (hybrid): Gemini writes the manuscript. Any failure falls back to Claude-only; a failed
-  // writer call is never billed.
+  // Three-stage pipeline: (1) Claude architect writes the fact-checked editorial blueprint,
+  // (2) Gemini (full-tier Flash/Pro, never Lite) writes the prose from it, (3) Claude designs.
+  // Fallbacks: no blueprint → Claude-only as before (a failed architect call is not billed);
+  // no prose → Claude-only that still follows the blueprint (the blueprint is used, so it is billed).
   let writerUsage: WriterUsage | undefined;
+  let architectUsage: ModelUsage[] | undefined;
   const writer = a.job.mode !== "transcript" ? manuscriptWriter(env) : null;
   if (writer && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai, audioDurationsMs: [a.primary.durationMs] })) {
+    const minutes = a.primary.durationMs / 60_000;
+    const q: QuoteInput = { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false };
     try {
-      const w = writerTokens(
-        { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false },
-        a.primary.durationMs / 60_000,
-      );
-      const m = await writer.write(input, w.outMax);
-      input.manuscript = m.text;
-      writerUsage = m.usage;
-      await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text });
+      await jobEvent(env.DB, a.job.id, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
+      const b = await gen.blueprint(input, blueprintTokens(q, minutes).outMax);
+      input.blueprint = b.text;
+      architectUsage = b.usage;
+      await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text });
     } catch (err) {
-      log("warn", "writer.failed", { jobId: a.job.id, error: String(err) });
-      await jobEvent(env.DB, a.job.id, "generating", "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
+      log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
+      await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Claude 直接撰寫與排版（這一步不收費）。");
+    }
+    if (input.blueprint) {
+      try {
+        await jobEvent(env.DB, a.job.id, "generating", "依藍圖撰寫文字。");
+        const m = await writer.write(input, writerTokens(q, minutes).outMax);
+        input.manuscript = m.text;
+        writerUsage = m.usage;
+        await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text });
+      } catch (err) {
+        log("warn", "writer.failed", { jobId: a.job.id, error: String(err) });
+        await jobEvent(env.DB, a.job.id, "generating", "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。");
+      }
     }
   }
   let article: string;
@@ -601,7 +618,7 @@ async function generateRecord(
   const size = await writeStandalone(env, a.recordId, source);
   await insertRecord(env, a, { kind: "html", title: meta.title, summary: meta.summary, tags: meta.tags, size, lang, eventDate: source.eventDate });
   await ensureInitialRevision(env, a.recordId);
-  return { claude: usage, ...(writerUsage ? { writer: writerUsage } : {}) };
+  return { claude: usage, ...(writerUsage ? { writer: writerUsage } : {}), ...(architectUsage ? { architect: architectUsage } : {}) };
 }
 
 async function insertRecord(

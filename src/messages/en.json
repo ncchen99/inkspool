@@ -184,6 +184,7 @@
       "claudeIndex": "Title and contents (Claude)",
       "hosting": "Share link and hosting",
       "tip": "Misc. overhead",
+      "architect": "Blueprint & fact-check (Claude)",
       "writer": "Writing (Gemini)",
       "claudeDesign": "Layout & design (Claude)"
     },

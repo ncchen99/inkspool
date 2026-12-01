@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { MOODS, RECORD_BASE_CSS, FONT_STYLESHEET, artDirectionWarnings, moodCss } from "../../worker/lib/generation/recordCss";
 import { buildStandaloneHtml, buildToc, insertToc } from "../../worker/lib/generation/standalone";
 import { SYSTEM_PROMPT, buildUserText } from "../../worker/lib/generation/prompt";
-import { WRITER_SYSTEM, buildDesignUserText, buildWriterUserText } from "../../worker/lib/generation/hybrid";
+import { buildDesignUserText, buildWriterUserText } from "../../worker/lib/generation/hybrid";
+import { BLUEPRINT_SYSTEM, buildBlueprintUserText } from "../../worker/lib/generation/blueprint";
 import { ART_DIRECTION, GENRE_GUIDE } from "../../worker/lib/generation/genre";
 import { PHOTO_CAPTION_RULES, SPEAKER_MAP_RULES } from "../../worker/lib/generation/roster";
 import { englishNumbersToDigits, numbersIn } from "../../worker/lib/crossref/normalize";
@@ -94,22 +95,24 @@ describe("prompts: speakers, captions, structure, charts", () => {
 
   it("context.speakers reaches the writer, the designer and the Claude-only prompt", () => {
     expect(buildWriterUserText(input)).toContain("與會者名單（使用者提供，以這個寫法為準）：Naval、Garry Tan、Daniel Francis");
+    expect(buildBlueprintUserText(input)).toContain("與會者名單（使用者提供，以這個寫法為準）：Naval、Garry Tan、Daniel Francis");
     expect(buildDesignUserText({ ...input, manuscript: "# t" }, "# 版型")).toContain("與會者名單（使用者提供，以這個寫法為準）：Naval、Garry Tan、Daniel Francis");
     const claudeOnly = buildUserText({ options: { mode: "editorial", depth: "standard", chartDensity: "balanced", language: "zh-TW", useSlides: false, hasPhotos: true, hasSecondary: false }, context: input.context, speakerMap: new Map(), primaryCompact: "", secondaryCompact: null, reportMarkdown: "", slidesText: null, assets: [], durationLabel: "1 分鐘" });
     expect(claudeOnly).toContain("Naval、Garry Tan、Daniel Francis");
   });
 
-  it("speaker attribution is verified per time window; the designer may correct it", () => {
-    expect(WRITER_SYSTEM).toContain(SPEAKER_MAP_RULES);
+  it("speaker attribution is resolved per time window in the blueprint; the designer follows it", () => {
+    expect(BLUEPRINT_SYSTEM).toContain(SPEAKER_MAP_RULES);
     expect(SYSTEM_PROMPT).toContain(SPEAKER_MAP_RULES);
-    const design = buildDesignUserText({ ...input, manuscript: "# t" }, "# 版型");
-    expect(design).toContain("講者歸屬例外");
-    expect(design).toContain("不要出現撰稿人、紀錄稿、排版時、設計師");
+    const design = buildDesignUserText({ ...input, blueprint: "## 章節計畫", manuscript: "# t" }, "# 版型");
+    expect(design).toContain("講者名字照藍圖的「講者對照表」");
+    expect(design).toContain("不要出現總編輯、藍圖、撰稿人、紀錄稿、排版時、設計師");
   });
 
   it("photo captions follow the photo's own timestamp and never guess identities", () => {
     expect(SYSTEM_PROMPT).toContain(PHOTO_CAPTION_RULES);
-    expect(buildWriterUserText(input)).toContain(PHOTO_CAPTION_RULES);
+    expect(BLUEPRINT_SYSTEM).toContain(PHOTO_CAPTION_RULES);
+    expect(buildBlueprintUserText(input)).toContain("photo1：Podcast 錄影現場的影片畫面，約 0:13:55");
     expect(PHOTO_CAPTION_RULES).toContain("單人近景");
   });
 

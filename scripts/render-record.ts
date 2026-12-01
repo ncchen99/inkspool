@@ -1,5 +1,5 @@
 // Render an Inkspool record locally with the production pipeline modules (real providers):
-//   Soniox (primary) + Gemini (secondary) → cross-check → Gemini manuscript → Claude design → standalone HTML.
+//   Soniox (primary) + Gemini (secondary) → cross-check → Claude blueprint → Gemini prose → Claude design → standalone HTML.
 // Used for the landing-page sample (from a synthetic transcript) and the Phase 10 A/B benchmark.
 //
 //   npx esbuild scripts/render-record.ts --bundle --platform=node --format=esm --outfile=/tmp/render-record.mjs
@@ -21,7 +21,7 @@ import { sanitizeHtml } from "../worker/lib/generation/sanitize";
 import { appendToArticle, transcriptDetails } from "../worker/lib/generation/transcriptHtml";
 import { buildStandaloneHtml } from "../worker/lib/generation/standalone";
 import { assignBlockIds } from "../worker/lib/editor/blocks";
-import { WRITER_MODELS, finalize, maxTokensFor, writerTokens, type ActualUsage } from "../shared/pricing";
+import { blueprintTokens, finalize, maxTokensFor, writerChain, writerTokens, type ActualUsage } from "../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, type JobOptions } from "../shared/types";
 import type { AudioSource, Transcript, TranscribeOptions } from "../worker/lib/stt/types";
 import type { GenerationImage, GenerationInput } from "../worker/lib/generation/types";
@@ -128,16 +128,24 @@ const input: GenerationInput = {
 
 const actual: ActualUsage = { sonioxDurationsMs: [primary.durationMs], hosted: false };
 if (secondary?.usage.kind === "gemini") actual.gemini = { audioTokens: secondary.usage.audioTokens, textTokens: secondary.usage.textTokens, outputTokens: secondary.usage.outputTokens };
+const claudeGen = new ClaudeGenerator(need("ANTHROPIC_API_KEY"));
 if (!noWriter) {
-  const w = writerTokens({ audioDurationsMs: [primary.durationMs], mode: "editorial", byoai: false, depth: options.depth, chartDensity: options.chartDensity, useSlides: false, slidePages: 0, slideImages: 0, photoCount: 0, secondary: secondary ? "gemini" : "none", host: false }, primary.durationMs / 60000);
-  log("stage 1: Gemini manuscript");
-  const m = await new GeminiManuscriptWriter(need("GEMINI_API_KEY"), process.env.WRITER_MODEL ? [process.env.WRITER_MODEL] : [...WRITER_MODELS]).write(input, w.outMax);
+  const q = { audioDurationsMs: [primary.durationMs], mode: "editorial" as const, byoai: false, depth: options.depth, chartDensity: options.chartDensity, useSlides: false, slidePages: 0, slideImages: 0, photoCount: images.length, secondary: (secondary ? "gemini" : "none") as "gemini" | "none", host: false };
+  const minutes = primary.durationMs / 60000;
+  log("stage 1: Claude architect blueprint");
+  const b = await claudeGen.blueprint(input, blueprintTokens(q, minutes).outMax);
+  input.blueprint = b.text;
+  actual.architect = b.usage.map((u) => ({ model: u.model, usage: u.usage }));
+  writeFileSync(path.join(out, "blueprint.md"), b.text);
+  log("stage 2: Gemini prose (full-tier Flash, never Lite)");
+  const m = await new GeminiManuscriptWriter(need("GEMINI_API_KEY"), writerChain(process.env.WRITER_MODEL)).write(input, writerTokens(q, minutes).outMax);
   input.manuscript = m.text;
   actual.writer = m.usage;
   writeFileSync(path.join(out, "manuscript.md"), m.text);
+  log(`  writer: ${m.usage.model}`);
 }
-log(`stage ${noWriter ? "1" : "2"}: Claude ${noWriter ? "writing + design" : "design"}`);
-const gen = await new ClaudeGenerator(need("ANTHROPIC_API_KEY")).editorial(input);
+log(`stage ${noWriter ? "1" : "3"}: Claude ${noWriter ? "writing + design" : "design"}`);
+const gen = await claudeGen.editorial(input);
 actual.claude = gen.usage.map((u) => ({ model: u.model, usage: u.usage }));
 // raw Claude output, so sanitizer / CSS changes can be re-applied without paying for generation again
 writeFileSync(path.join(out, "raw.json"), JSON.stringify({ meta: gen.meta, style: gen.style, article: gen.article }, null, 1));

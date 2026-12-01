@@ -9,7 +9,7 @@ function useLineText() {
     const label = item === "claude" ? t(transcriptMode ? "ledger.item.claudeIndex" : hybrid ? "ledger.item.claudeDesign" : "ledger.item.claude") + (meta.model && !meta.model.startsWith("claude-opus-5-5") ? ` · ${meta.model}` : "") : t(`ledger.item.${item}`);
     let detail = "";
     if ((item === "soniox" || item === "gemini" || item === "deepgram") && meta.minutes != null) detail = t("ledger.detail.audio", { duration: formatMinutesL(locale, meta.minutes) });
-    else if ((item === "claude" || item === "writer") && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });
+    else if ((item === "claude" || item === "writer" || item === "architect") && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });
     else if (item === "hosting") detail = t("ledger.detail.hosting");
     else if (item === "tip") detail = t("ledger.detail.tip");
     return { label, detail };
@@ -43,7 +43,7 @@ export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Qu
         </div>
         <ul className="ledger-lines">
           {quote.lines.map((l) => {
-            const meta = l.item === "claude" ? { inputTokens: quote.claude?.inputTokens, outputTokens: quote.claude?.outputEstimate } : l.item === "writer" ? { inputTokens: quote.writer?.inputTokens, outputTokens: quote.writer?.outputEstimate } : { minutes: quote.audioMinutes };
+            const meta = l.item === "claude" ? { inputTokens: quote.claude?.inputTokens, outputTokens: quote.claude?.outputEstimate } : l.item === "writer" ? { inputTokens: quote.writer?.inputTokens, outputTokens: quote.writer?.outputEstimate } : l.item === "architect" ? { inputTokens: quote.architect?.inputTokens, outputTokens: quote.architect?.outputEstimate } : { minutes: quote.audioMinutes };
             const { label, detail } = text(l.item, meta, transcriptMode, !!quote.writer);
             return (
               <li key={l.item}>

@@ -4,6 +4,8 @@ import { formatTimestamp, speakerName } from "../stt/segments";
 import type { Segment } from "../stt/types";
 import type { GenerationMeta } from "./parse";
 import type { EditorialOutput, GenerationInput, HtmlGenerator, IndexOutput } from "./types";
+import type { BlueprintOutput } from "./types";
+import { GenerationError } from "./types";
 
 const DECIDED = /定了|就這樣|交給你|沒問題|我同意|這個好|可以，我/;
 const OPEN = /待確認|還沒解決|不確定|要先問|再決定|下次/;
@@ -86,6 +88,28 @@ export function mockMeta(input: GenerationInput): GenerationMeta {
  */
 export class MockGenerator implements HtmlGenerator {
   readonly name = "mock";
+
+  /** Deterministic stage-1 blueprint for INKSPOOL_MOCK_EXTERNAL=1 (same sections as the real one). */
+  async blueprint(input: GenerationInput): Promise<BlueprintOutput> {
+    // test hook (mock mode only): exercise the "no blueprint → Claude-only" fallback
+    if (input.context.notes.includes("[mock:architect-fail]")) throw new GenerationError("mock architect failure", "api", false);
+    const segs = input.primary.segments;
+    const names = input.speakerNames;
+    const third = Math.max(1, Math.ceil(segs.length / 3));
+    const chapters = [segs.slice(0, third), segs.slice(third, third * 2), segs.slice(third * 2)].filter((c) => c.length);
+    const lines = ["## 類型與語氣", "meeting；務實；broadsheet", "## 講者對照表"];
+    for (const sp of [...new Set(segs.map((x) => x.speaker))]) lines.push(`- 講者${sp ?? "?"}：全程｜${speakerName(sp, names)}｜錨點：（測試模式）`);
+    lines.push("## 標題與一句話摘要", `${mockMeta(input).title}`, "## 三十秒版本", "- 聊了什麼：測試模式", "## 章節計畫");
+    chapters.forEach((c, i) => {
+      lines.push(`### 第 ${i + 1} 段｜${formatTimestamp(c[0]!.startMs)}–${formatTimestamp(c[c.length - 1]!.endMs)}`);
+      for (const x of c.slice(0, 4)) lines.push(`- 要點：${x.text.slice(0, 60)}（${speakerName(x.speaker, names)}，${formatTimestamp(x.startMs)}）`);
+    });
+    lines.push("## 沒把握", ...input.report.items.filter((d) => d.severity === "high").slice(0, 6).map((d) => `- ${formatTimestamp(d.startMs)} 「${d.primary}」還是「${d.secondary}」？`));
+    lines.push("## 視覺計畫", "- 圖表：發言時間比例長條圖，放第 2 段。");
+    const text = lines.join("\n");
+    const inputTokens = Math.round(segs.reduce((a2, x) => a2 + x.text.length, 0) * 2.2) + 3_500;
+    return { text, usage: [{ model: input.model, usage: { input_tokens: inputTokens, output_tokens: Math.round(text.length / 2) + 800, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }] };
+  }
 
   async editorial(input: GenerationInput): Promise<EditorialOutput> {
     const names = input.speakerNames;

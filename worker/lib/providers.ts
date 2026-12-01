@@ -1,4 +1,4 @@
-import { WRITER_MODELS } from "../../shared/pricing";
+import { writerChain } from "../../shared/pricing";
 import { GeminiManuscriptWriter, MockManuscriptWriter, type ManuscriptWriter } from "./generation/hybrid";
 import { ConfigError, config, type Env } from "../env";
 import { DeepgramProvider } from "./stt/deepgram";
@@ -53,8 +53,8 @@ export function manuscriptWriter(env: Env): ManuscriptWriter | null {
   const cfg = config(env);
   if (cfg.writer !== "gemini") return null;
   if (cfg.mock) return new MockManuscriptWriter();
-  // preferred writer first, then the remaining fallbacks (e.g. 3.8-flash under load → 3.5-flash-lite)
-  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, [cfg.writerModel, ...WRITER_MODELS.filter((m) => m !== cfg.writerModel)]) : null;
+  // preferred full-tier writer first, then the other full-tier Flash models (never Flash-Lite)
+  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, writerChain(cfg.writerModel)) : null;
 }
 
 export function canGenerate(env: Env): boolean {

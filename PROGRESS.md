@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 12 complete (Naval A/B review + platform fixes)
-- **Overall Status**: Phase 1–12 complete; live at https://inkspool.app
+- **Current Phase**: Phase 13 complete (three-stage Claude architect → Gemini prose → Claude design)
+- **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -114,6 +114,14 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 13 deliverables (done) — founder's three-stage pipeline
+- **Stage 1, Claude architect & fact-checker** (`worker/lib/generation/blueprint.ts`, `ClaudeGenerator.blueprint`, effort medium): reads both transcripts, the cross-check report, slides, roster and photo labels; emits a dense Editorial Blueprint (genre/tone + mood, time-windowed speaker map with anchors, title, 30-second version, chapter plan with every fact/number/arithmetic/quote and timestamps, genre sections, ≤6 questions, chart + photo plan). Notes, not HTML, so it is small next to the design stage
+- **Stage 2, Gemini prose writer**: expands the blueprint (single source of truth for facts, attributions, structure, quotes) into zh-tw-writing prose; the transcript is only a reference for voice and verbatim quotes. **Flash-Lite banned**: `isProseModel` / `writerChain` allow full-tier Flash/Pro only; chain `gemini-3.8-flash → gemini-3.6-flash → gemini-3-flash-preview` (all with published prices; checked on this key: 3.8 often 503, 3.7/Pro 429, 2.5 404); `writerThinking`: 3.x `thinkingLevel: "low"`, 2.x `thinkingBudget`; one 4 s retry on 429/503; short-draft guard kept
+- **Stage 3, Claude designer**: keeps the prose verbatim, fixes only sentences that contradict the blueprint, follows the blueprint's speaker map, mood, charts and photo plan; no raw transcripts in the design turn
+- **Fallbacks**: no blueprint → Claude-only (failed architect call not billed); no prose → Claude-only that follows the blueprint (blueprint billed, writer not). Integration tests via mock-only hooks
+- **Pricing**: `blueprintTokens` + quote line `architect` 「架構與查核（Claude）」, receipt line per model, cost item `claude_blueprint` (migration `0006_blueprint_cost_item.sql`); the >45-min Claude-only workaround is removed; Gemini rates added for 3.6 Flash, 3 Flash preview, 3.1 Pro preview (3.8/3.6 Flash double on 2027-01-01)
+- `scripts/render-record.ts` runs all three stages (`--speakers` supported); live smoke on the fictional book-club sample (4.8 min): 241 s total, US$0.76 (blueprint $0.158, prose by gemini-3.6-flash while 3.8 was overloaded $0.015, design $0.483)
+
 ## Phase 12 deliverables (done) — `docs/PHASE12_NAVAL_AB_AND_POLISH_SPEC.md`, review in `docs/NAVAL_AB_REVIEW.md`
 - Naval Variant A (local `recording-to-notes-page` + `zh-tw-writing`, from the saved transcript, no new STT) in gitignored `benchmarks/2026-12-01-naval-demo/variant-a-skill/`; a Critical Review Subagent compared it with the platform record (A 4/3.5/4/3/3.5 vs B 2.5/3/3.5/3.5/2) and listed P0–P2 gaps, including errors in A that were then corrected
 - **Speakers**: `worker/lib/generation/roster.ts` — `context.speakers` (label map *or* plain roster) reaches the Gemini writer, the Claude designer and Claude-only; `SPEAKER_MAP_RULES` builds a time-windowed label→person map from anchors (labels swapped mid-recording on Naval); the designer may correct attributions against the transcript
@@ -218,6 +226,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 02:40`: Phase 13 complete — three-stage pipeline, Flash-Lite banned for prose, migration 0006.
 - `2026-12-01 10:10`: Phase 12 complete — Naval A/B review, speakers/captions/structure/art-direction/TOC fixes.
 - `2026-12-01 21:20`: Phase 11 complete — genre/tone-adaptive prompts, long-audio output cap, Naval podcast demo.
 - `2026-12-01 04:50`: Phase 9B §5 mobile polish shipped.

@@ -18,7 +18,7 @@ describe("guest end-to-end (mock providers, real D1/R2/KV)", () => {
 
     const q = await b.json<{ quote: { capMicros: number; lines: { item: string }[]; stripe: { belowFloor: boolean; checkoutCents: number } } }>(`/api/jobs/${jobId}/quote`);
     // two-stage hybrid (mock writer): Gemini manuscript + Claude design are separate, honest lines
-    expect(q.body.quote.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
+    expect(q.body.quote.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
 
     const start = await b.json<{ status: string; checkoutUrl: string }>(`/api/jobs/${jobId}/start`, { json: { payment: "checkout" } });
     expect(start.body.status).toBe("awaiting_payment");
@@ -38,9 +38,9 @@ describe("guest end-to-end (mock providers, real D1/R2/KV)", () => {
     expect(job.body.paymentStatus).toBe("settled");
     expect(job.body.receipt.totalMicros).toBeLessThanOrEqual(job.body.receipt.capMicros);
     expect(job.body.events.map((e) => e.stage)).toEqual(expect.arrayContaining(["queued", "transcribing", "deleting_audio", "cross_checking", "generating", "completed"]));
-    expect(job.body.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
+    expect(job.body.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
     const costs = await env.DB.prepare("SELECT item FROM cost_events WHERE job_id = ? ORDER BY rowid").bind(jobId).all<{ item: string }>();
-    expect(costs.results.map((r) => r.item)).toEqual(expect.arrayContaining(["gemini_writing", "claude_design"]));
+    expect(costs.results.map((r) => r.item)).toEqual(expect.arrayContaining(["claude_blueprint", "gemini_writing", "claude_design"]));
 
     // privacy: raw audio really gone, with an audit row
     const listed = await env.STORAGE.list({ prefix: `tmp-audio/${jobId}/` });

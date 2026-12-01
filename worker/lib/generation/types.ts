@@ -24,7 +24,9 @@ export interface GenerationInput {
   images: GenerationImage[];
   model: string;
   maxTokens: number;
-  /** stage-1 manuscript from the hybrid writer; when present Claude designs instead of writing */
+  /** stage-1 editorial blueprint from the Claude architect (verified facts, speaker map, plan) */
+  blueprint?: string | null;
+  /** stage-2 prose from the Gemini writer; when present Claude designs instead of writing */
   manuscript?: string | null;
 }
 
@@ -45,8 +47,15 @@ export interface IndexOutput {
   usage: ModelUsage[];
 }
 
+export interface BlueprintOutput {
+  text: string;
+  usage: ModelUsage[];
+}
+
 export interface HtmlGenerator {
   readonly name: string;
+  /** stage 1 of the three-stage pipeline: the fact-checked editorial blueprint */
+  blueprint(input: GenerationInput, maxTokens: number): Promise<BlueprintOutput>;
   editorial(input: GenerationInput): Promise<EditorialOutput>;
   transcriptIndex(input: GenerationInput): Promise<IndexOutput>;
 }

@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { Browser, env, uploadFile, waitForJob, wavBytes } from "./helpers";
+
+/** Runs one paid guest job through the mock pipeline with a test hook in the notes; returns receipt + cost items. */
+async function runJob(notes: string) {
+  const b = new Browser();
+  await b.me();
+  const created = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "藍圖測試", speakers: "1=方方, 2=念誠", terms: "", notes } } });
+  const jobId = created.body.id;
+  expect((await uploadFile(b, jobId, "audio", "meeting.wav", wavBytes(2))).status).toBe(200);
+  const start = await b.json<{ checkoutUrl: string }>(`/api/jobs/${jobId}/start`, { json: { payment: "checkout" } });
+  await b.fetch(`${new URL(start.body.checkoutUrl).pathname}/pay`, { method: "POST" });
+  const done = await waitForJob(b, jobId);
+  expect(done.status, done.errorMessage ?? "").toBe("completed");
+  const job = await b.json<{ receipt: { totalMicros: number; capMicros: number; lines: { item: string }[] }; events: { message: string | null }[] }>(`/api/jobs/${jobId}`);
+  const costs = await env.DB.prepare("SELECT item FROM cost_events WHERE job_id = ? ORDER BY rowid").bind(jobId).all<{ item: string }>();
+  return { receipt: job.body.receipt, events: job.body.events.map((e) => e.message ?? ""), costs: costs.results.map((r) => r.item) };
+}
+
+describe("three-stage pipeline fallbacks (mock providers, real D1/R2/KV)", () => {
+  it("no blueprint → Claude-only; the failed architect call is not billed", async () => {
+    const r = await runJob("[mock:architect-fail]");
+    expect(r.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "claude", "tip"]);
+    expect(r.costs).toContain("claude_output");
+    expect(r.costs).not.toContain("claude_blueprint");
+    expect(r.events.some((m) => m.includes("編輯藍圖沒有完成"))).toBe(true);
+    expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
+  });
+
+  it("no prose → Claude-only that still follows the blueprint; blueprint billed, writer not", async () => {
+    const r = await runJob("[mock:writer-fail]");
+    expect(r.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "claude", "tip"]);
+    expect(r.costs).toEqual(expect.arrayContaining(["claude_blueprint", "claude_output"]));
+    expect(r.costs).not.toContain("gemini_writing");
+    expect(r.events.some((m) => m.includes("依藍圖直接撰寫"))).toBe(true);
+    expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
+  });
+});
