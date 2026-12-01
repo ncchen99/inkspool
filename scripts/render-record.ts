@@ -115,7 +115,7 @@ if (photoDir) {
 const input: GenerationInput = {
   mode: "editorial",
   options,
-  context: { title, speakers: "", terms: arg("terms") ?? "", notes: arg("notes") ?? "", eventDate: arg("date") },
+  context: { title, speakers: arg("speakers") ?? "", terms: arg("terms") ?? "", notes: arg("notes") ?? "", eventDate: arg("date") },
   primary,
   secondary,
   report,

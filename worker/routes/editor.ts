@@ -78,7 +78,7 @@ editor.get("/r/:id/edit", async (c) => {
   const source = await loadSource(c.env, row.id);
   if (!source) return c.text("Not found", 404);
   const article = inlineAssetsForEdit(source.article, await assetDataUris(c.env, source));
-  const html = buildStandaloneHtml({ title: source.title, description: source.description, lang: source.lang, articleHtml: article, extraCss: source.style, colophon: false, noindex: true });
+  const html = buildStandaloneHtml({ title: source.title, description: source.description, lang: source.lang, articleHtml: article, extraCss: source.style, colophon: false, noindex: true, toc: false });
   return new Response(withBridge(html, new URL(c.req.url).origin), { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
 });
 

@@ -1,3 +1,4 @@
+import { artDirectionWarnings } from "../generation/recordCss";
 import { config, ConfigError, type Env } from "../../env";
 import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
@@ -551,7 +552,7 @@ async function generateRecord(
   // writer call is never billed.
   let writerUsage: WriterUsage | undefined;
   const writer = a.job.mode !== "transcript" ? manuscriptWriter(env) : null;
-  if (writer && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai })) {
+  if (writer && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai, audioDurationsMs: [a.primary.durationMs] })) {
     try {
       const w = writerTokens(
         { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false },
@@ -580,6 +581,8 @@ async function generateRecord(
     meta = out.meta;
     usage = out.usage;
     style = out.style;
+    const adWarn = artDirectionWarnings(out.style, out.article);
+    if (adWarn.length) log("warn", "art_direction.weak", { jobId: a.job.id, warnings: adWarn });
     article = sanitizeHtml(out.article);
     if (a.options.attachTranscript) article = appendToArticle(article, transcriptDetails(a.primary.segments, a.speakerNames, a.report, lang));
   }

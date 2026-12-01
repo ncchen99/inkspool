@@ -1,5 +1,5 @@
 import { alignSemiGlobal, expandNumericHunks, type Op } from "./diff";
-import { normalizeText, numbersIn, toUnits, type Unit } from "./normalize";
+import { englishNumbersToDigits, normalizeText, numbersIn, toUnits, type Unit } from "./normalize";
 import { formatTimestamp, speakerName } from "../stt/segments";
 import type { Engine, Transcript } from "../stt/types";
 
@@ -229,7 +229,7 @@ export function reconcile(primary: Transcript, secondary: Transcript | null, opt
       const pNums = numbersIn(pText);
       const sNums = numbersIn(sText);
       const numeric = pNums.length > 0 || sNums.length > 0;
-      const strip = (x: string) => x.replace(/\d|[零〇一二兩两三四五六七八九十百千萬万]/g, "");
+      const strip = (x: string) => englishNumbersToDigits(x).replace(/\d|[零〇一二兩两三四五六七八九十百千萬万]/g, "");
       if (numeric && pNums.join(",") === sNums.join(",") && strip(pNorm) === strip(sNorm)) return;
 
       const prev = merged[k - 1];

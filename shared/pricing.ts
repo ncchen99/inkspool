@@ -243,8 +243,16 @@ export function writerTokens(input: QuoteInput, minutes: number): { input: numbe
 }
 
 /** True when the two-stage pipeline runs for this job. */
-export function usesWriter(input: Pick<QuoteInput, "writer" | "mode" | "byoai">): boolean {
-  return input.writer === "gemini" && input.mode !== "transcript" && !input.byoai;
+/**
+ * Above this, the hybrid's Gemini draft becomes a ceiling rather than a head start (Phase 12: a
+ * 68-minute podcast got a 40%-length draft that Claude then rewrote ~70% of), so long recordings go
+ * Claude-only. Quote and pipeline both decide through usesWriter, so the price matches the path.
+ */
+export const WRITER_MAX_MINUTES = 45;
+
+export function usesWriter(input: Pick<QuoteInput, "writer" | "mode" | "byoai"> & { audioDurationsMs?: number[] }): boolean {
+  const minutes = (input.audioDurationsMs ?? []).reduce((a, b) => a + b, 0) / 60_000;
+  return input.writer === "gemini" && input.mode !== "transcript" && !input.byoai && minutes <= WRITER_MAX_MINUTES;
 }
 
 export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, manuscriptTokens?: number): number {

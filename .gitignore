@@ -17,3 +17,6 @@ worker/worker-configuration.d.ts.bak
 
 # Phase 10 A/B benchmark: personal recordings, transcripts and rendered HTML never enter git
 benchmarks/
+
+# design-hook local state (cache + ignores scoped to gitignored benchmark files)
+.impeccable/

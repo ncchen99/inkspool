@@ -1,5 +1,5 @@
 import { escapeHtml } from "../security/escape";
-import { FONT_STYLESHEET, RECORD_BASE_CSS } from "./recordCss";
+import { FONT_STYLESHEET, RECORD_BASE_CSS, moodCss } from "./recordCss";
 import { cleanCss } from "./sanitize";
 
 export interface StandaloneInput {
@@ -18,6 +18,46 @@ export interface StandaloneInput {
   faviconDataUri?: string | null;
   colophon?: boolean;
   noindex?: boolean;
+  /** table of contents for long records (default on; the editor turns it off) */
+  toc?: boolean;
+}
+
+const TOC_MIN_CHAPTERS = 5;
+
+/**
+ * Phase 12: long records (a 68-minute podcast had 11 chapters and no way to jump) get a generated
+ * table of contents from h2[id] + the first timestamp after each heading. Collapsed <details> under
+ * the meta line on phones, a sticky rail beside the column on wide screens (CSS in recordCss).
+ */
+export function buildToc(articleHtml: string): string {
+  const items: { id: string; text: string; ts: string | null }[] = [];
+  const re = /<h2\b[^>]*\bid="([^"]{1,80})"[^>]*>([\s\S]*?)<\/h2>/g;
+  for (const m of articleHtml.matchAll(re)) {
+    const text = m[2]!.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const after = articleHtml.slice(m.index! + m[0].length, m.index! + m[0].length + 600);
+    const ts = /<span class="ts">\s*(\d{1,2}:\d{2}(?::\d{2})?)/.exec(after)?.[1] ?? null;
+    items.push({ id: m[1]!, text, ts });
+  }
+  if (items.length < TOC_MIN_CHAPTERS) return "";
+  const e = escapeHtml;
+  const lis = items
+    .map((i) => `<li><a href="#${e(i.id)}">${i.ts ? `<span class="ts">${e(i.ts)}</span>` : ""}<span>${e(i.text)}</span></a></li>`)
+    .join("");
+  return `<nav class="ink-toc no-print" aria-label="章節"><details open><summary>章節（${items.length}）</summary><ol>${lis}</ol></details></nav>`;
+}
+
+const TOC_SCRIPT = `<script>(function(){var n=document.querySelector(".ink-toc");if(!n)return;var d=n.querySelector("details");if(matchMedia("(max-width:1219px)").matches)d.removeAttribute("open");var a=[].slice.call(n.querySelectorAll("a"));if(!("IntersectionObserver"in window))return;var io=new IntersectionObserver(function(es){es.forEach(function(x){if(x.isIntersecting)a.forEach(function(l){l.setAttribute("aria-current",l.getAttribute("href")==="#"+x.target.id?"true":"false")})})},{rootMargin:"-15% 0px -75% 0px"});a.forEach(function(l){var t=document.getElementById(l.getAttribute("href").slice(1));if(t)io.observe(t)})})();</script>`;
+
+/** Put the TOC under the title block (after h1 and an immediately following .meta/.lede paragraph). */
+export function insertToc(articleHtml: string, toc: string): string {
+  if (!toc) return articleHtml;
+  const h1 = /<\/h1>/.exec(articleHtml);
+  if (!h1) return articleHtml.replace(/(<article\b[^>]*>)/, `$1${toc}`);
+  let at = h1.index + h1[0].length;
+  const next = /^\s*<p\b[^>]*class="[^"]*\b(?:meta|lede)\b[^"]*"[^>]*>[\s\S]*?<\/p>/.exec(articleHtml.slice(at));
+  if (next) at += next[0].length;
+  return articleHtml.slice(0, at) + toc + articleHtml.slice(at);
 }
 
 /** CSP for the downloaded file itself: no network except fonts, so an offline copy can't phone home. */
@@ -61,7 +101,8 @@ export function buildStandaloneHtml(input: StandaloneInput): string {
   if (input.publishedDate) og.push(`<meta property="article:published_time" content="${e(input.publishedDate)}">`);
   og.push(`<meta name="twitter:card" content="${input.ogImageUrl ? "summary_large_image" : "summary"}">`, `<meta name="twitter:title" content="${title}">`, `<meta name="twitter:description" content="${desc}">`);
 
-  const article = inlineAssets(input.articleHtml, input.assets ?? {});
+  const toc = input.toc === false ? "" : buildToc(input.articleHtml);
+  const article = insertToc(inlineAssets(input.articleHtml, input.assets ?? {}), toc);
   const colophon = input.colophon === false ? "" : `<footer class="ink-colophon">由 墨軸 Inkspool 排版。這份檔案可以離線保存與分享。</footer>`;
   return `<!doctype html>
 <html lang="${e(input.lang)}">
@@ -77,12 +118,14 @@ ${input.noindex ? '<meta name="robots" content="noindex, nofollow">\n' : ""}<met
 ${input.faviconDataUri ? `<link rel="icon" href="${e(input.faviconDataUri)}">\n` : ""}${og.join("\n")}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${FONT_STYLESHEET}">
-<style>${RECORD_BASE_CSS}</style>
+<style>${RECORD_BASE_CSS}
+${moodCss()}</style>
 ${input.extraCss ? `<style>${cleanCss(input.extraCss)}</style>` : ""}
 </head>
 <body>
 ${article}
 ${colophon}
+${toc ? TOC_SCRIPT : ""}
 </body>
 </html>
 `;

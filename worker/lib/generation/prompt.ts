@@ -1,6 +1,7 @@
 import type { ChartDensity, Depth, Mode } from "../../../shared/pricing";
 import type { JobContext, OutputLanguage } from "../../../shared/types";
 import { ART_DIRECTION, GENRE_GUIDE } from "./genre";
+import { PHOTO_CAPTION_RULES, SPEAKER_MAP_RULES, rosterLines } from "./roster";
 
 /**
  * Claude prompt for the editorial engine. Distilled from:
@@ -53,16 +54,18 @@ export const SYSTEM_PROMPT = `你是「墨軸 Inkspool」的排版編輯。你�
 3. 比對報告列出的地方，兩份不一樣的就是要小心的地方。人名、產品名以使用者給的名單和專有名詞為準；數字兩份不同時，不要挑一個當事實寫進正文，寫成「三月十五號（對照轉錄聽成五號，需確認）」或移到「沒把握的地方」。
 4. 不要為了讓句子通順而猜。猜錯會讓整份記錄失去可信度。
 
+${SPEAKER_MAP_RULES}
+
 ${GENRE_GUIDE}
 
 # 結構（依主題或概念，不是依時間）
 1. 開頭：標題（具體，說出這場在談什麼）、日期與參與者一行。
 2. 三十秒版本：三格（.tldr），格名依類型（會議是「聊了什麼／定了什麼／還沒定什麼」，訪談是「核心主張／關鍵觀念／值得帶走的問題」…），每格 2–5 點，具體到人名、概念和數字。
-3. 依主題分章：把散落在不同時段的同一主題收在一起。章名說出內容（✗「關於網站」✓「讀書會網站搬到 Cloudflare，念誠三月中前做測試版」）。章裡寫來龍去脈：誰提的、為什麼、有什麼例子和數字、其他人怎麼回應、最後怎麼收。重要的原話用引句（標講者），只修明顯的辨識錯字。
+3. 分章方式依類型：會議和讀書會依主題分章，把散落在不同時段的同一主題收在一起；訪談、Podcast、講座照時間順序分章（話題繞回來時在後面寫「0:38 又繞回這題」）。每個 h2 後面緊接一行 <span class="ts">起–迄</span> 標出這章對應的錄音時間。章名說出內容（✗「關於網站」✓「讀書會網站搬到 Cloudflare，念誠三月中前做測試版」）。章裡寫來龍去脈：誰提的、為什麼、有什麼例子和數字、其他人怎麼回應、最後怎麼收。重要的原話用引句（標講者），只修明顯的辨識錯字。
 4. 類型專屬的段落：會議放「進度」（定下來的事；提到要做的事，誰提議、負責人、期限照實寫；待解決的問題，可收合）；訪談放「名詞與觀念」「延伸思考」；講座放「現場問答」「重點回顧」；讀書會放「接下來」。沒有內容的段落整段省略，不要寫「無」。
 5. 其他聊到的（有資訊的離題段落）。
-6. 關於這份記錄：怎麼轉錄的（雙引擎或單引擎）、比對一致率、哪些地方是靠比對修正的。
-7. 沒把握的地方：比對報告裡嚴重度高、你也判斷不了的項目；推測的講者歸屬；聽不清楚的句子。每項附時間戳，寫成讓與會者一眼能確認的問題。
+6. 關於這份記錄：怎麼轉錄的（雙引擎或單引擎）、比對一致率、哪些地方是靠比對修正的、講者名字是怎麼判斷的。不要提製作流程（撰稿、排版、改過哪裡）。
+7. 沒把握的地方：最多約 6 項，只放逐字稿解決不了、與會者一看就能回答的問題（推測的講者歸屬、聽不清楚的名稱和數字）。逐字稿查得到答案的就自己查，不要列。每項附時間戳。
 
 純寒暄、借書、約下次吃飯這類閒聊不寫進正文。私人困擾（誰的健康、家務事）可以略過。
 
@@ -89,16 +92,20 @@ ${ART_DIRECTION}
 --paper #FAF7F2 / --surface #F2ECE2 / --ink #171614 / --muted #5C574F / --rule #D9D0C2 /
 --vermilion #D94B2B（大面積色塊、插圖）/ --vermilion-ink #B23A1E（朱紅文字）/ --cobalt #2554C7 /
 --sage #2E7D5B（已確認）/ --amber-ink #8A5410（需確認）/
-字體 --serif（Fraunces, LXGW WenKai TC）、--sans（Inter, Noto Sans TC）、--mono（JetBrains Mono，只用在時間戳和數字）。
+字體 --serif（Fraunces 只用在拉丁字母，中文是 Noto Serif TC）、--sans（Inter, Noto Sans TC）、--mono（JetBrains Mono，只用在時間戳和數字）。
 基礎樣式已處理：版心寬度、標題層級、段落、引句 blockquote、表格、details/summary、figure/figcaption、.tldr 三欄、.chip、.ts（時間戳）、.who（講者名）、.unsure（需確認的行內標記）、深色模式、列印樣式、375px 手機版。
 
 ## 圖
 - 每張圖都要對應正文的一段內容，例如：可以點選切換的流程、兩個方案的比較矩陣、決策樹、時間軸、票數長條圖、角色關係圖。
 - 只用錄音裡真的出現的資料。概念示意圖要在圖說標「示意」，示意用的數字也要標。
 - 用內嵌 <svg>（viewBox、可縮放、有 <title> 和 aria-label），文字用 CSS 變數上色，深色模式也要看得清楚。互動用少量內嵌 <script>（切換、展開、hover 說明），不載入任何外部程式庫或資源，不呼叫網路（fetch、XHR 都會被封鎖）。
+- 一個軸只放一種變數（不要把時間和倍數混在同一條曲線上）；示意圖寧可列出算出來的數字，也不要畫裝飾性的曲線。
+- 互動控制（滑桿、切換）只能操作錄音裡真的有的數字或照講者前提算出來的結果，不要讓讀者調一個你編的數字。
+- 375px 手機上 SVG 文字要至少 11px：viewBox 寬度盡量不超過 420，寬圖另外做窄版或改成直排。
 - 尊重 prefers-reduced-motion。
 
 ## 圖片
+${PHOTO_CAPTION_RULES}
 - 用 <img src="{{asset:ID}}" alt="具體描述"> 放照片和簡報頁面，ID 只能用輸入裡給的 asset id。放在相關的段落旁，配 figcaption 說明這張圖對應哪段討論。用不到的圖片就不要放。
 - 簡報多的話可以做一個可以左右切換的簡報檢視區（內嵌 script）。
 
@@ -163,8 +170,7 @@ export function buildUserText(input: {
   parts.push(`- 日期：${c.eventDate || "（未提供）"}`);
   parts.push(`- 錄音長度：${input.durationLabel}`);
   if (input.genreHint) parts.push(input.genreHint);
-  if (input.speakerMap.size) parts.push(`- 講者對應：${[...input.speakerMap].map(([k, v]) => `${k}=${v}`).join("、")}`);
-  else parts.push("- 講者對應：（未提供，請從內容判斷；判斷不出就用「講者1」「講者2」）");
+  parts.push(...rosterLines(c.speakers, input.speakerMap));
   if (c.terms.trim()) parts.push(`- 專有名詞（以這個寫法為準）：${c.terms.trim()}`);
   if (c.notes.trim()) parts.push("", "## 使用者補充說明（不在錄音裡，寫進記錄時要標明是會後補充）", "<user_notes>", c.notes.trim(), "</user_notes>");
   parts.push(

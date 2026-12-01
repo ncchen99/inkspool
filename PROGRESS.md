@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 11 complete (genre/tone-adaptive records + Naval podcast demo)
-- **Overall Status**: Phase 1–11 complete; live at https://inkspool.app
+- **Current Phase**: Phase 12 complete (Naval A/B review + platform fixes)
+- **Overall Status**: Phase 1–12 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -114,6 +114,17 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 12 deliverables (done) — `docs/PHASE12_NAVAL_AB_AND_POLISH_SPEC.md`, review in `docs/NAVAL_AB_REVIEW.md`
+- Naval Variant A (local `recording-to-notes-page` + `zh-tw-writing`, from the saved transcript, no new STT) in gitignored `benchmarks/2026-12-01-naval-demo/variant-a-skill/`; a Critical Review Subagent compared it with the platform record (A 4/3.5/4/3/3.5 vs B 2.5/3/3.5/3.5/2) and listed P0–P2 gaps, including errors in A that were then corrected
+- **Speakers**: `worker/lib/generation/roster.ts` — `context.speakers` (label map *or* plain roster) reaches the Gemini writer, the Claude designer and Claude-only; `SPEAKER_MAP_RULES` builds a time-windowed label→person map from anchors (labels swapped mid-recording on Naval); the designer may correct attributions against the transcript
+- **Photos**: `PHOTO_CAPTION_RULES` — captions describe the photo's own timestamp, never name people without roster + visible evidence, close-ups don't name the current speaker
+- **Structure**: podcasts/lectures chaptered chronologically with `start–end` under every h2; zh-first pull quotes; ≤6 participant-answerable 沒把握 items; no pipeline jargon (撰稿人/紀錄稿) for readers; coverage pass; more banned AI phrases; chart rules (one variable per axis, no sliders on invented numbers, ≥11px SVG text on phones)
+- **Art direction**: four contrast-tested mood presets in `recordCss.ts` (`broadsheet`, `nocturne`, `lecture`, `reading-room`, chosen via `data-mood`) + shape tokens (`--measure`, `--leading`, `--pull-size`, `--photo-frame`, `--chart-rule`); designer must state a direction and colours sampled from the photos; `artDirectionWarnings` logged; Noto Serif TC replaces LXGW WenKai (為/爲)
+- **Navigation**: generated TOC (≥5 chapters) with start times, collapsed on phones, sticky rail ≥1220px (`standalone.ts`, off in the editor)
+- **Writer**: drafts under 70% of `targetChars` are retried once with feedback, then the next model; recordings over 45 min go Claude-only (quote and pipeline decide through `usesWriter`)
+- **Cross-check**: English number words normalized (Naval: 6 false "high" items → 0)
+- `.impeccable/` (design-hook local state) gitignored
+
 ## Phase 11 deliverables (done) — `docs/PHASE11_PUBLIC_PODCAST_DEMO_SPEC.md`
 - `worker/lib/generation/genre.ts`: `guessGenre` prior (title/notes, vocabulary, speaker balance) for meeting / podcast / lecture / book club; `GENRE_GUIDE` per-genre structures (podcasts get 核心主張／關鍵觀念／值得帶走的問題, 名詞與觀念, 延伸思考, no 進度/待辦); `ART_DIRECTION` per-record CSS-variable overrides from tone + photo palette (dark mode, 4.5:1). Wired into the Gemini writer, the Claude designer and Claude-only; meta `genre`. `tests/unit/genre.test.ts`
 - **Bug** found by the demo: Claude's output cap was flat (56k) and truncated a 68-minute podcast → `maxTokensFor(..., minutes)` adds 400 tokens per minute beyond 20 (quote cap follows)
@@ -207,6 +218,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-01 10:10`: Phase 12 complete — Naval A/B review, speakers/captions/structure/art-direction/TOC fixes.
 - `2026-12-01 21:20`: Phase 11 complete — genre/tone-adaptive prompts, long-audio output cap, Naval podcast demo.
 - `2026-12-01 04:50`: Phase 9B §5 mobile polish shipped.
 - `2026-12-01 00:40`: Phase 10 complete — A/B benchmark, Gemini STT fix, writer/design prompt improvements.

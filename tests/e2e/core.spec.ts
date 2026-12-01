@@ -138,6 +138,8 @@ test("account: OTP login claims guest work, wallet top-up, wallet-paid job", asy
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', wavFile(2));
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
+  // the free preview is the default whenever this browser/IP is eligible; this test pays from the wallet
+  await page.getByTestId("pay-wallet").click(); // signed-in users always get the wallet option once the quote loads
   await expect(page.getByTestId("start-job")).toHaveText(/從錢包預留並開始/);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/jobs\//);
