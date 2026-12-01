@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 16 complete; Phase 17 next
+- **Current Phase**: Phase 17A complete; Phase 17B in progress
 - **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,11 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 17A deliverables — `docs/PHASE17_DESIGN_DIRECTOR_AND_3D_GALLERY_SPEC.md` §1
+- Design Director section (frontend-design: purpose / tone / constraints / one memorable thing; type scale, wide-and-narrow rhythm, restrained colour, no generic AI chrome) in both Claude design prompts — part of the cached system prompt
+- Record layout: prose column clamp(760px, --measure, 800px), `.wide` (≈1000px) and `.bleed` breakouts, works through `<section>`/`<header>` wrappers; side TOC only ≥1280px (record shifts left, 64px gap, no scrollbar, top/bottom fade mask), compact pill TOC below
+- Prose: crafted tier writes with Gemini 4 Neon (Hydrogen fallback), clean with Hydrogen, scratch Neon; blueprint effort medium; idiomatic translation rule (活在未來, 乘著 AGI 浪潮); 2–4-sentence / 160-char paragraph rule replaced by 150–280-char coherent paragraphs. 1-hour quote: clean ≈ NT$66, crafted ≈ NT$79
 
 ## Phase 16 deliverables — `docs/PHASE16_UI_SYSTEM_AND_3TRACK_AUDIT_SPEC.md`, audit in `docs/PHASE16_3TRACK_AUDIT.md`
 - §1 copy: legal pages ~14% shorter, all three NewebPay disclosures intact; 「精美圖文紀錄」 → 「圖文紀錄」 everywhere

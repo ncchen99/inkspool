@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OG_IMAGE, accentFromStyle, buildStandaloneHtml, buildToc, recordFavicon } from "../../worker/lib/generation/standalone";
-import { RECORD_BASE_CSS } from "../../worker/lib/generation/recordCss";
-import { SYSTEM_PROMPT } from "../../worker/lib/generation/prompt";
+import { MOODS, RECORD_BASE_CSS } from "../../worker/lib/generation/recordCss";
+import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT } from "../../worker/lib/generation/prompt";
 import { WRITING_PRINCIPLES } from "../../worker/lib/generation/hybrid";
 
 const article = `<article class="ink-record"><h1>標題</h1><p class="meta">2026-07-02</p>${Array.from({ length: 5 }, (_, i) => `<p class="ink-kicker"><span class="ts">0:${String(i * 10).padStart(2, "0")}:00–0:${String(i * 10 + 9).padStart(2, "0")}:59</span></p><h2 id="c${i}">第 ${i + 1} 章</h2><p>…</p>`).join("")}</article>`;
@@ -58,14 +58,37 @@ describe("readability: kickers, accent subheadings, short paragraphs, TOC (Phase
     const withIds = article.replace(/<p class="ink-kicker">/g, (_, i) => `<p class="ink-kicker" data-block-id="b${i}">`);
     expect(buildToc(withIds)).toContain('<a href="#c2"><span class="ts">0:20:00</span>');
   });
-  it("base CSS styles the kicker and accent h3; the sticky rail starts at 1100px", () => {
+  it("base CSS styles the kicker and accent h3; the side TOC starts at 1280px with no scrollbar", () => {
     expect(RECORD_BASE_CSS).toContain(".ink-record .ink-kicker{");
     expect(RECORD_BASE_CSS).toMatch(/\.ink-record h3\{[^}]*color:var\(--vermilion-ink\)[^}]*border-left:3px solid var\(--vermilion\)/);
-    expect(RECORD_BASE_CSS).toContain("@media (min-width:1100px) and (max-width:1299px){.ink-toc{position:fixed");
+    expect(RECORD_BASE_CSS).toContain("@media (min-width:1280px)");
+    expect(RECORD_BASE_CSS).not.toContain("min-width:1100px");
+    expect(RECORD_BASE_CSS).toMatch(/\.ink-record \.ink-toc\{position:fixed[^}]*scrollbar-width:none[^}]*mask-image:linear-gradient/);
+    expect(RECORD_BASE_CSS).toContain(".ink-toc::-webkit-scrollbar{display:none}");
   });
-  it("prompts ask for 2–4 sentence paragraphs and simple, single-idea diagrams", () => {
-    expect(SYSTEM_PROMPT).toContain("每個 <p> 2–4 句");
+  it("Phase 17 layout: 760–800px prose column with .wide / .bleed breakouts", () => {
+    expect(RECORD_BASE_CSS).toContain("--measure:780px;--wide:1000px");
+    expect(RECORD_BASE_CSS).toContain(".ink-record>:not(.wide):not(.bleed),.ink-record>:is(section,header,main,footer)>:not(.wide):not(.bleed){max-width:clamp(760px,var(--measure),800px)");
+    expect(RECORD_BASE_CSS).toContain(".ink-record{max-width:calc(var(--wide) + 2*var(--pad))");
+    for (const m of Object.values(MOODS)) {
+      const w = parseInt(m.shape["--measure"]!, 10);
+      expect(w).toBeGreaterThanOrEqual(760);
+      expect(w).toBeLessThanOrEqual(800);
+    }
+  });
+  it("prompts let paragraphs breathe (no 160-char chopping), translate idiomatically and keep diagrams simple", () => {
+    expect(SYSTEM_PROMPT).not.toContain("2–4 句");
+    expect(WRITING_PRINCIPLES).not.toMatch(/80–160|2–4 句/);
+    expect(WRITING_PRINCIPLES).toContain("150–280 字");
+    expect(WRITING_PRINCIPLES).toContain("活在未來");
+    expect(WRITING_PRINCIPLES).toContain("乘著 AGI 浪潮");
     expect(SYSTEM_PROMPT).toContain("一張圖只說明一個概念");
-    expect(WRITING_PRINCIPLES).toContain("每段 2–4 句");
+  });
+  it("Design Director principles are in both design prompts (cached system prompt)", () => {
+    for (const p of [SYSTEM_PROMPT, DESIGN_SYSTEM_PROMPT]) {
+      expect(p).toContain("# 設計總監");
+      expect(p).toContain("記憶點");
+      expect(p).toContain('class="wide"');
+    }
   });
 });

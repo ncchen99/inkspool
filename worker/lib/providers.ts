@@ -1,4 +1,4 @@
-import { writerChain, type WriterTask } from "../../shared/pricing";
+import { usesProWriter, writerChain, type CraftLevel, type WriterTask } from "../../shared/pricing";
 import { GeminiManuscriptWriter, MockManuscriptWriter, type ManuscriptWriter } from "./generation/hybrid";
 import { ConfigError, config, type Env } from "../env";
 import { DeepgramProvider } from "./stt/deepgram";
@@ -49,14 +49,15 @@ export function generator(env: Env): HtmlGenerator {
 }
 
 /**
- * Gemini prose writer, or null for Claude-only. task "expand" (rewrite Claude's blueprint) →
- * full-tier Flash chain; task "scratch" (whole article + structure, no blueprint) → Gemini Pro.
+ * Gemini prose writer, or null for Claude-only. Gemini 4 Neon for the crafted tier and for a whole
+ * article from scratch; Gemini 4 Hydrogen expands the blueprint on the clean tier (Phase 17 §1.3).
  */
-export function manuscriptWriter(env: Env, task: WriterTask = "expand"): ManuscriptWriter | null {
+export function manuscriptWriter(env: Env, task: WriterTask = "expand", craft: CraftLevel = "crafted"): ManuscriptWriter | null {
   const cfg = config(env);
   if (cfg.writer !== "gemini") return null;
-  if (cfg.mock) return new MockManuscriptWriter(task);
-  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, writerChain(task === "scratch" ? cfg.proWriterModel : cfg.writerModel, task)) : null;
+  const chain = writerChain(usesProWriter(task, craft) ? cfg.proWriterModel : cfg.writerModel, task, craft);
+  if (cfg.mock) return new MockManuscriptWriter(task, chain[0]);
+  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, chain) : null;
 }
 
 export function canGenerate(env: Env): boolean {

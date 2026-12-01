@@ -142,8 +142,9 @@ export class ClaudeGenerator implements HtmlGenerator {
 
   /** Stage 1: the fact-checked editorial blueprint (notes, not HTML), effort medium. */
   async blueprint(input: GenerationInput, maxTokens: number): Promise<BlueprintOutput> {
-    // effort low: the blueprint is careful extraction, not open-ended reasoning (medium thinking made it ~45% of the job's cost)
-    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_SYSTEM, [{ type: "text", text: buildBlueprintUserText(input) }], "low");
+    // effort medium (Phase 17 §1.3): at low the notes turned into terse literal shorthand ("住在未來")
+    // that the writer copied verbatim; medium keeps nuanced phrasing. Notes stay compact (see BLUEPRINT_SYSTEM).
+    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_SYSTEM, [{ type: "text", text: buildBlueprintUserText(input) }], "medium");
     if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
     // a blueprint cut off by the token cap silently drops the end of the recording (Naval v2 lost its
     // last 9 minutes and the glossary this way): reject it so the job falls back instead

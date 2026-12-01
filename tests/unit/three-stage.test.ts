@@ -50,6 +50,10 @@ describe("prose writer model selection (never Flash-Lite)", () => {
   it("founder's routing: Gemini 4 Hydrogen expands Claude's blueprint, Gemini 4 Neon writes from scratch", () => {
     expect(writerChain(null, "expand")).toEqual(["gemini-4-hydrogen"]);
     expect(writerChain(null, "scratch")).toEqual(["gemini-4-neon"]);
+    // Phase 17 §1.3: the crafted tier writes with Neon (Hydrogen as fallback); clean stays on Hydrogen
+    expect(writerChain(null, "expand", "crafted")).toEqual(["gemini-4-neon", "gemini-4-hydrogen"]);
+    expect(writerChain(null, "expand", "clean")).toEqual(["gemini-4-hydrogen"]);
+    expect(writerChain(null, "scratch", "clean")).toEqual(["gemini-4-neon"]);
     // a preference is honoured only within its tier; never Flash-Lite
     expect(writerChain("gemini-4-neon", "expand")).toEqual(["gemini-4-hydrogen"]);
     expect(writerChain("gemini-4-hydrogen", "scratch")).toEqual(["gemini-4-neon"]);
@@ -139,8 +143,10 @@ describe("three-stage pricing: quote and receipt", () => {
     expect(q.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
     const w = q.lines.find((l) => l.item === "writer")!;
     expect(w.label).toBe("全文撰寫（Gemini 4 Neon）");
-    const flash = quote(base).lines.find((l) => l.item === "writer")!;
-    expect(w.estimateMicros).toBeGreaterThan(flash.estimateMicros); // Pro costs more per token
+    const clean = quote({ ...base, craftLevel: "clean" }).lines.find((l) => l.item === "writer")!;
+    expect(clean.label).toBe("文字撰寫（Gemini 4 Hydrogen）");
+    expect(w.estimateMicros).toBeGreaterThan(clean.estimateMicros); // Neon costs more per token
+    expect(quote({ ...base, craftLevel: "crafted" }).lines.find((l) => l.item === "writer")!.label).toBe("文字撰寫（Gemini 4 Neon）");
     const r = finalize({ sonioxDurationsMs: [60_000], writer: { model: "gemini-4-neon", inputTokens: 40_000, outputTokens: 10_000 }, claude: [], hosted: false }, 50_000_000);
     expect(r.lines.find((l) => l.item === "writer")!.amountMicros).toBe(40_000 * 3 + 10_000 * 15);
   });

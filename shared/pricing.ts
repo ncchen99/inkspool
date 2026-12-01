@@ -124,13 +124,24 @@ export function isProProseModel(model: string): boolean {
 export type WriterTask = "expand" | "scratch";
 
 /**
- * The writer chain actually used. expand → full-tier Flash only (preference first if it is a Flash
- * model); scratch → Gemini Pro (preference first if it is a Pro model). Never Flash-Lite.
+ * Phase 17 §1.3 routing: the high tier (Gemini 4 Neon) writes whenever the prose quality is the
+ * product — the 精緻 (crafted) tier, and every whole-article-from-scratch run; 樸素 (clean) expands
+ * the blueprint with Gemini 4 Hydrogen to stay lean.
  */
-export function writerChain(preferred?: string | null, task: WriterTask = "expand"): string[] {
-  const ok = task === "scratch" ? isProProseModel : isFlashProseModel;
+export function usesProWriter(task: WriterTask, craft: CraftLevel = "crafted"): boolean {
+  return task === "scratch" || craft === "crafted";
+}
+
+/**
+ * The writer chain actually used (preference first if it belongs to the tier). Crafted expand falls
+ * back to Hydrogen if Neon fails; scratch stays on the high tier. Never Flash-Lite.
+ */
+export function writerChain(preferred?: string | null, task: WriterTask = "expand", craft: CraftLevel = "clean"): string[] {
+  const pro = usesProWriter(task, craft);
+  const ok = pro ? isProProseModel : isFlashProseModel;
   const first = preferred && ok(preferred) ? [preferred] : [];
-  return [...new Set([...first, ...(task === "scratch" ? PRO_WRITER_MODELS : WRITER_MODELS)])];
+  const base = pro ? [...PRO_WRITER_MODELS, ...(task === "expand" ? WRITER_MODELS : [])] : WRITER_MODELS;
+  return [...new Set([...first, ...base])];
 }
 
 /** Display name for a writer model on quotes and receipts. */
@@ -432,11 +443,12 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   }
   if (usesWriter(input)) {
     const w = writerTokens(input, minutes, task);
-    const wr = geminiRate(writerChain(input.writerModel, task)[0]);
+    const chain = writerChain(input.writerModel, task, input.craftLevel ?? "crafted");
+    const wr = geminiRate(chain[0]);
     writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
     lines.push({
       item: "writer",
-      label: task === "scratch" ? `全文撰寫（${writerLabel(writerChain(input.writerModel, task)[0]!)}）` : `文字撰寫（${writerLabel(writerChain(input.writerModel, task)[0]!)}）`,
+      label: `${task === "scratch" ? "全文撰寫" : "文字撰寫"}（${writerLabel(chain[0]!)}）`,
       detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
       estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
       capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),

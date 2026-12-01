@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AppEnv } from "../app";
 import { config, type Env } from "../env";
 import { consumePreviewAllowance, previewBlockedReason } from "../lib/records/paywall";
-import { payAdvice, quote, type Quote, type Receipt } from "../../shared/pricing";
+import { payAdvice, quote, usesProWriter, type Quote, type Receipt } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type JobStatus, type UploadDTO, type UploadKind } from "../../shared/types";
 import { KIND_RULES, MAX_TOTAL_AUDIO_BYTES, MAX_TOTAL_AUDIO_MS, PART_SIZE, extensionOf, safeFilename } from "../../shared/files";
 import { all, auditStmt, first, now, parseJson } from "../lib/db";
@@ -278,7 +278,7 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
       craftLevel: options.craftLevel,
       writer: cfg.writer,
       architect: cfg.architect,
-      writerModel: cfg.architect ? cfg.writerModel : cfg.proWriterModel,
+      writerModel: usesProWriter(cfg.architect ? "expand" : "scratch", options.craftLevel) ? cfg.proWriterModel : cfg.writerModel,
     },
     cfg.rates,
   );

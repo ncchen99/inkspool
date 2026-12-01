@@ -591,7 +591,7 @@ async function generateRecord(
       }
     }
     const task: WriterTask = input.blueprint ? "expand" : "scratch";
-    const writer = savedManuscript?.text && savedManuscript.task === task ? null : manuscriptWriter(env, task);
+    const writer = savedManuscript?.text && savedManuscript.task === task ? null : manuscriptWriter(env, task, a.options.craftLevel ?? "crafted");
     if (savedManuscript?.text && savedManuscript.task === task) {
       input.manuscript = savedManuscript.text;
       writerUsage = savedManuscript.usage;

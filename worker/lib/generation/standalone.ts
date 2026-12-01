@@ -64,7 +64,7 @@ export function buildToc(articleHtml: string): string {
   return `<nav class="ink-toc no-print" aria-label="章節"><details open><summary>章節（${items.length}）</summary><ol>${lis}</ol></details></nav>`;
 }
 
-const TOC_SCRIPT = `<script>(function(){var n=document.querySelector(".ink-toc");if(!n)return;var d=n.querySelector("details");if(matchMedia("(max-width:1099px)").matches)d.removeAttribute("open");var a=[].slice.call(n.querySelectorAll("a"));if(!("IntersectionObserver"in window))return;var io=new IntersectionObserver(function(es){es.forEach(function(x){if(x.isIntersecting)a.forEach(function(l){l.setAttribute("aria-current",l.getAttribute("href")==="#"+x.target.id?"true":"false")})})},{rootMargin:"-15% 0px -75% 0px"});a.forEach(function(l){var t=document.getElementById(l.getAttribute("href").slice(1));if(t)io.observe(t)})})();</script>`;
+const TOC_SCRIPT = `<script>(function(){var n=document.querySelector(".ink-toc");if(!n)return;var d=n.querySelector("details");if(matchMedia("(max-width:1279px)").matches)d.removeAttribute("open");var a=[].slice.call(n.querySelectorAll("a"));if(!("IntersectionObserver"in window))return;var io=new IntersectionObserver(function(es){es.forEach(function(x){if(x.isIntersecting)a.forEach(function(l){l.setAttribute("aria-current",l.getAttribute("href")==="#"+x.target.id?"true":"false")})})},{rootMargin:"-15% 0px -75% 0px"});a.forEach(function(l){var t=document.getElementById(l.getAttribute("href").slice(1));if(t)io.observe(t)})})();</script>`;
 
 /** Put the TOC under the title block (after h1 and an immediately following .meta/.lede paragraph). */
 export function insertToc(articleHtml: string, toc: string): string {

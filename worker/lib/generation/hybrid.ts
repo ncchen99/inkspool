@@ -77,7 +77,8 @@ export const WRITING_PRINCIPLES = `# 寫作原則（台灣繁體中文，依 zh-
 1. AI 腔：不用「不是 X，而是 Y」、三連排比、段尾金句、「值得注意的是」「總而言之」「簡單來說」「讓我們」「深入探討」「至關重要」「扮演重要角色」「流於」「淪為」「徹底改變」「奠定了…的基礎」「核心在於」「框架」「對齊」「探討」「深度」「眾人」「話題轉向」，不用「隨著…」開頭的句子，句首不用「然而，」。不用文言的「之」「無…之」。預告句整句刪掉。
 2. 翻譯腔：主詞能省就省，不要句句「我」「他」「我們」；少用「進行」「作為」「之一」；讓人當主詞、讓人做事，少用「被」字句和抽象名詞當主詞。英文慣用語不硬翻，業界平常講英文的詞留英文（agent、demo、PMF、token）。
 3. 壓太乾：藍圖上一條一條的要點，要寫回有起因、轉折、例子的段落。一句「後來」接起三個要點，多半壓過頭了。形容詞取代了細節，就把細節放回來。講者算給對方聽的數字照算式留著。寧可長一點。
-4. 文字牆：段落要短，每段 2–4 句（約 80–160 字）；連續三段之後用 ### 小標、條列或 > 引句換氣。
+4. 節奏：不要機械地限制段落字數，也不要把一個完整的想法切成兩句一段的碎片。講一個完整的論證或故事時，寫成 150–280 字左右、前後連貫的段落；轉場、重點才用一兩句的短段。長短交錯，讀起來不趕。真正的文字牆（連續好幾段長段沒有換氣）再用 ### 小標、條列或 > 引句分開。
+5. 翻譯要道地：英文的標題、慣用語、比喻，翻成台灣人自然會講的說法，不逐字對譯。例："Live in the Future" →「活在未來」（不是「住在未來」）；"Riding AGI" →「乘著 AGI 浪潮」（不是「騎上 AGI」）。藍圖是速記，裡面生硬的直譯詞組和簡寫不要照抄，用你自己的話寫成順的句子；事實、數字、人名照藍圖。
 其他：寫具體的事（發生了什麼、多少、是誰），長短句交錯，列舉兩項比湊滿三項自然；不用破折號，分號幾乎不用，標點全形，中英文與數字之間空一格；用台灣詞彙（使用者、軟體、資料、影片、網路、品質、專案、預設）；小標說內容；不用 emoji；粗體一節最多一兩處。
 輸出語言是英文時：寫清楚直接的英文，同樣的結構與誠實原則，人名保留原文。
 `;
@@ -222,7 +223,7 @@ export function buildDesignUserText(input: GenerationInput & { manuscript: strin
           "- 逐字稿是事實的依據。只有當文字跟逐字稿矛盾（數字、歸屬、引句說錯）時，才改那一句；講者歸屬照系統說明「講者是誰」用錨點核對。",
           "- 視覺照 design_notes 的類型、語氣與基調定 data-mood，圖表和照片位置參考它的建議，再依照片的實際色調調整色彩。",
         ]),
-    "- 每個 h2 前面放時間眉標 <p class=\"ink-kicker\"><span class=\"ts\">起–迄</span></p>；太長的段落在句號處拆開（只拆，不改字），讓每段 2–4 句。",
+    "- 每個 h2 前面放時間眉標 <p class=\"ink-kicker\"><span class=\"ts\">起–迄</span></p>；段落照撰稿人的分段，不要把完整的段落拆碎，也不要改字。",
     "- 讀者看不到製作過程：正文、「關於這份記錄」、「沒把握的地方」都不要出現總編輯、藍圖、撰稿人、紀錄稿、排版時、設計師這些詞，也不要說哪裡被改過。",
     "- 進度裡寫「無」或「沒有指派」的項目整項省略；中文裡夾雜的日文假名或亂碼視為錯字。",
     "- 時間戳、講者名、需確認標記照系統說明的 class 寫。",
@@ -340,7 +341,10 @@ export class GeminiManuscriptWriter implements ManuscriptWriter {
 /** Deterministic stage-1 writer for INKSPOOL_MOCK_EXTERNAL=1: a faithful manuscript from the transcript. */
 export class MockManuscriptWriter implements ManuscriptWriter {
   readonly name = "mock-writer";
-  constructor(private readonly task: WriterTask = "expand") {}
+  constructor(
+    private readonly task: WriterTask = "expand",
+    private readonly model: string = task === "scratch" ? PRO_WRITER_MODELS[0] : WRITER_MODELS[0],
+  ) {}
   async write(input: GenerationInput): Promise<Manuscript> {
     // test hook (mock mode only): exercise the "no prose → Claude-only with blueprint" fallback
     if (input.context.notes.includes("[mock:writer-fail]")) throw new WriterError("mock writer failure", null, true);
@@ -355,6 +359,6 @@ export class MockManuscriptWriter implements ManuscriptWriter {
     lines.push("", "<design_notes>", "- 發言時間比例適合畫成長條圖。", "</design_notes>");
     const text = lines.join("\n");
     const inputTokens = Math.round(segs.reduce((a, s) => a + s.text.length, 0) * 2.2) + 4_500;
-    return { text, usage: { model: this.task === "scratch" ? PRO_WRITER_MODELS[0] : WRITER_MODELS[0], inputTokens, outputTokens: Math.round(text.length / 2) + 600 } };
+    return { text, usage: { model: this.model, inputTokens, outputTokens: Math.round(text.length / 2) + 600 } };
   }
 }

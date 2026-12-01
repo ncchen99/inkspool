@@ -23,7 +23,7 @@ export const SUPPORT_EMAIL = "support@inkspool.app";
 export const BILLING_EMAIL = "billing@inkspool.app";
 export const MIN_CHARGE_TWD = 30;
 export const TOPUP_PACKS_TWD = [100, 300, 500] as const;
-// 1-hour examples below = quote-engine estimates (2026-12-02, Gemini 4 Hydrogen writer, blueprint sized from a measured 68-min run)
+// 1-hour examples below = quote-engine estimates (2026-12-02; Phase 17 routing: clean → Gemini 4 Hydrogen ≈ NT$66, crafted → Gemini 4 Neon ≈ NT$79)
 
 const PRICING: Record<Locale, LegalDoc> = {
   "zh-TW": {
