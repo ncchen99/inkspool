@@ -118,7 +118,7 @@ function readme(input: PackInput): string {
 
 這個資料夾是你的錄音整理素材，可以交給你自己訂閱的 AI（Claude、ChatGPT）排版。
 
-- PROMPT.md：照你選的版型（${input.mode === "editorial" ? "精美圖文紀錄" : input.mode === "minutes" ? "詳細會議紀錄" : "完整逐字稿"}）調整過的提示詞，打開照步驟做。
+- PROMPT.md：照你選的版型（${input.mode === "editorial" ? "圖文紀錄" : input.mode === "minutes" ? "詳細會議紀錄" : "完整逐字稿"}）調整過的提示詞，打開照步驟做。
 - transcript-primary.md：主逐字稿（Soniox，講者分離＋時間戳）。
 - transcript-primary-compact.txt：去掉「嗯、對」等附和語的精簡版，給 AI 讀最省篇幅。
 ${input.secondary ? "- transcript-secondary.md：對照引擎的逐字稿。\n" : ""}- discrepancy-report.md / .json：兩個引擎聽到不一樣的地方，人名、數字、專有名詞優先檢查。

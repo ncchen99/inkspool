@@ -65,7 +65,7 @@ export function buildBlueprintUserText(input: GenerationInput): string {
   const lang = input.options.language === "en" ? "English" : input.options.language === "zh-TW" ? "台灣繁體中文" : "跟錄音的主要語言一致（中文就用台灣繁體中文）";
   const parts: string[] = [
     "# 這次的工作",
-    `- 版型：${input.mode === "minutes" ? "詳細會議紀錄（完整、可查，每段標講者與時間）" : "精美圖文紀錄（閱讀體驗優先）"}`,
+    `- 版型：${input.mode === "minutes" ? "詳細會議紀錄（完整、可查，每段標講者與時間）" : "圖文紀錄（閱讀體驗優先）"}`,
     `- 篇幅：${input.options.depth === "brief" ? "簡要" : input.options.depth === "detailed" ? "詳盡（保留幾乎所有有內容的討論）" : "標準"}，錄音長度 ${formatMinutes(minutes)}`,
     `- 成稿語言：${lang}`,
     `- 活動名稱：${c.title || "（未提供，請依內容訂標題）"}`,

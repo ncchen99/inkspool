@@ -137,7 +137,7 @@ ${PHOTO_CAPTION_RULES}
 export function modeInstruction(o: PromptOptions): string {
   const lines: string[] = [];
   if (o.mode === "editorial") {
-    lines.push("# 這次的版型：精美圖文紀錄", "以閱讀體驗為主：三十秒版本、依主題或概念分章、有意義的互動圖表、照片和簡報放進對應段落；會議把決定與待辦清楚列出，其他類型照類型專屬的段落走。");
+    lines.push("# 這次的版型：圖文紀錄", "以閱讀體驗為主：三十秒版本、依主題或概念分章、有意義的互動圖表、照片和簡報放進對應段落；會議把決定與待辦清楚列出，其他類型照類型專屬的段落走。");
   } else {
     lines.push(
       "# 這次的版型：詳細會議紀錄",
