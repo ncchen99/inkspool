@@ -45,7 +45,7 @@ describe("NewebPay MPG 2.0", () => {
 
     const { paymentId, fields } = await throughGateway(b, start.checkoutUrl);
     const order = new URLSearchParams(await decryptTradeInfo(fields.TradeInfo!, K));
-    expect(Object.fromEntries(order)).toMatchObject({ MerchantOrderNo: paymentId, Amt: String(quote.pay.amount), CREDIT: "1", APPLEPAY: "1", ANDROIDPAY: "1", TAIWANPAY: "1", CVS: "0", BARCODE: "0", NotifyURL: "http://localhost:5173/api/webhooks/newebpay" });
+    expect(Object.fromEntries(order)).toMatchObject({ MerchantOrderNo: paymentId, Amt: String(quote.pay.amount), CREDIT: "1", APPLEPAY: "0", ANDROIDPAY: "0", TAIWANPAY: "0", LINEPAY: "0", VACC: "0", CVS: "0", BARCODE: "0", NotifyURL: "http://localhost:5173/api/webhooks/newebpay" });
 
     const pay = await b.fetch(`/dev/newebpay/${paymentId}/pay`, { method: "POST" });
     expect(pay.headers.get("location")).toBe(`/jobs/${jobId}?paid=1`);

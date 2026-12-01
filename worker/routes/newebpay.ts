@@ -122,8 +122,8 @@ newebpay.get("/api/billing/newebpay/checkout/:paymentId", async (c) => {
       notifyUrl: new URL("/api/webhooks/newebpay", app).toString(),
       returnUrl: new URL("/api/billing/newebpay/return", app).toString(),
       clientBackUrl: new URL(cancelPath(pay), app).toString(),
-      linePay: cfg.newebpay.linePay,
-      atm: cfg.newebpay.atm && pay.amount_cents >= 300,
+      // ATM (VACC) needs at least NT$300 on MPG; below that it is left out
+      methods: { ...cfg.newebpay.methods, atm: cfg.newebpay.methods.atm && pay.amount_cents >= 300 },
     },
     cfg.newebpay.keys,
     cfg.newebpay.gatewayUrl,

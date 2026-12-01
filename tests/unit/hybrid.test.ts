@@ -112,7 +112,7 @@ describe("GeminiManuscriptWriter", () => {
   it("calls generateContent with the writer system prompt and counts thinking tokens", async () => {
     const stub = fetchStub([[/generateContent/, () => json({ candidates: [{ content: { parts: [{ text: "想一下", thought: true }, { text: "# 讀書會\n內容" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 12_000, candidatesTokenCount: 3_000, thoughtsTokenCount: 500 } })]]);
     const w = new GeminiManuscriptWriter("test-key", "gemini-2.5-flash", stub.fetch as typeof fetch);
-    const m = await w.write(await enInput(), 16_000);
+    const m = await w.write({ ...(await enInput()), blueprint: "## 章節計畫\n- 要點" }, 16_000); // expand task
     expect(m.text).toBe("# 讀書會\n內容"); // thought parts excluded
     expect(m.usage).toEqual({ model: "gemini-2.5-flash", inputTokens: 12_000, outputTokens: 3_500 });
     const req = stub.calls[0]!;

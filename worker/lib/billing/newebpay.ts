@@ -105,15 +105,41 @@ export interface MpgOrder {
   clientBackUrl: string;
   /** seconds the payment page stays valid (60–900) */
   tradeLimit?: number;
-  linePay?: boolean;
-  atm?: boolean;
+  /** which MPG payment methods to offer; only methods enabled on the merchant's store (default: card only) */
+  methods?: Partial<NewebpayMethods>;
   timestamp?: number;
 }
 
-/** MPG 2.0 TradeInfo parameters. CVS and BARCODE stay off; LINE Pay and ATM are opt-in. */
+/** MPG payment methods. Sending a flag the store hasn't enabled makes NewebPay reject the checkout. */
+export interface NewebpayMethods {
+  credit: boolean;
+  applePay: boolean;
+  googlePay: boolean;
+  taiwanPay: boolean;
+  linePay: boolean;
+  atm: boolean;
+}
+export const DEFAULT_NEWEBPAY_METHODS: NewebpayMethods = { credit: true, applePay: false, googlePay: false, taiwanPay: false, linePay: false, atm: false };
+
+/** Badge names for the methods that are on (Studio shows these instead of a hard-coded list). */
+export function methodLabels(m: NewebpayMethods): string[] {
+  const out: string[] = [];
+  if (m.applePay) out.push("Apple Pay");
+  if (m.googlePay) out.push("Google Pay");
+  if (m.credit) out.push("card");
+  if (m.taiwanPay) out.push("台灣 Pay");
+  if (m.linePay) out.push("LINE Pay");
+  if (m.atm) out.push("atm");
+  return out;
+}
+
+/** MPG 2.0 TradeInfo parameters. Only enabled methods are sent as "1"; CVS and BARCODE stay off. */
 export function mpgParams(order: MpgOrder, keys: NewebpayKeys): URLSearchParams {
   if (!Number.isInteger(order.amountTwd) || order.amountTwd <= 0) throw new Error("amount must be a positive integer TWD");
   if (!/^[A-Za-z0-9_]{1,30}$/.test(order.merchantOrderNo)) throw new Error("MerchantOrderNo must be ≤ 30 letters, digits or _");
+  const m: NewebpayMethods = { ...DEFAULT_NEWEBPAY_METHODS, ...order.methods };
+  if (!Object.values(m).some(Boolean)) throw new Error("at least one NewebPay payment method must be enabled");
+  const flag = (on: boolean) => (on ? "1" : "0");
   const p = new URLSearchParams({
     MerchantID: keys.merchantId,
     RespondType: "JSON",
@@ -128,12 +154,12 @@ export function mpgParams(order: MpgOrder, keys: NewebpayKeys): URLSearchParams 
     ReturnURL: order.returnUrl,
     ClientBackURL: order.clientBackUrl,
     LoginType: "0",
-    CREDIT: "1",
-    APPLEPAY: "1",
-    ANDROIDPAY: "1",
-    TAIWANPAY: "1",
-    LINEPAY: order.linePay ? "1" : "0",
-    VACC: order.atm ? "1" : "0",
+    CREDIT: flag(m.credit),
+    APPLEPAY: flag(m.applePay),
+    ANDROIDPAY: flag(m.googlePay),
+    TAIWANPAY: flag(m.taiwanPay),
+    LINEPAY: flag(m.linePay),
+    VACC: flag(m.atm),
     CVS: "0",
     BARCODE: "0",
   });

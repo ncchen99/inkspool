@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 13 complete (three-stage Claude architect → Gemini prose → Claude design)
+- **Current Phase**: Phase 14 in progress — paid Gemini routing shipped; NewebPay production keys waiting on the user's NewebPay login
 - **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,12 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 14 (in progress) — paid Gemini routing + NewebPay production
+- **Gemini paid billing confirmed** (2026-12-02, key probed, never printed): `gemini-3.1-pro-preview` and all full-tier Flash (3.5–3.8) return 200; 2.5 models still 404. Paid tier: prompts not used for training
+- **Founder's routing**: Gemini expanding/rewriting Claude's blueprint → full-tier Flash (`gemini-3.8-flash → 3.6-flash → 3-flash-preview`, `thinkingLevel: low`); Gemini writing the whole article + structure from scratch (no blueprint) → **Gemini Pro** `gemini-3.1-pro-preview` (stable id, $2 / $12 per 1M, `thinkingLevel: medium`, its own `WRITER_SCRATCH_SYSTEM` with speaker map, genre structure, inventory and design notes). Never Flash-Lite. `writerChain(preferred, task)`, `PRO_WRITER_MODEL` / `HYBRID_ARCHITECT=0` env. Pipeline: blueprint fails → Pro from scratch → Claude design; Pro fails → Claude-only. Quote with architect off prices the prose line as 「全文撰寫（Gemini Pro）」
+- **NewebPay methods**: every MPG method is an explicit flag (`NEWEBPAY_ENABLE_CREDIT` default on; Apple Pay, Google Pay, 台灣 Pay, LINE Pay, ATM default off) so checkout never sends an unenabled method; Studio badges follow `features.payMethods`
+- **Blocked on the user**: NewebPay member center needs the user's password + CAPTCHA, so production MerchantID / HashKey / HashIV, the enabled-method list and the console URLs are not wired yet; live stays `NEWEBPAY_ENV=sandbox` (see DEPLOY_CHECKLIST → Going live with the approved store)
 
 ## Phase 13 deliverables (done) — founder's three-stage pipeline
 - **Stage 1, Claude architect & fact-checker** (`worker/lib/generation/blueprint.ts`, `ClaudeGenerator.blueprint`, effort medium): reads both transcripts, the cross-check report, slides, roster and photo labels; emits a dense Editorial Blueprint (genre/tone + mood, time-windowed speaker map with anchors, title, 30-second version, chapter plan with every fact/number/arithmetic/quote and timestamps, genre sections, ≤6 questions, chart + photo plan). Notes, not HTML, so it is small next to the design stage
@@ -226,6 +232,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 10:30`: Phase 14 part 1 — paid Gemini Pro/Flash routing, explicit NewebPay method flags; NewebPay production keys wait on the user's login.
 - `2026-12-02 02:40`: Phase 13 complete — three-stage pipeline, Flash-Lite banned for prose, migration 0006.
 - `2026-12-01 10:10`: Phase 12 complete — Naval A/B review, speakers/captions/structure/art-direction/TOC fixes.
 - `2026-12-01 21:20`: Phase 11 complete — genre/tone-adaptive prompts, long-audio output cap, Naval podcast demo.

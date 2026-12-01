@@ -1,3 +1,4 @@
+import { methodLabels } from "../lib/billing/newebpay";
 import { checkEmailDomain, parseExtraDomains } from "../../shared/emailPolicy";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -34,7 +35,7 @@ auth.get("/api/me", async (c) => {
     guest: id.guestId ? { id: id.guestId } : null,
     csrf: await csrfToken(c.env, id),
     mock: cfg.mock,
-    features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary, paymentProvider: cfg.paymentProvider },
+    features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary, paymentProvider: cfg.paymentProvider, payMethods: cfg.newebpay ? methodLabels(cfg.newebpay.methods) : [] },
     usdTwdRate: cfg.usdTwdRate,
   };
   c.header("Cache-Control", "no-store");

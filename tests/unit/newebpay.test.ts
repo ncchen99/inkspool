@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import {
-  MOCK_NEWEBPAY_KEYS as K, buildMpgForm, decryptTradeInfo, encryptTradeInfo, microsToTwdCeil, mpgParams, pad32, signNotify, tradeSha, twdToMicros, unpad32, verifyNotify,
+  MOCK_NEWEBPAY_KEYS as K, buildMpgForm, methodLabels, decryptTradeInfo, encryptTradeInfo, microsToTwdCeil, mpgParams, pad32, signNotify, tradeSha, twdToMicros, unpad32, verifyNotify,
 } from "../../worker/lib/billing/newebpay";
 
 /** NewebPay's PHP reference: http_build_query → addpadding(32) → AES-256-CBC with OPENSSL_ZERO_PADDING → bin2hex. */
@@ -32,7 +32,7 @@ describe("NewebPay MPG crypto (byte-compatible with the PHP reference)", () => {
   });
   it("builds MPG params with the agreed payment methods (no CVS / barcode)", () => {
     const p = mpgParams({ merchantOrderNo: "pay_abc123", amountTwd: 300, itemDesc: "墨軸錢包儲值 NT$300", notifyUrl: "https://inkspool.app/api/webhooks/newebpay", returnUrl: "https://inkspool.app/api/billing/newebpay/return", clientBackUrl: "https://inkspool.app/wallet", timestamp: 1 }, K);
-    expect(Object.fromEntries(p)).toMatchObject({ Version: "2.0", RespondType: "JSON", Amt: "300", CREDIT: "1", APPLEPAY: "1", ANDROIDPAY: "1", TAIWANPAY: "1", LINEPAY: "0", VACC: "0", CVS: "0", BARCODE: "0" });
+    expect(Object.fromEntries(p)).toMatchObject({ Version: "2.0", RespondType: "JSON", Amt: "300", CREDIT: "1", APPLEPAY: "0", ANDROIDPAY: "0", TAIWANPAY: "0", LINEPAY: "0", VACC: "0", CVS: "0", BARCODE: "0" });
     expect(() => mpgParams({ merchantOrderNo: "bad-no!", amountTwd: 30, itemDesc: "", notifyUrl: "", returnUrl: "", clientBackUrl: "" }, K)).toThrow();
     expect(() => mpgParams({ merchantOrderNo: "ok", amountTwd: 30.5, itemDesc: "", notifyUrl: "", returnUrl: "", clientBackUrl: "" }, K)).toThrow();
   });
@@ -61,5 +61,20 @@ describe("NewebPay MPG crypto (byte-compatible with the PHP reference)", () => {
     expect(microsToTwdCeil(1_010_000, 32)).toBe(33); // 32.32 → 33
     expect(microsToTwdCeil(312_500, 32)).toBe(10); // exactly 10.00
     expect(twdToMicros(100, 32)).toBe(3_125_000);
+  });
+});
+
+describe("payment methods follow the approved store", () => {
+  const order = { merchantOrderNo: "pay_m1", amountTwd: 300, itemDesc: "x", notifyUrl: "https://inkspool.app/api/webhooks/newebpay", returnUrl: "https://inkspool.app/api/billing/newebpay/return", clientBackUrl: "https://inkspool.app/wallet", timestamp: 1 };
+  it("defaults to card only: no unenabled method flag is ever sent", () => {
+    const p = mpgParams(order, K);
+    expect(p.get("CREDIT")).toBe("1");
+    for (const f of ["APPLEPAY", "ANDROIDPAY", "TAIWANPAY", "LINEPAY", "VACC", "CVS", "BARCODE"]) expect(p.get(f), f).toBe("0");
+  });
+  it("sends exactly the enabled methods, and refuses an order with none", () => {
+    const p = mpgParams({ ...order, methods: { applePay: true, googlePay: true, linePay: true } }, K);
+    expect([p.get("CREDIT"), p.get("APPLEPAY"), p.get("ANDROIDPAY"), p.get("TAIWANPAY"), p.get("LINEPAY"), p.get("VACC")]).toEqual(["1", "1", "1", "0", "1", "0"]);
+    expect(() => mpgParams({ ...order, methods: { credit: false } }, K)).toThrow(/at least one/);
+    expect(methodLabels({ credit: true, applePay: true, googlePay: false, taiwanPay: true, linePay: false, atm: false })).toEqual(["Apple Pay", "card", "台灣 Pay"]);
   });
 });

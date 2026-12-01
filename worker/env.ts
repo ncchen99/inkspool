@@ -1,6 +1,6 @@
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
-import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys } from "./lib/billing/newebpay";
+import { DEFAULT_RATES, PRO_WRITER_MODELS, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
+import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys, type NewebpayMethods } from "./lib/billing/newebpay";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
 export interface Env {
@@ -33,6 +33,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   /** "0" disables the Gemini manuscript stage (Claude-only generation) */
   HYBRID_WRITER?: string;
+  HYBRID_ARCHITECT?: string;
+  PRO_WRITER_MODEL?: string;
   /** comma-separated extra sign-in email domains (e.g. a company domain) */
   EMAIL_ALLOWLIST_EXTRA?: string;
   /** "newebpay" (default) or "stripe" */
@@ -42,6 +44,10 @@ export interface Env {
   NEWEBPAY_HASH_IV?: string;
   /** "sandbox" (default) or "production" */
   NEWEBPAY_ENV?: string;
+  NEWEBPAY_ENABLE_CREDIT?: string;
+  NEWEBPAY_ENABLE_APPLEPAY?: string;
+  NEWEBPAY_ENABLE_GOOGLEPAY?: string;
+  NEWEBPAY_ENABLE_TAIWANPAY?: string;
   NEWEBPAY_ENABLE_LINEPAY?: string;
   NEWEBPAY_ENABLE_ATM?: string;
   /** model for the manuscript stage (default GEMINI_MODEL) */
@@ -71,7 +77,12 @@ export interface Config {
   secondary: SecondaryEngine;
   /** stage-1 manuscript writer for the two-stage pipeline; "none" = Claude-only */
   writer: WriterEngine;
+  /** preferred full-tier Flash model for expanding a blueprint */
   writerModel: string;
+  /** preferred Gemini Pro model for writing a whole article from scratch */
+  proWriterModel: string;
+  /** Claude architect stage (blueprint) on; HYBRID_ARCHITECT=0 turns it off (Pro writes from scratch) */
+  architect: boolean;
   claudeModel: string;
   geminiModel: string;
   deepgramModel: string;
@@ -82,7 +93,7 @@ export interface Config {
   /** true when the active payment provider can take money (named for the original Stripe flag) */
   stripeEnabled: boolean;
   paymentProvider: PaymentProvider;
-  newebpay: { keys: NewebpayKeys; env: NewebpayEnv; gatewayUrl: string; linePay: boolean; atm: boolean } | null;
+  newebpay: { keys: NewebpayKeys; env: NewebpayEnv; gatewayUrl: string; methods: NewebpayMethods } | null;
   googleEnabled: boolean;
 }
 
@@ -130,8 +141,15 @@ export function config(env: Env): Config {
         env: nwpEnv,
         // mock mode posts the MPG form to a local page that signs a real notify
         gatewayUrl: mock && !env.NEWEBPAY_MERCHANT_ID ? new URL("/dev/newebpay/mpg", appUrl).toString() : NEWEBPAY_GATEWAY[nwpEnv],
-        linePay: env.NEWEBPAY_ENABLE_LINEPAY === "1",
-        atm: env.NEWEBPAY_ENABLE_ATM === "1",
+        // only methods enabled on the approved store; card is on unless explicitly turned off
+        methods: {
+          credit: env.NEWEBPAY_ENABLE_CREDIT !== "0",
+          applePay: env.NEWEBPAY_ENABLE_APPLEPAY === "1",
+          googlePay: env.NEWEBPAY_ENABLE_GOOGLEPAY === "1",
+          taiwanPay: env.NEWEBPAY_ENABLE_TAIWANPAY === "1",
+          linePay: env.NEWEBPAY_ENABLE_LINEPAY === "1",
+          atm: env.NEWEBPAY_ENABLE_ATM === "1",
+        } satisfies NewebpayMethods,
       }
     : null;
   const cfg: Config = {
@@ -142,6 +160,8 @@ export function config(env: Env): Config {
     secondary,
     writer: env.HYBRID_WRITER !== "0" && (mock || !!env.GEMINI_API_KEY) ? "gemini" : "none",
     writerModel: env.WRITER_MODEL || WRITER_MODELS[0],
+    proWriterModel: env.PRO_WRITER_MODEL || PRO_WRITER_MODELS[0],
+    architect: env.HYBRID_ARCHITECT !== "0",
     claudeModel: env.CLAUDE_MODEL || "claude-opus-5-5",
     geminiModel: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     deepgramModel: env.DEEPGRAM_MODEL || "nova-3",

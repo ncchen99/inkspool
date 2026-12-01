@@ -133,7 +133,7 @@ export interface MeDTO {
   csrf: string;
   mock: boolean;
   /** `stripe` = payments available with the active provider (name kept for compatibility) */
-  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine; paymentProvider?: PaymentProvider };
+  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine; paymentProvider?: PaymentProvider; /** enabled NewebPay methods, e.g. ["Apple Pay","card"] */ payMethods?: string[] };
   usdTwdRate: number;
 }
 

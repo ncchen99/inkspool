@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BLUEPRINT_BUDGET, DEFAULT_RATES, WRITER_MODELS, blueprintTokens, finalize, geminiRate, isProseModel, quote, writerChain, type QuoteInput } from "../../shared/pricing";
+import { BLUEPRINT_BUDGET, DEFAULT_RATES, GEMINI_RATES, PRO_WRITER_MODELS, WRITER_MODELS, blueprintTokens, finalize, geminiRate, isProseModel, quote, writerChain, type QuoteInput } from "../../shared/pricing";
 import { BLUEPRINT_SYSTEM, buildBlueprintUserText, parseBlueprint, BlueprintFormatError } from "../../worker/lib/generation/blueprint";
-import { GeminiManuscriptWriter, WriterError, writerThinking } from "../../worker/lib/generation/hybrid";
+import { GeminiManuscriptWriter, WRITER_SCRATCH_SYSTEM, WRITER_SYSTEM, WriterError, writerThinking } from "../../worker/lib/generation/hybrid";
 import { MockGenerator } from "../../worker/lib/generation/mock";
 import { reconcile } from "../../worker/lib/crossref/reconcile";
 import { MockSTTProvider } from "../../worker/lib/stt/mock";
@@ -43,9 +43,34 @@ describe("prose writer model selection (never Flash-Lite)", () => {
 
   it("a configured Flash-Lite preference is ignored; every chain model has a published price", () => {
     expect(writerChain("gemini-3.5-flash-lite")).toEqual([...WRITER_MODELS]);
-    expect(writerChain("gemini-3.1-pro-preview")[0]).toBe("gemini-3.1-pro-preview");
-    for (const m of writerChain("gemini-3.1-pro-preview")) expect(geminiRate(m)).toBe(geminiRate(m)); // known, not the fallback max
+    for (const m of [...writerChain(null, "expand"), ...writerChain(null, "scratch")]) expect(GEMINI_RATES[m], `${m} has a published rate`).toBeDefined();
     expect(geminiRate("gemini-3.6-flash")).toEqual({ input: 0.75, audio: 0.75, output: 3.75 });
+  });
+
+  it("founder's routing: expanding a blueprint → full-tier Flash; writing from scratch → Gemini Pro", () => {
+    expect(writerChain(null, "expand")).toEqual(["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"]);
+    expect(writerChain(null, "scratch")).toEqual([...PRO_WRITER_MODELS]);
+    // a preference is honoured only within its tier
+    expect(writerChain("gemini-3.1-pro-preview", "expand")).not.toContain("gemini-3.1-pro-preview");
+    expect(writerChain("gemini-3.8-flash", "scratch")).toEqual(["gemini-3.1-pro-preview"]);
+    expect(writerChain("gemini-3.7-flash", "expand")[0]).toBe("gemini-3.7-flash");
+    expect(geminiRate("gemini-3.1-pro-preview")).toEqual({ input: 2, audio: 2, output: 12 });
+    expect(writerThinking("gemini-3.1-pro-preview", "scratch")).toEqual({ thinkingLevel: "medium" });
+    expect(writerThinking("gemini-3.8-flash", "expand")).toEqual({ thinkingLevel: "low" });
+  });
+
+  it("the writer's system prompt follows the task (blueprint → expand rules, none → scratch planner)", async () => {
+    const reply = () => json({ candidates: [{ content: { parts: [{ text: `# 稿\n${"內容".repeat(1500)}` }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 } });
+    const a = fetchStub([[/generateContent/, reply]]);
+    await new GeminiManuscriptWriter("k", ["gemini-3.1-pro-preview"], a.fetch as typeof fetch, 1000, []).write(await input(), 8_000);
+    const scratch = JSON.parse(a.calls[0]!.body!);
+    expect(scratch.systemInstruction.parts[0].text).toBe(WRITER_SCRATCH_SYSTEM);
+    expect(scratch.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "medium" });
+    const b = fetchStub([[/generateContent/, reply]]);
+    await new GeminiManuscriptWriter("k", ["gemini-3.8-flash"], b.fetch as typeof fetch, 1000, []).write({ ...(await input()), blueprint: "## 章節計畫\n- 要點" }, 8_000);
+    expect(JSON.parse(b.calls[0]!.body!).systemInstruction.parts[0].text).toBe(WRITER_SYSTEM);
+    expect(WRITER_SCRATCH_SYSTEM).toContain("講者是誰");
+    expect(WRITER_SCRATCH_SYSTEM).toContain("<design_notes>");
   });
 
   it("the writer refuses to run with only Lite models, and filters them out of a mixed chain", async () => {
@@ -60,7 +85,7 @@ describe("prose writer model selection (never Flash-Lite)", () => {
     expect(writerThinking("gemini-3.1-pro-preview")).toEqual({ thinkingLevel: "low" });
     expect(writerThinking("gemini-2.5-pro")).toEqual({ thinkingBudget: 1024 });
     const stub = fetchStub([[/generateContent/, () => json({ candidates: [{ content: { parts: [{ text: `# 稿\n${"內容".repeat(1500)}` }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 } })]]);
-    await new GeminiManuscriptWriter("k", ["gemini-3.8-flash"], stub.fetch as typeof fetch, 1000, []).write(await input(), 8_000);
+    await new GeminiManuscriptWriter("k", ["gemini-3.8-flash"], stub.fetch as typeof fetch, 1000, []).write({ ...(await input()), blueprint: "## 章節計畫\n- 要點" }, 8_000);
     expect(JSON.parse(stub.calls[0]!.body!).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
   });
 });
@@ -96,6 +121,17 @@ describe("three-stage pricing: quote and receipt", () => {
     expect(b.outMax).toBe(BLUEPRINT_BUDGET.max + Math.round(68 * BLUEPRINT_BUDGET.maxPerMin));
     expect(q.architect!.outputEstimate * 3).toBeLessThan(q.claude!.outputEstimate);
     for (const l of q.lines) expect(l.capMicros).toBeGreaterThanOrEqual(l.estimateMicros);
+  });
+
+  it("architect off: no blueprint line, the prose line is Gemini Pro at Pro rates", () => {
+    const q = quote({ ...base, architect: false });
+    expect(q.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
+    const w = q.lines.find((l) => l.item === "writer")!;
+    expect(w.label).toBe("全文撰寫（Gemini Pro）");
+    const flash = quote(base).lines.find((l) => l.item === "writer")!;
+    expect(w.estimateMicros).toBeGreaterThan(flash.estimateMicros); // Pro costs more per token
+    const r = finalize({ sonioxDurationsMs: [60_000], writer: { model: "gemini-3.1-pro-preview", inputTokens: 40_000, outputTokens: 10_000 }, claude: [], hosted: false }, 50_000_000);
+    expect(r.lines.find((l) => l.item === "writer")!.amountMicros).toBe(40_000 * 2 + 10_000 * 12);
   });
 
   it("the receipt itemises the architect stage and never exceeds the cap", () => {

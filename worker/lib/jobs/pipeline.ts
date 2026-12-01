@@ -1,6 +1,6 @@
 import { artDirectionWarnings } from "../generation/recordCss";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput } from "../../../shared/pricing";
+import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
@@ -551,36 +551,41 @@ async function generateRecord(
     model: cfg.claudeModel,
     maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity, a.options.craftLevel ?? "crafted", a.primary.durationMs / 60_000),
   };
-  // Three-stage pipeline: (1) Claude architect writes the fact-checked editorial blueprint,
-  // (2) Gemini (full-tier Flash/Pro, never Lite) writes the prose from it, (3) Claude designs.
-  // Fallbacks: no blueprint → Claude-only as before (a failed architect call is not billed);
-  // no prose → Claude-only that still follows the blueprint (the blueprint is used, so it is billed).
+  // Founder's routing:
+  //   architect on  → (1) Claude blueprint → (2) Gemini Flash expands it → (3) Claude designs
+  //   no blueprint  → Gemini Pro writes the whole article + structure from scratch → Claude designs
+  //   no prose      → Claude-only (following the blueprint when there is one)
+  // Failed model calls are not billed; a blueprint that was produced is billed (it is used).
   let writerUsage: WriterUsage | undefined;
   let architectUsage: ModelUsage[] | undefined;
-  const writer = a.job.mode !== "transcript" ? manuscriptWriter(env) : null;
-  if (writer && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai, audioDurationsMs: [a.primary.durationMs] })) {
+  const hybrid = a.job.mode !== "transcript" && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai, audioDurationsMs: [a.primary.durationMs] });
+  if (hybrid) {
     const minutes = a.primary.durationMs / 60_000;
     const q: QuoteInput = { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false };
-    try {
-      await jobEvent(env.DB, a.job.id, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
-      const b = await gen.blueprint(input, blueprintTokens(q, minutes).outMax);
-      input.blueprint = b.text;
-      architectUsage = b.usage;
-      await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text });
-    } catch (err) {
-      log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
-      await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Claude 直接撰寫與排版（這一步不收費）。");
-    }
-    if (input.blueprint) {
+    if (cfg.architect) {
       try {
-        await jobEvent(env.DB, a.job.id, "generating", "依藍圖撰寫文字。");
-        const m = await writer.write(input, writerTokens(q, minutes).outMax);
+        await jobEvent(env.DB, a.job.id, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
+        const b = await gen.blueprint(input, blueprintTokens(q, minutes).outMax);
+        input.blueprint = b.text;
+        architectUsage = b.usage;
+        await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text });
+      } catch (err) {
+        log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
+        await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Gemini Pro 從逐字稿撰寫全文（藍圖這一步不收費）。");
+      }
+    }
+    const task: WriterTask = input.blueprint ? "expand" : "scratch";
+    const writer = manuscriptWriter(env, task);
+    if (writer) {
+      try {
+        await jobEvent(env.DB, a.job.id, "generating", task === "expand" ? "依藍圖撰寫文字。" : "從逐字稿規劃結構並撰寫全文。");
+        const m = await writer.write(input, writerTokens(q, minutes, task).outMax);
         input.manuscript = m.text;
         writerUsage = m.usage;
-        await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text });
+        await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text, task });
       } catch (err) {
-        log("warn", "writer.failed", { jobId: a.job.id, error: String(err) });
-        await jobEvent(env.DB, a.job.id, "generating", "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。");
+        log("warn", "writer.failed", { jobId: a.job.id, task, error: String(err) });
+        await jobEvent(env.DB, a.job.id, "generating", input.blueprint ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
       }
     }
   }

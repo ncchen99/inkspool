@@ -1,4 +1,4 @@
-import { writerChain } from "../../shared/pricing";
+import { writerChain, type WriterTask } from "../../shared/pricing";
 import { GeminiManuscriptWriter, MockManuscriptWriter, type ManuscriptWriter } from "./generation/hybrid";
 import { ConfigError, config, type Env } from "../env";
 import { DeepgramProvider } from "./stt/deepgram";
@@ -48,13 +48,15 @@ export function generator(env: Env): HtmlGenerator {
   return new ClaudeGenerator(env.ANTHROPIC_API_KEY);
 }
 
-/** Stage-1 manuscript writer for the hybrid pipeline, or null for Claude-only generation. */
-export function manuscriptWriter(env: Env): ManuscriptWriter | null {
+/**
+ * Gemini prose writer, or null for Claude-only. task "expand" (rewrite Claude's blueprint) →
+ * full-tier Flash chain; task "scratch" (whole article + structure, no blueprint) → Gemini Pro.
+ */
+export function manuscriptWriter(env: Env, task: WriterTask = "expand"): ManuscriptWriter | null {
   const cfg = config(env);
   if (cfg.writer !== "gemini") return null;
-  if (cfg.mock) return new MockManuscriptWriter();
-  // preferred full-tier writer first, then the other full-tier Flash models (never Flash-Lite)
-  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, writerChain(cfg.writerModel)) : null;
+  if (cfg.mock) return new MockManuscriptWriter(task);
+  return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, writerChain(task === "scratch" ? cfg.proWriterModel : cfg.writerModel, task)) : null;
 }
 
 export function canGenerate(env: Env): boolean {

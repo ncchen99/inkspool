@@ -34,7 +34,14 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 ## NewebPay（藍新金流）payments (Phase 9 §8)
 - Provider: `PAYMENT_PROVIDER=newebpay` (default; Stripe stays available with `PAYMENT_PROVIDER=stripe`). MPG 2.0, AES-256-CBC + uppercase SHA-256 TradeSha, byte-compatible with NewebPay's PHP reference (tests compare against OpenSSL).
 - Secrets (append to `~/.config/inkspool/secrets.env`, chmod 600; placeholders are already there): `NEWEBPAY_MERCHANT_ID`, `NEWEBPAY_HASH_KEY` (32 chars), `NEWEBPAY_HASH_IV` (16 chars). Var: `NEWEBPAY_ENV=sandbox` until the store is approved, then `production` (`NEWEBPAY_ENV=production ./scripts/deploy.sh`).
-- In the NewebPay merchant console: enable 信用卡, Apple Pay, Google Pay, 台灣 Pay (LINE Pay and ATM are optional: `NEWEBPAY_ENABLE_LINEPAY=1`, `NEWEBPAY_ENABLE_ATM=1`). Leave 超商代碼 / 超商條碼 off.
+- Payment methods are explicit flags, all off except card (`NEWEBPAY_ENABLE_CREDIT`, default on). Turn on in `wrangler.jsonc` vars only what the approved store has enabled in the merchant console — MPG rejects a checkout that sends an unenabled method: `NEWEBPAY_ENABLE_APPLEPAY=1`, `NEWEBPAY_ENABLE_GOOGLEPAY=1`, `NEWEBPAY_ENABLE_TAIWANPAY=1`, `NEWEBPAY_ENABLE_LINEPAY=1`, `NEWEBPAY_ENABLE_ATM=1` (ATM only offered from NT$300). 超商代碼 / 超商條碼 are always off. Studio's payment badges follow the same flags (`/api/me` → `features.payMethods`).
+- Merchant console URLs: NotifyURL `https://inkspool.app/api/webhooks/newebpay`, ReturnURL `https://inkspool.app/api/billing/newebpay/return` (both are also sent per order in TradeInfo).
+
+### Going live with the approved store (Phase 14)
+1. **You**: log in to https://www.newebpay.com (password + CAPTCHA; may ask for SMS OTP), open 商店管理 → Inkspool 墨軸 → API 串接設定. Note which payment methods show as enabled.
+2. Copy MerchantID / HashKey / HashIV with the page's copy action, one at a time, straight into `~/.config/inkspool/secrets.env` (chmod 600) with `pbpaste`, then `pbcopy < /dev/null`. Never paste them into chat or a terminal command line.
+3. Set the matching `NEWEBPAY_ENABLE_*` flags in `wrangler.jsonc` and change `NEWEBPAY_ENV` to `"production"`.
+4. `SKIP_CHECK=1 ./scripts/deploy.sh` (pipes the three secrets to `wrangler secret put` over stdin), then check `/healthz` and that a checkout page posts to `https://core.newebpay.com/MPG/mpg_gateway` (open the form, do not pay).
 - URLs Inkspool sends with every order (no console setup needed): NotifyURL `https://inkspool.app/api/webhooks/newebpay`, ReturnURL `https://inkspool.app/api/billing/newebpay/return`.
 - Pricing: one-off payments are the quote cap in TWD rounded up, NT$30 minimum; wallet top-ups NT$100 / 300 / 500. MPG has no partial refund, so anything paid above the exact cost (and failed jobs) is credited to the wallet (guests: on sign-in). Card refunds on request go through the NewebPay console.
 - Smoke test (sandbox): top up NT$100 with NewebPay's test card, check the wallet ledger shows 「儲值 NT$100」; run a short job with 單次付款 and check the receipt.

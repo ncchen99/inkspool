@@ -12,19 +12,28 @@ async function runJob(notes: string) {
   await b.fetch(`${new URL(start.body.checkoutUrl).pathname}/pay`, { method: "POST" });
   const done = await waitForJob(b, jobId);
   expect(done.status, done.errorMessage ?? "").toBe("completed");
-  const job = await b.json<{ receipt: { totalMicros: number; capMicros: number; lines: { item: string }[] }; events: { message: string | null }[] }>(`/api/jobs/${jobId}`);
+  const job = await b.json<{ receipt: { totalMicros: number; capMicros: number; lines: { item: string; meta?: { model?: string } }[] }; events: { message: string | null }[] }>(`/api/jobs/${jobId}`);
   const costs = await env.DB.prepare("SELECT item FROM cost_events WHERE job_id = ? ORDER BY rowid").bind(jobId).all<{ item: string }>();
   return { receipt: job.body.receipt, events: job.body.events.map((e) => e.message ?? ""), costs: costs.results.map((r) => r.item) };
 }
 
 describe("three-stage pipeline fallbacks (mock providers, real D1/R2/KV)", () => {
-  it("no blueprint → Claude-only; the failed architect call is not billed", async () => {
+  it("no blueprint → Gemini Pro writes from scratch, Claude designs; the failed architect call is not billed", async () => {
     const r = await runJob("[mock:architect-fail]");
+    expect(r.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "writer", "claude", "tip"]);
+    expect((r.receipt.lines.find((l) => l.item === "writer") as { meta?: { model?: string } }).meta?.model).toBe("gemini-3.1-pro-preview");
+    expect(r.costs).toEqual(expect.arrayContaining(["gemini_writing", "claude_design"]));
+    expect(r.costs).not.toContain("claude_blueprint");
+    expect(r.events.some((m) => m.includes("改由 Gemini Pro 從逐字稿撰寫全文"))).toBe(true);
+    expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
+  });
+
+  it("no blueprint and no prose → Claude-only, neither failed call billed", async () => {
+    const r = await runJob("[mock:architect-fail][mock:writer-fail]");
     expect(r.receipt.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "claude", "tip"]);
     expect(r.costs).toContain("claude_output");
-    expect(r.costs).not.toContain("claude_blueprint");
-    expect(r.events.some((m) => m.includes("編輯藍圖沒有完成"))).toBe(true);
-    expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
+    expect(r.costs).not.toEqual(expect.arrayContaining(["claude_blueprint"]));
+    expect(r.costs).not.toContain("gemini_writing");
   });
 
   it("no prose → Claude-only that still follows the blueprint; blueprint billed, writer not", async () => {

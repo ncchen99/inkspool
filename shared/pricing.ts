@@ -95,16 +95,35 @@ export const GEMINI_RATES: Record<string, { input: number; audio: number; output
  * a receipt never bills an unpublished rate. Pro can be chosen explicitly with WRITER_MODEL.
  */
 export const WRITER_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"] as const;
+/**
+ * Founder's routing (paid billing, 2026-12-02): Gemini Pro only when Gemini must build the whole
+ * article AND its structure from scratch (no Claude blueprint). Stable model id, not the
+ * `gemini-pro-latest` alias, so the billed rate can't silently change.
+ */
+export const PRO_WRITER_MODELS = ["gemini-3.1-pro-preview"] as const;
 
 /** True for models allowed to write prose: full-tier Gemini Flash / Pro, never Lite, image, TTS or audio variants. */
 export function isProseModel(model: string): boolean {
   return /^gemini-[\d.]+-(flash|pro)(-preview)?$/.test(model) && !/lite/.test(model);
 }
+export function isFlashProseModel(model: string): boolean {
+  return isProseModel(model) && /-flash(-preview)?$/.test(model);
+}
+export function isProProseModel(model: string): boolean {
+  return isProseModel(model) && /-pro(-preview)?$/.test(model);
+}
 
-/** The writer chain actually used: an explicit preference first (if allowed), then WRITER_MODELS. */
-export function writerChain(preferred?: string | null): string[] {
-  const first = preferred && isProseModel(preferred) ? [preferred] : [];
-  return [...new Set([...first, ...WRITER_MODELS])];
+/** What Gemini is asked to do: expand/rewrite Claude's blueprint, or write the whole article from scratch. */
+export type WriterTask = "expand" | "scratch";
+
+/**
+ * The writer chain actually used. expand → full-tier Flash only (preference first if it is a Flash
+ * model); scratch → Gemini Pro (preference first if it is a Pro model). Never Flash-Lite.
+ */
+export function writerChain(preferred?: string | null, task: WriterTask = "expand"): string[] {
+  const ok = task === "scratch" ? isProProseModel : isFlashProseModel;
+  const first = preferred && ok(preferred) ? [preferred] : [];
+  return [...new Set([...first, ...(task === "scratch" ? PRO_WRITER_MODELS : WRITER_MODELS)])];
 }
 
 /** Unknown Gemini models are priced at the most expensive known rate, so a quote is never understated. */
@@ -140,8 +159,10 @@ export interface QuoteInput {
   craftLevel?: CraftLevel;
   /** default "none" (Claude-only) */
   writer?: WriterEngine;
-  /** stage-1 model the quote is priced at (default WRITER_MODELS[0]) */
+  /** Gemini model the prose line is priced at (default: first of the chain for the writer task) */
   writerModel?: string;
+  /** Claude architect stage (blueprint) on? default true. Off → Gemini Pro writes from scratch. */
+  architect?: boolean;
 }
 
 export type LineItem =
@@ -271,10 +292,13 @@ export const WRITER_BUDGET: Record<Depth, { estimate: number; max: number }> = {
 };
 export const WRITER_SYSTEM_TOKENS = 4_500;
 
-export function writerTokens(input: QuoteInput, minutes: number): { input: number; outEstimate: number; outMax: number } {
+export function writerTokens(input: QuoteInput, minutes: number, task: WriterTask = "expand"): { input: number; outEstimate: number; outMax: number } {
   const e = INPUT_ESTIMATE;
-  // the verified blueprint + the primary transcript (for voice and verbatim quotes)
-  const tokens = WRITER_SYSTEM_TOKENS + blueprintTokens(input, minutes).outEstimate + minutes * e.primaryPerMinute;
+  let tokens = WRITER_SYSTEM_TOKENS + minutes * e.primaryPerMinute;
+  // expand: the verified blueprint + the primary transcript (for voice and verbatim quotes)
+  if (task === "expand") tokens += blueprintTokens(input, minutes).outEstimate;
+  // scratch: Pro plans the structure itself from the transcript and the cross-check report
+  else if (input.secondary !== "none") tokens += e.reportBase + minutes * e.reportPerMinute;
   const b = WRITER_BUDGET[input.depth];
   return { input: Math.round(tokens), outEstimate: Math.round(b.estimate + minutes * 30), outMax: b.max + Math.round(minutes * 60) };
 }
@@ -293,8 +317,9 @@ export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, ma
   const e = INPUT_ESTIMATE;
   let tokens = e.systemPrompt;
   if (manuscriptTokens != null) {
-    // three-stage: Claude designs from Gemini's prose + the verified blueprint (no raw transcripts)
-    tokens += manuscriptTokens + (blueprintTokensOut ?? 0) + e.reportBase;
+    // three-stage: Claude designs from Gemini's prose + the verified blueprint (no raw transcripts);
+    // without a blueprint (Pro wrote from scratch) the primary transcript rides along for checking
+    tokens += manuscriptTokens + e.reportBase + (blueprintTokensOut != null ? blueprintTokensOut : minutes * e.primaryPerMinute);
   } else {
     tokens += minutes * e.primaryPerMinute;
     if (input.secondary !== "none" && input.mode !== "transcript") {
@@ -375,7 +400,9 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   let claude: Quote["claude"];
   let writer: Quote["writer"];
   let architect: Quote["architect"];
-  if (usesWriter(input)) {
+  const withArchitect = input.architect !== false;
+  const task: WriterTask = withArchitect ? "expand" : "scratch";
+  if (usesWriter(input) && withArchitect) {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
     const r = claudeRate(model, rates);
     const b = blueprintTokens(input, minutes);
@@ -387,12 +414,14 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       estimateMicros: Math.round(b.input * r.input + b.outEstimate * r.output),
       capMicros: Math.round(b.input * INPUT_ESTIMATE.capFactor * r.input + b.outMax * r.output),
     });
-    const w = writerTokens(input, minutes);
-    const wr = geminiRate(input.writerModel ?? WRITER_MODELS[0]);
+  }
+  if (usesWriter(input)) {
+    const w = writerTokens(input, minutes, task);
+    const wr = geminiRate(writerChain(input.writerModel, task)[0]);
     writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
     lines.push({
       item: "writer",
-      label: "文字撰寫（Gemini）",
+      label: task === "scratch" ? "全文撰寫（Gemini Pro）" : "文字撰寫（Gemini）",
       detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
       estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
       capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
