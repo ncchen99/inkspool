@@ -119,6 +119,8 @@ ${PHOTO_CAPTION_RULES}
 ## 技術規則
 - 只輸出 <article> 片段，不要 <!doctype>、<html>、<head>、<body>。所有元素放在 <article class="ink-record"> 裡。
 - 不要 <link>、外部 <script src>、<iframe>、<form>、<base>、<meta>。不要 on* 屬性（事件用 addEventListener 綁）。
+- 不要自己寫目錄（nav／toc）：章節夠多時系統會自動加上有時間的目錄。
+- 不要在 <inkspool-style> 重寫基礎樣式已經有的東西（.ink-kicker、h3 強調色、figure／figcaption、blockquote、.tldr、表格、details），只寫 :root 變數覆寫和這份記錄真正客製的元件（例如某張圖的版面）。
 - 自己的 CSS 放在 <inkspool-style> 區塊：開頭可以有覆寫變數用的 :root{…} 和暗色模式的 @media (prefers-color-scheme:dark){:root{…}}（也可以設 body 的 background），其他選擇器都加 .ink-record 前綴。
 - 標題用 h1（只有一個）→ h2（章）→ h3。每個 h2 帶 id。
 - 時間戳寫成 <span class="ts">0:12:34</span>。講者名寫成 <span class="who">名字</span>。需確認的行內標記用 <mark class="unsure" title="原因">文字</mark>。
@@ -133,6 +135,25 @@ ${PHOTO_CAPTION_RULES}
 <article class="ink-record">
 …
 </article>`;
+
+/**
+ * Design-stage system prompt for the three-stage path (Phase 16 token audit): the blueprint already
+ * fixed genre, structure and speakers, and the writer wrote the prose, so the sections that only
+ * matter when Claude writes from transcripts are dropped (≈2.3k fewer input tokens per job). The
+ * full SYSTEM_PROMPT stays for Claude-only and fallback runs.
+ */
+const DESIGN_DROPPED_SECTIONS = ["# 你會收到", "# 怎麼讀", "# 先判斷類型，再決定結構", "# 結構（依主題或概念，不是依時間）", "# 密度"];
+export const DESIGN_SYSTEM_PROMPT = (() => {
+  const lines = SYSTEM_PROMPT.split("\n");
+  const out: string[] = [];
+  let skip = false;
+  for (const line of lines) {
+    if (/^# /.test(line)) skip = DESIGN_DROPPED_SECTIONS.includes(line.trim());
+    if (!skip) out.push(line);
+  }
+  const intro = "這次的文字、結構和講者歸屬已經由總編輯（藍圖）和撰稿人（紀錄稿）完成，你負責設計與排版，規則見使用者訊息裡的分工說明。";
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").replace(/(HTML 記錄。)/, `$1\n${intro}`);
+})();
 
 export function modeInstruction(o: PromptOptions): string {
   const lines: string[] = [];

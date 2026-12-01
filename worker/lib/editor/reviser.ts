@@ -1,4 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+import { loadAnthropic } from "../generation/claude";
 import { z } from "zod";
 import { claudeCostMicros, DEFAULT_RATES, type ClaudeUsage, type Rates } from "../../../shared/pricing";
 import { escapeHtml } from "../security/escape";
@@ -141,7 +142,7 @@ export function buildRevisionMessages(req: RevisionRequest): Anthropic.Beta.Mess
       role: "user",
       content: [
         // Stable across every turn of this record → cached (cheap follow-ups).
-        { type: "text", text: `記錄標題：${req.title}\n\n逐字稿：\n<transcript>\n${req.transcript}\n</transcript>`, cache_control: { type: "ephemeral" } },
+        { type: "text", text: `記錄標題：${req.title}\n\n逐字稿：\n<transcript>\n${req.transcript}\n</transcript>`, cache_control: { type: "ephemeral", ttl: "1h" } },
         { type: "text", text: documentForPrompt(req) },
         {
           type: "text",
@@ -174,15 +175,20 @@ export interface Reviser {
 }
 
 export class ClaudeReviser implements Reviser {
-  private readonly client: Anthropic;
-  constructor(apiKey: string, fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
-    this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 10 * 60 * 1000, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+  private clientP: Promise<Anthropic> | null = null;
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  ) {}
+
+  private client(): Promise<Anthropic> {
+    return (this.clientP ??= loadAnthropic().then(({ default: A }) => new A({ apiKey: this.apiKey, maxRetries: 2, timeout: 10 * 60 * 1000, ...(this.fetchImpl ? { fetch: this.fetchImpl } : {}) })));
   }
 
   async revise(req: RevisionRequest): Promise<RevisionResult> {
     let final: Anthropic.Beta.Messages.BetaMessage;
     try {
-      final = await this.client.beta.messages
+      final = await (await this.client()).beta.messages
         .stream({
           model: req.model,
           max_tokens: maxTokensForScope(req.scope),
@@ -195,9 +201,10 @@ export class ClaudeReviser implements Reviser {
         })
         .finalMessage();
     } catch (err) {
-      if (err instanceof Anthropic.RateLimitError) throw new RevisionError("Claude 目前忙碌，稍後再試", true);
-      if (err instanceof Anthropic.AuthenticationError) throw new RevisionError("Claude API 金鑰無效", false);
-      if (err instanceof Anthropic.APIError) throw new RevisionError(`Claude API 錯誤（${err.status ?? "?"}）`, (err.status ?? 500) >= 500);
+      const { default: A } = await loadAnthropic();
+      if (err instanceof A.RateLimitError) throw new RevisionError("Claude 目前忙碌，稍後再試", true);
+      if (err instanceof A.AuthenticationError) throw new RevisionError("Claude API 金鑰無效", false);
+      if (err instanceof A.APIError) throw new RevisionError(`Claude API 錯誤（${err.status ?? "?"}）`, (err.status ?? 500) >= 500);
       throw err;
     }
     const usage = usageByModel(final.model, final.usage as never);

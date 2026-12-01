@@ -1,11 +1,17 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+
+/** The SDK is ~1.4 MB of source: load it on first use, not on every Worker cold start (Phase 16 perf M5). */
+import type * as AnthropicSdk from "@anthropic-ai/sdk";
+type AnthropicModule = typeof AnthropicSdk;
+let sdk: Promise<AnthropicModule> | null = null;
+export const loadAnthropic = (): Promise<AnthropicModule> => (sdk ??= import("@anthropic-ai/sdk"));
 import { formatMinutes } from "../../../shared/pricing";
 import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
 import { genreHintLine, guessGenre } from "./genre";
 import { BLUEPRINT_SYSTEM, BlueprintFormatError, blueprintBlock, buildBlueprintUserText, parseBlueprint } from "./blueprint";
-import { SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
+import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
 import { buildDesignUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
 import type { BlueprintOutput } from "./types";
@@ -95,15 +101,20 @@ function buildClaudeOnlyText(input: GenerationInput): string {
  */
 export class ClaudeGenerator implements HtmlGenerator {
   readonly name = "claude";
-  private readonly client: Anthropic;
+  private clientP: Promise<Anthropic> | null = null;
 
-  constructor(apiKey: string, fetchImpl?: FetchLike) {
-    this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 30 * 60 * 1000, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetchImpl?: FetchLike,
+  ) {}
+
+  private client(): Promise<Anthropic> {
+    return (this.clientP ??= loadAnthropic().then(({ default: A }) => new A({ apiKey: this.apiKey, maxRetries: 2, timeout: 30 * 60 * 1000, ...(this.fetchImpl ? { fetch: this.fetchImpl } : {}) })));
   }
 
   private async run(model: string, maxTokens: number, system: string, content: Anthropic.Beta.Messages.BetaContentBlockParam[], effort: "low" | "medium" | "high") {
     try {
-      const stream = this.client.beta.messages.stream({
+      const stream = (await this.client()).beta.messages.stream({
         model,
         max_tokens: maxTokens,
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
@@ -119,11 +130,12 @@ export class ClaudeGenerator implements HtmlGenerator {
       return { final, usage, text };
     } catch (err) {
       if (err instanceof GenerationError) throw err;
-      if (err instanceof Anthropic.RateLimitError) throw new GenerationError("Claude 目前忙碌（rate limit）", "api", true);
-      if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) throw new GenerationError("Claude API 金鑰無效或沒有權限", "api", false);
-      if (err instanceof Anthropic.BadRequestError) throw new GenerationError(`Claude 拒絕了請求：${err.message.slice(0, 200)}`, "api", false);
-      if (err instanceof Anthropic.InternalServerError || err instanceof Anthropic.APIConnectionError) throw new GenerationError("Claude 暫時無法連線", "api", true);
-      if (err instanceof Anthropic.APIError) throw new GenerationError(`Claude API 錯誤（${err.status ?? "?"}）`, "api", (err.status ?? 500) >= 500);
+      const { default: A } = await loadAnthropic();
+      if (err instanceof A.RateLimitError) throw new GenerationError("Claude 目前忙碌（rate limit）", "api", true);
+      if (err instanceof A.AuthenticationError || err instanceof A.PermissionDeniedError) throw new GenerationError("Claude API 金鑰無效或沒有權限", "api", false);
+      if (err instanceof A.BadRequestError) throw new GenerationError(`Claude 拒絕了請求：${err.message.slice(0, 200)}`, "api", false);
+      if (err instanceof A.InternalServerError || err instanceof A.APIConnectionError) throw new GenerationError("Claude 暫時無法連線", "api", true);
+      if (err instanceof A.APIError) throw new GenerationError(`Claude API 錯誤（${err.status ?? "?"}）`, "api", (err.status ?? 500) >= 500);
       throw err;
     }
   }
@@ -145,7 +157,8 @@ export class ClaudeGenerator implements HtmlGenerator {
   }
 
   async editorial(input: GenerationInput): Promise<EditorialOutput> {
-    const { final, usage, text } = await this.run(input.model, input.maxTokens, SYSTEM_PROMPT, buildEditorialContent(input), "high");
+    // three-stage design gets the lean design prompt; Claude-only / fallback keeps the full one
+    const { final, usage, text } = await this.run(input.model, input.maxTokens, input.manuscript && input.blueprint ? DESIGN_SYSTEM_PROMPT : SYSTEM_PROMPT, buildEditorialContent(input), "high");
     if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
     if (final.stop_reason === "max_tokens") throw new GenerationError("輸出超過長度上限，記錄不完整", "truncated", false, usage);
     try {

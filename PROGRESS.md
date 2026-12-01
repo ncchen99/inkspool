@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 15 complete (compliance, Gemini 4, favicon/OG, readability, Naval v2 experiment)
+- **Current Phase**: Phase 16 complete; Phase 17 next
 - **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,12 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 16 deliverables — `docs/PHASE16_UI_SYSTEM_AND_3TRACK_AUDIT_SPEC.md`, audit in `docs/PHASE16_3TRACK_AUDIT.md`
+- §1 copy: legal pages ~14% shorter, all three NewebPay disclosures intact; 「精美圖文紀錄」 → 「圖文紀錄」 everywhere
+- §2 design system: `--link` / `--link-hover` / `--link-underline` / `--focus` tokens (no browser blue; AA light + dark), finished base styles for selection, code/kbd/pre, lists, tables, summary, hr; records use the same link treatment
+- §3 footer: calm two-column footer (mark, support/billing/hours left; 收費標準 · 退款與條款 · 隱私權 + © right), clean 375 px stack; screenshots refreshed + `pricing-zh.webp`
+- §4 audits (three subagents): **security** — free-unlock window (High), duplicate unlock payments, late NewebPay SUCCESS, crash-after-paid, parallel previews, bad payload, unlock rate limit, TOC entities, mid-tag truncation, all with regression tests; **performance** — assignBlockIds 388 → 3.7 ms, base64 28 → 0.21 ms, Worker bundle 1,894 → 773 KB (lazy Anthropic SDK), parallel image fetch, per-record mood CSS, og-default 179 → 81 KB; **tokens** — lean three-stage design prompt (≈−2.2k input), no duplicate TOC / restated CSS, retry resume from saved blueprint + prose (≈ −US$0.69 per retry), 1280 px photos (−0.9k vision tokens each), 1-hour reviser transcript cache
 
 ## Phase 15 deliverables — `docs/PHASE15_READABILITY_OG_AND_NEON_EXPERIMENT.md`
 - **§4 NewebPay store review** (live): `/pricing` 收費標準（新台幣）, `/terms` 退款政策與服務條款, `/privacy` 隱私權政策 — bilingual, public; content in `src/content/legal.ts` (prices are the quote engine's real 1-hour estimates: transcript ≈ NT$15, clean ≈ NT$40–45, crafted ≈ NT$50–60; NT$30 one-off minimum; wallet NT$100/300/500, no expiry, no auto-renew; failed-job and cap refunds; CPA Art. 19 exception with 7-day window and 3–5 business-day refunds; wallet refunds). Quiet global footer (support@ / billing@ / hours / links), TWD pricing strip + FAQ on the landing page. Unit + E2E
@@ -240,6 +246,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 01:00`: Phase 16 complete — copy, link tokens, footer, three-track audit fixes.
 - `2026-12-02 16:40`: Phase 15 §3 Naval v2 experiment + blueprint sizing / truncation fixes, TOC kicker fix.
 - `2026-12-02 15:40`: Phase 15 §4/§1/§2 + Gemini 4 routing shipped; NewebPay production keys live (store still under review).
 - `2026-12-02 10:30`: Phase 14 part 1 — paid Gemini Pro/Flash routing, explicit NewebPay method flags; NewebPay production keys wait on the user's login.

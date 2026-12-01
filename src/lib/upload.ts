@@ -69,7 +69,13 @@ async function canvasToBlob(canvas: HTMLCanvasElement | OffscreenCanvas, type: s
 }
 
 /** Resize photos to ≤ maxEdge px and re-encode (WebP, JPEG fallback). Strips EXIF (incl. GPS). */
-export async function resizeImage(file: Blob, maxEdge = 1600, quality = 0.82): Promise<{ blob: Blob; ext: "webp" | "jpg" }> {
+/**
+ * Studio photos are also what Claude's vision sees, billed at ≈ width×height/750 tokens: 1280 px
+ * long edge (1,638 tokens for 4:3, was 2,560 at 1600 px) still gives ~1.7× the 760 px record column.
+ */
+export const PHOTO_MAX_EDGE = 1280;
+
+export async function resizeImage(file: Blob, maxEdge = PHOTO_MAX_EDGE, quality = 0.82): Promise<{ blob: Blob; ext: "webp" | "jpg" }> {
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
   const w = Math.max(1, Math.round(bitmap.width * scale));

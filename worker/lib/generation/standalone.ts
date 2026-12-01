@@ -161,7 +161,7 @@ ${og.join("\n")}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${FONT_STYLESHEET}">
 <style>${RECORD_BASE_CSS}
-${moodCss()}</style>
+${moodCss(/<article\b[^>]*\bdata-mood="([a-z-]+)"/.exec(input.articleHtml)?.[1] ?? null)}</style>
 ${input.extraCss ? `<style>${cleanCss(input.extraCss)}</style>` : ""}
 </head>
 <body>

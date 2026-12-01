@@ -129,8 +129,10 @@ function decl(t: Tokens): string {
 }
 
 /** Mood presets as CSS: :where(:root:has(.ink-record[data-mood=x])) keeps specificity at 0. */
-export function moodCss(): string {
+export function moodCss(only?: string | null): string {
   return Object.entries(MOODS)
+    // a record ships only the preset it uses (all four when unknown, e.g. the editor preview)
+    .filter(([name]) => !only || !(only in MOODS) || name === only)
     .map(([name, m]) => {
       const sel = `:where(:root:has(.ink-record[data-mood="${name}"]))`;
       return `${sel}{${decl(m.shape)};${decl(m.light)}}@media (prefers-color-scheme:dark){${sel}{${decl(m.dark)}}}${m.extra ?? ""}`;

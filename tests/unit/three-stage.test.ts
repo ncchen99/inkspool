@@ -165,3 +165,12 @@ describe("three-stage pricing: quote and receipt", () => {
     expect(r.absorbedMicros).toBe(0);
   });
 });
+
+describe("token savings (Phase 16 §4)", () => {
+  it("the three-stage design prompt drops writing-only sections but keeps design rules", async () => {
+    const { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT } = await import("../../worker/lib/generation/prompt");
+    expect(DESIGN_SYSTEM_PROMPT.length).toBeLessThan(SYSTEM_PROMPT.length * 0.75);
+    for (const keep of ["依內容調整視覺", "## 好讀", "## 圖片", "## 技術規則", "<inkspool-meta>", "不要自己寫目錄"]) expect(DESIGN_SYSTEM_PROMPT).toContain(keep);
+    for (const drop of ["# 你會收到", "# 怎麼讀", "# 先判斷類型", "# 密度"]) expect(DESIGN_SYSTEM_PROMPT).not.toContain(drop);
+  });
+});

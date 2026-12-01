@@ -49,6 +49,8 @@ export function imageSize(type: DetectedType, b: Uint8Array): ImageInfo | null {
 export const MAX_IMAGE_EDGE = 6000;
 
 export function bytesToBase64(bytes: Uint8Array): string {
+  // nodejs_compat Buffer: ~100× faster than fromCharCode + btoa (28 ms → 0.25 ms per 2 MB photo)
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
   let s = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) s += String.fromCharCode(...bytes.subarray(i, i + chunk));

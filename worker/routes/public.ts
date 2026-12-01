@@ -100,9 +100,9 @@ publicRoutes.get("/s/:slug/og.jpg", async (c) => {
   return new Response(obj.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" } });
 });
 
-async function ownedHtmlObject(c: Context<AppEnv>, id: string): Promise<R2ObjectBody | null> {
+async function ownedHtmlObject(c: Context<AppEnv>, id: string, loaded?: Awaited<ReturnType<typeof getRecordRow>>): Promise<R2ObjectBody | null> {
   const owner = ownerOf(c.get("identity"));
-  const row = await getRecordRow(c.env, id);
+  const row = loaded !== undefined ? loaded : await getRecordRow(c.env, id);
   if (!owner || !row || row.owner_type !== owner.type || row.owner_id !== owner.id || !row.html_r2_key) return null;
   return c.env.STORAGE.get(row.html_r2_key);
 }
@@ -125,7 +125,7 @@ publicRoutes.get("/r/:id/view", async (c) => {
       .replace(/<\/body>/i, `${previewTail(source.lang)}</body>`);
     return new Response(html, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
   }
-  const obj = await ownedHtmlObject(c, c.req.param("id"));
+  const obj = await ownedHtmlObject(c, c.req.param("id"), rec);
   if (!obj) return notFoundPage("找不到這份記錄，可能需要先登入。");
   return new Response(obj.body, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
 });

@@ -247,7 +247,8 @@ export const INPUT_ESTIMATE = {
   reportBase: 1_500,
   reportPerMinute: 20,
   slideTextPerPage: 250,
-  imageTokens: 1_600,
+  // ≈ w×h/750 for a 1280×960 Studio photo (1,638); covers 16:9 and slides at ≤1280 px wide
+  imageTokens: 1_700,
   maxImages: 24,
   /** tokenizer variance headroom used for the cap */
   capFactor: 1.15,

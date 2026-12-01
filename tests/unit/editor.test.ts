@@ -111,7 +111,8 @@ describe("AI reviser", () => {
   it("puts the transcript in a cached block and fences data from instructions", () => {
     const msgs = buildRevisionMessages(req);
     const content = msgs[0]!.content as { type: string; text: string; cache_control?: unknown }[];
-    expect(content[0]!.cache_control).toEqual({ type: "ephemeral" });
+    // 1-hour TTL: editing sessions have gaps longer than the default 5 minutes (Phase 16 token audit)
+    expect(content[0]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(content[0]!.text).toContain("<transcript>");
     expect(content[1]!.text).toContain(`data-block-id="${target}"`);
     expect(content[1]!.text).not.toContain("<h1");

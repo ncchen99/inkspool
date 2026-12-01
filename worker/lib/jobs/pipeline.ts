@@ -299,11 +299,17 @@ async function imagesForClaude(env: Env, manifest: AssetManifest, useSlides: boo
   // photos first (they matter most to the narrative), then slides in order
   entries.sort(([, x], [, y]) => Number(y.kind === "photo") - Number(x.kind === "photo"));
   const sized = (await Promise.all(entries.slice(0, 60).map(async ([id, a]) => ({ id, a, size: (await env.STORAGE.head(a.key))?.size ?? Infinity })))).filter((x) => Number.isFinite(x.size));
+  const picked = pickWithinBudget(sized);
   const out: GenerationImage[] = [];
-  for (const { id, a } of pickWithinBudget(sized)) {
-    const obj = await env.STORAGE.get(a.key);
-    if (!obj) continue;
-    out.push({ id, kind: a.kind, label: a.label, mime: a.mime as GenerationImage["mime"], base64: bytesToBase64(await readAll(obj.body)) });
+  for (let i = 0; i < picked.length; i += 6) {
+    // fetch in parallel batches of 6 (was one R2 round trip at a time)
+    const batch = await Promise.all(
+      picked.slice(i, i + 6).map(async ({ id, a }) => {
+        const obj = await env.STORAGE.get(a.key);
+        return obj ? { id, kind: a.kind, label: a.label, mime: a.mime as GenerationImage["mime"], base64: bytesToBase64(await readAll(obj.body)) } : null;
+      }),
+    );
+    for (const x of batch) if (x) out.push(x);
   }
   return out;
 }
@@ -563,7 +569,14 @@ async function generateRecord(
   if (hybrid) {
     const minutes = a.primary.durationMs / 60_000;
     const q: QuoteInput = { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false };
-    if (cfg.architect) {
+    // a retried generate step (e.g. design hit a 5xx) resumes from the stages that already finished
+    // instead of paying for them again (Phase 16 token audit: ≈ US$0.69 per design retry)
+    const savedBlueprint = await getJson<{ text: string; usage?: ModelUsage[] }>(env, work(a.job.id, "blueprint.md.json"));
+    const savedManuscript = await getJson<{ text: string; task: WriterTask; usage?: WriterUsage }>(env, work(a.job.id, "manuscript.md.json"));
+    if (savedBlueprint?.text) {
+      input.blueprint = savedBlueprint.text;
+      architectUsage = savedBlueprint.usage;
+    } else if (cfg.architect) {
       try {
         await jobEvent(env.DB, a.job.id, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
         const b = await gen.blueprint(input, blueprintTokens(q, minutes).outMax);
@@ -571,21 +584,24 @@ async function generateRecord(
         architectUsage = b.usage;
         const gap = blueprintTailGap(b.text, a.primary.durationMs);
         if (gap > Math.max(180, a.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: a.job.id, uncoveredSeconds: gap });
-        await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text });
+        await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text, usage: b.usage });
       } catch (err) {
         log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
         await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
       }
     }
     const task: WriterTask = input.blueprint ? "expand" : "scratch";
-    const writer = manuscriptWriter(env, task);
-    if (writer) {
+    const writer = savedManuscript?.text && savedManuscript.task === task ? null : manuscriptWriter(env, task);
+    if (savedManuscript?.text && savedManuscript.task === task) {
+      input.manuscript = savedManuscript.text;
+      writerUsage = savedManuscript.usage;
+    } else if (writer) {
       try {
         await jobEvent(env.DB, a.job.id, "generating", task === "expand" ? "依藍圖撰寫文字。" : "從逐字稿規劃結構並撰寫全文。");
         const m = await writer.write(input, writerTokens(q, minutes, task).outMax);
         input.manuscript = m.text;
         writerUsage = m.usage;
-        await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text, task });
+        await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text, task, usage: m.usage });
       } catch (err) {
         log("warn", "writer.failed", { jobId: a.job.id, task, error: String(err) });
         await jobEvent(env.DB, a.job.id, "generating", input.blueprint ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");

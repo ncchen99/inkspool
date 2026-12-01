@@ -163,10 +163,16 @@ export function assignBlockIds(article: string, idGen: () => string = () => `b-$
   };
   visit(bounds.innerStart, bounds.innerEnd, 0);
   // drop invalid/duplicate ids before inserting fresh ones
-  let out = article;
-  const real = edits.filter((e) => e.at >= 0).sort((a, b) => b.at - a.at);
-  for (const e of real) out = out.slice(0, e.at) + e.text + out.slice(e.at);
-  return dedupeIdAttrs(out);
+  // one linear pass (was a whole-string copy per block: 388 ms for 300 KB, Phase 16 perf H1)
+  const real = edits.filter((e) => e.at >= 0).sort((a, b) => a.at - b.at);
+  const parts: string[] = [];
+  let prev = 0;
+  for (const e of real) {
+    parts.push(article.slice(prev, e.at), e.text);
+    prev = e.at;
+  }
+  parts.push(article.slice(prev));
+  return dedupeIdAttrs(parts.join(""));
 }
 
 /** If an element ended up with two data-block-id attributes, keep the last (freshly assigned) one. */
