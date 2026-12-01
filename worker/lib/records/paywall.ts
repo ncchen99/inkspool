@@ -86,7 +86,10 @@ export function truncateArticle(article: string, share = PREVIEW_SHARE): string 
   let cut = h2s.length >= 2 ? h2s[1]! : body.length;
   if (cut > budget) {
     const boundaries = [...body.matchAll(/<(?:h2|h3|section|figure|p|ul|ol|blockquote|details|table)[\s>]/gi)].map((m) => m.index!).filter((i) => i > 0 && i <= budget);
-    cut = boundaries.length ? boundaries[boundaries.length - 1]! : Math.min(cut, budget);
+    // no block boundary inside the budget (one huge <svg>/<p>): never cut mid-tag; keep just the
+    // title block, else nothing (audit info)
+    const titleEnd = /<\/h1>/i.exec(body);
+    cut = boundaries.length ? boundaries[boundaries.length - 1]! : titleEnd ? titleEnd.index + titleEnd[0].length : (/<article\b[^>]*>/i.exec(body)?.[0].length ?? 0);
   }
   return `${body.slice(0, cut)}</article>`;
 }

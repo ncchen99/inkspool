@@ -318,7 +318,13 @@ jobs.post("/api/jobs/:id/start", async (c) => {
     const blocked = await previewBlockedReason(c.env, owner, { durationMs, byoai: !!job.byoai, ipHash: c.get("identity").ipHash });
     if (blocked) throw new HttpError(blocked === "has_unpaid" ? 409 : 403, `preview_${blocked}`, blocked === "has_unpaid" ? "你還有一份未付款的預覽，先解鎖或刪除它" : blocked === "too_long" ? "超過 30 分鐘的錄音需要先付款" : blocked === "daily_limit" ? "今天的免費預覽已用完，可以先付款" : "這個版型需要先付款");
     if (!(await consumePreviewAllowance(c.env, c.get("identity").ipHash))) throw new HttpError(403, "preview_daily_limit", "今天的免費預覽已用完，可以先付款");
-    await c.env.DB.prepare("UPDATE jobs SET preview = 1, payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now(), job.id).run();
+    // claim atomically: two parallel starts (different networks) must not both get a free preview (audit L1)
+    const claim = await c.env.DB.prepare(
+      `UPDATE jobs SET preview = 1, payment_status = 'unpaid', updated_at = ?1 WHERE id = ?2 AND status = 'draft'
+         AND NOT EXISTS (SELECT 1 FROM records WHERE owner_type = ?3 AND owner_id = ?4 AND payment_status = 'unpaid' AND deleted_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM jobs j2 WHERE j2.owner_type = ?3 AND j2.owner_id = ?4 AND j2.preview = 1 AND j2.id != ?2 AND j2.status NOT IN ('completed','failed','cancelled','draft'))`,
+    ).bind(now(), job.id, owner.type, owner.id).run();
+    if ((claim.meta.changes ?? 0) !== 1) throw new HttpError(409, "preview_has_unpaid", "你還有一份未付款的預覽，先解鎖或刪除它");
     await transition(c.env.DB, job.id, "draft", "queued", "先整理預覽，完成後付款解鎖");
     await dispatchJob(c.env, c.executionCtx, job.id);
     return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });

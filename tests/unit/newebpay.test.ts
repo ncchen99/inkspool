@@ -78,3 +78,10 @@ describe("payment methods follow the approved store", () => {
     expect(methodLabels({ credit: true, applePay: true, googlePay: false, taiwanPay: true, linePay: false, atm: false })).toEqual(["Apple Pay", "card", "台灣 Pay"]);
   });
 });
+
+describe("notify payload robustness", () => {
+  it("a validly signed but non-JSON Result string is rejected as bad_payload, not a crash", async () => {
+    const info = await encryptTradeInfo(JSON.stringify({ Status: "SUCCESS", Message: "", Result: "{bad" }), K);
+    expect(await verifyNotify({ MerchantID: K.merchantId, TradeInfo: info, TradeSha: await tradeSha(info, K) }, K)).toEqual({ ok: false, reason: "bad_payload" });
+  });
+});

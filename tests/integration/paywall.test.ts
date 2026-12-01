@@ -147,4 +147,32 @@ describe("generate-then-pay preview gate", () => {
     expect(before - after).toBe(info.body.unlock.totalMicros);
     expect((await b.fetch(`/api/records/${id}/download.html`)).status).toBe(200);
   });
+
+  it("a preview cannot be unlocked before it is settled (no free NT$0 wallet unlock)", async () => {
+    const b = new Browser("198.51.100.50");
+    await signIn(b, "early-unlock@example.edu");
+    const { jobId } = await previewRecord(b, "提早解鎖");
+    const id = (await waitForJob(b, jobId)).recordId!;
+    // simulate the window between the record insert and the settle step: job still generating, no cost yet
+    await env.DB.prepare("UPDATE jobs SET status = 'generating', final_cost_micros = NULL WHERE id = ?").bind(jobId).run();
+    const r = await b.json<{ error: { code: string } }>(`/api/records/${id}/unlock`, { json: { payment: "wallet" } });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("preview_not_ready");
+    expect((await env.DB.prepare("SELECT payment_status FROM records WHERE id = ?").bind(id).first<{ payment_status: string }>())!.payment_status).toBe("unpaid");
+    expect(await env.DB.prepare("SELECT 1 FROM wallet_ledger WHERE idempotency_key = ?").bind(`unlock:${jobId}`).first()).toBeNull();
+  });
+
+  it("two parallel preview starts by one owner get exactly one free preview", async () => {
+    const b = new Browser("198.51.100.61");
+    await b.me();
+    const jobs: string[] = [];
+    for (const t of ["並行一", "並行二"]) {
+      const { body } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: t } } });
+      await uploadFile(b, body.id, "audio", "a.wav", wavBytes(2));
+      jobs.push(body.id);
+    }
+    b.ip = "198.51.100.62"; // second network: the per-IP allowance alone would not stop it
+    const res = await Promise.all(jobs.map((id) => b.json<{ status: string }>(`/api/jobs/${id}/start`, { json: { payment: "preview" } })));
+    expect(res.filter((r) => r.status === 200)).toHaveLength(1);
+  });
 });

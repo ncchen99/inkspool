@@ -8,6 +8,7 @@ import { all, auditStmt, first, now, parseJson } from "../lib/db";
 import { HttpError, badRequest, conflict, notFound, readJson, unavailable } from "../lib/http";
 import { payAdvice } from "../../shared/pricing";
 import { applyWalletOps } from "../lib/billing/wallet";
+import { checkLimit } from "../lib/security/ratelimit";
 import { paymentsAvailable, startCheckout } from "../lib/billing/charges";
 import { requireOwner, type Owner } from "../lib/auth/identity";
 import { cleanText } from "../lib/security/escape";
@@ -106,8 +107,12 @@ records.post("/api/records/:id/unlock", async (c) => {
   const row = await ownedRecord(c.env, c.req.param("id"), owner);
   if (row.payment_status !== "unpaid" || !row.job_id) throw conflict("這份紀錄已經解鎖了", "already_paid");
   const { payment } = await readJson(c, UnlockBody);
-  const job = (await first<{ id: string; final_cost_micros: number | null }>(c.env.DB, "SELECT id, final_cost_micros FROM jobs WHERE id = ?", row.job_id))!;
-  const total = job.final_cost_micros ?? 0;
+  if (!(await checkLimit(c, "auth", `pay:${owner.id}`))) throw new HttpError(429, "rate_limited", "操作太頻繁，請稍後再試");
+  const job = (await first<{ id: string; status: string; final_cost_micros: number | null }>(c.env.DB, "SELECT id, status, final_cost_micros FROM jobs WHERE id = ?", row.job_id))!;
+  // only a finished, settled preview has a price: before settle final_cost_micros is NULL and a
+  // wallet "debit" of 0 would unlock for free (Phase 16 security audit H1)
+  if (job.status !== "completed" || job.final_cost_micros == null || job.final_cost_micros <= 0) throw conflict("這份預覽還在整理，完成後才能解鎖", "preview_not_ready");
+  const total = job.final_cost_micros;
   if (payment === "wallet") {
     const user = c.get("identity").user;
     if (!user) throw new HttpError(401, "login_required", "使用錢包需要先登入");

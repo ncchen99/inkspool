@@ -198,12 +198,13 @@ export async function verifyNotify(form: { MerchantID?: string | null; TradeInfo
   if (!/^[0-9a-fA-F]+$/.test(info) || info.length > 64_000) return { ok: false, reason: "bad_payload" };
   if (!timingSafeEqual(sha, await tradeSha(info, keys))) return { ok: false, reason: "bad_signature" };
   let body: { Status?: string; Message?: string; Result?: Record<string, unknown> | string };
+  let r: Record<string, unknown>;
   try {
     body = JSON.parse(await decryptTradeInfo(info, keys));
+    r = typeof body.Result === "string" ? (JSON.parse(body.Result) as Record<string, unknown>) : (body.Result ?? {});
   } catch {
     return { ok: false, reason: "bad_payload" };
   }
-  const r = typeof body.Result === "string" ? (JSON.parse(body.Result) as Record<string, unknown>) : (body.Result ?? {});
   const result: NewebpayResult = {
     MerchantID: String(r.MerchantID ?? ""),
     Amt: Number(r.Amt),

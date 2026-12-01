@@ -108,6 +108,7 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
   if (!paymentId) return "ignored: no payment id";
   const pay = await first<PaymentRow>(env.DB, "SELECT * FROM payments WHERE id = ?", paymentId);
   if (!pay || pay.stripe_checkout_session_id !== s.id) return "ignored: unknown session";
+  if (pay.status === "paid" && (await paidButUnfulfilled(env, pay))) return fulfillPayment(env, ctx, { ...pay, currency: "usd" }); // crashed after marking (audit M3)
   if (pay.status !== "pending") return "duplicate";
   // Never trust amounts from anywhere but our own record.
   if (s.amount_total !== pay.amount_cents || (s.currency ?? "").toLowerCase() !== "usd") {
@@ -124,6 +125,23 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
  * After a payment row moved pending → paid (exactly once): credit a top-up or start the paid job.
  * Shared by Stripe and NewebPay. Amounts come from our own payment row, never from the provider.
  */
+/**
+ * A payment already marked paid whose fulfilment never landed (the worker crashed after marking it):
+ * safe to fulfil again only where fulfilment is idempotent or provably not done (audit M3).
+ */
+export async function paidButUnfulfilled(env: Env, pay: PaymentRow): Promise<boolean> {
+  if (pay.kind === "topup") return true; // credit() is idempotent on topup:<id>
+  if (!pay.job_id) return false;
+  const job = await first<{ status: string; preview: number; record_id: string | null }>(env.DB, "SELECT status, preview, record_id FROM jobs WHERE id = ?", pay.job_id);
+  if (!job) return false;
+  if (job.status === "awaiting_payment") return true;
+  if (job.preview && job.status === "completed" && job.record_id) {
+    const rec = await first<{ payment_status: string }>(env.DB, "SELECT payment_status FROM records WHERE id = ?", job.record_id);
+    return rec?.payment_status === "unpaid";
+  }
+  return false;
+}
+
 export async function fulfillPayment(env: Env, ctx: WaitUntil | null, pay: PaymentRow & { currency: string }): Promise<string> {
   if (pay.kind === "topup") {
     if (pay.owner_type !== "user") return "ignored: guest topup";
@@ -136,7 +154,8 @@ export async function fulfillPayment(env: Env, ctx: WaitUntil | null, pay: Payme
   if (pay.job_id) {
     const job = await first<{ status: string; preview: number }>(env.DB, "SELECT status, preview FROM jobs WHERE id = ?", pay.job_id);
     if (job?.preview && job.status === "completed") {
-      return (await unlockPreviewRecord(env, pay.job_id, pay)) ? "record unlocked" : "duplicate";
+      const u = await unlockPreviewRecord(env, pay.job_id, pay);
+      return u === "unlocked" ? "record unlocked" : u === "already_paid_credited" ? "refunded duplicate unlock to wallet" : "unlock not ready";
     }
     if (job?.status === "awaiting_payment") {
       await env.DB.prepare("UPDATE jobs SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now(), pay.job_id).run();

@@ -75,3 +75,11 @@ describe("sanitizer keeps SVG self-closing elements (charts rendered empty witho
   });
 });
 
+describe("preview truncation never cuts inside a tag", () => {
+  it("falls back to the title block when the budget has no block boundary", async () => {
+    const { truncateArticle } = await import("../../worker/lib/records/paywall");
+    const huge = `<article class="ink-record"><h1>標題</h1><svg viewBox="0 0 10 10">${'<path d="M0 0L1 1"/>'.repeat(400)}</svg><h2 id="a">A</h2><h2 id="b">B</h2></article>`;
+    const out = truncateArticle(huge);
+    expect(out).toBe('<article class="ink-record"><h1>標題</h1></article>');
+  });
+});

@@ -160,4 +160,37 @@ describe("NewebPay MPG 2.0", () => {
     const credit = await env.DB.prepare("SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?").bind(owner!.owner_id).first<{ credit_micros: number }>();
     expect(credit!.credit_micros).toBe(twdToMicros(info.body.unlock.pay.amount, 32) - info.body.unlock.totalMicros);
   });
+
+  it("paying a second time for an already-unlocked preview credits the second payment back in full", async () => {
+    const b = new Browser("203.0.113.88");
+    await b.me();
+    const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "重複解鎖" } } });
+    await uploadFile(b, job.id, "audio", "a.wav", wavBytes(2));
+    await b.json(`/api/jobs/${job.id}/start`, { json: { payment: "preview" } });
+    const id = (await waitForJob(b, job.id)).recordId!;
+    const u1 = await b.json<{ checkoutUrl: string }>(`/api/records/${id}/unlock`, { json: { payment: "checkout" } });
+    const u2 = await b.json<{ checkoutUrl: string }>(`/api/records/${id}/unlock`, { json: { payment: "checkout" } });
+    const { paymentId: p1 } = await throughGateway(b, u1.body.checkoutUrl);
+    const { paymentId: p2 } = await throughGateway(b, u2.body.checkoutUrl);
+    await b.fetch(`/dev/newebpay/${p1}/pay`, { method: "POST" });
+    const owner = (await env.DB.prepare("SELECT owner_id FROM jobs WHERE id = ?").bind(job.id).first<{ owner_id: string }>())!.owner_id;
+    const creditAfterFirst = (await env.DB.prepare("SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?").bind(owner).first<{ credit_micros: number }>())?.credit_micros ?? 0;
+    await b.fetch(`/dev/newebpay/${p2}/pay`, { method: "POST" });
+    const amt2 = (await env.DB.prepare("SELECT amount_cents FROM payments WHERE id = ?").bind(p2).first<{ amount_cents: number }>())!.amount_cents;
+    const creditAfterSecond = (await env.DB.prepare("SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?").bind(owner).first<{ credit_micros: number }>())!.credit_micros;
+    expect(creditAfterSecond - creditAfterFirst).toBe(twdToMicros(amt2, 32));
+  });
+
+  it("a late SUCCESS for a payment we already expired is accepted, not dropped as a duplicate", async () => {
+    const b = new Browser();
+    await b.me();
+    const { start } = await startJob(b);
+    const { paymentId } = await throughGateway(b, start.checkoutUrl);
+    const amt = (await env.DB.prepare("SELECT amount_cents FROM payments WHERE id = ?").bind(paymentId).first<{ amount_cents: number }>())!.amount_cents;
+    await env.DB.prepare("UPDATE payments SET status = 'expired' WHERE id = ?").bind(paymentId).run();
+    const late = await signNotify({ Status: "SUCCESS", Result: { MerchantID: K.merchantId, Amt: amt, TradeNo: "TLATE", MerchantOrderNo: paymentId, PaymentType: "VACC" } }, K);
+    const res = await b.fetch("/api/webhooks/newebpay", form(late));
+    expect(res.status).toBe(200);
+    expect((await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(paymentId).first<{ status: string }>())!.status).toBe("paid");
+  });
 });

@@ -272,20 +272,29 @@ export function checkoutCentsForQuote(q: Quote): number {
  * record to 'paid' and settles the job. Anything paid above the exact cost (minimum charge) comes back
  * as wallet credit. Returns false if there was nothing to unlock.
  */
-export async function unlockPreviewRecord(env: Env, jobId: string, pay: { id: string; amount_cents: number; currency: string }): Promise<boolean> {
+export type UnlockResult = "unlocked" | "already_paid_credited" | "not_ready";
+
+export async function unlockPreviewRecord(env: Env, jobId: string, pay: { id: string; amount_cents: number; currency: string }): Promise<UnlockResult> {
   const job = await first<{ id: string; owner_type: "user" | "guest"; owner_id: string; record_id: string | null; final_cost_micros: number | null; preview: number }>(
     env.DB,
     "SELECT id, owner_type, owner_id, record_id, final_cost_micros, preview FROM jobs WHERE id = ?",
     jobId,
   );
-  if (!job?.preview || !job.record_id) return false;
-  const total = job.final_cost_micros ?? 0;
+  if (!job?.preview || !job.record_id || job.final_cost_micros == null) return "not_ready";
+  const total = job.final_cost_micros;
   const paidMicros = pay.currency === "twd" ? twdToMicros(pay.amount_cents, config(env).usdTwdRate) : pay.amount_cents * 10_000;
   const flip = await env.DB.prepare("UPDATE records SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'unpaid'").bind(now(), job.record_id).run();
-  if ((flip.meta.changes ?? 0) !== 1) return false;
+  if ((flip.meta.changes ?? 0) !== 1) {
+    // already unlocked (second tab, or wallet + card): this payment bought nothing, credit it back in
+    // full — keyed per payment, so a retry of the same notify can never credit twice (audit M1)
+    await creditBack(env, { type: job.owner_type, id: job.owner_id }, paidMicros, `紀錄 ${job.record_id.slice(-6)} 已解鎖，重複付款轉為錢包餘額`, `unlock-dup:${pay.id}`, jobId, pay.id, [
+      auditStmt(env.DB, { actorType: "system", action: "record.unlock_duplicate", targetType: "payment", targetId: pay.id, meta: { jobId, paidMicros } }),
+    ]);
+    return "already_paid_credited";
+  }
   await creditBack(env, { type: job.owner_type, id: job.owner_id }, Math.max(0, paidMicros - total), `紀錄 ${job.record_id.slice(-6)} 解鎖：多付的部分轉為錢包餘額`, `unlock-credit:${jobId}`, jobId, pay.id, [
     env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'settled', updated_at = ? WHERE id = ?").bind(now(), jobId),
     auditStmt(env.DB, { actorType: "system", action: "record.unlocked", targetType: "record", targetId: job.record_id, meta: { jobId, total, paidMicros } }),
   ]);
-  return true;
+  return "unlocked";
 }

@@ -8,7 +8,7 @@ export class Browser {
   cookies = new Map<string, string>();
   csrf = "";
   /** optional client IP (sent as cf-connecting-ip, like Cloudflare does) */
-  constructor(readonly ip?: string) {}
+  constructor(public ip?: string) {}
 
   cookieHeader() {
     return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");

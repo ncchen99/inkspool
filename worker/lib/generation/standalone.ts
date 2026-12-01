@@ -28,6 +28,14 @@ export interface StandaloneInput {
 
 const TOC_MIN_CHAPTERS = 5;
 
+function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, e: string) => {
+    const k = e.toLowerCase();
+    if (k[0] === "#") return String.fromCodePoint(k[1] === "x" ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10));
+    return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " } as Record<string, string>)[k]!;
+  });
+}
+
 /**
  * Phase 12: long records (a 68-minute podcast had 11 chapters and no way to jump) get a generated
  * table of contents from h2[id] + the first timestamp after each heading. Collapsed <details> under
@@ -37,7 +45,8 @@ export function buildToc(articleHtml: string): string {
   const items: { id: string; text: string; ts: string | null }[] = [];
   const re = /<h2\b[^>]*\bid="([^"]{1,80})"[^>]*>([\s\S]*?)<\/h2>/g;
   for (const m of articleHtml.matchAll(re)) {
-    const text = m[2]!.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+    // decode entities before re-escaping, or "&amp;" in a heading shows as "&amp;amp;" (audit info)
+    const text = decodeEntities(m[2]!.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
     if (!text) continue;
     // time range: the kicker right above the h2 (Phase 15), else the first timestamp after it
     const before = articleHtml.slice(Math.max(0, m.index! - 300), m.index!);

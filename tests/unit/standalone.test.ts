@@ -48,6 +48,12 @@ describe("readability: kickers, accent subheadings, short paragraphs, TOC (Phase
     expect(toc).toContain('<a href="#c0"><span class="ts">0:00:00</span>');
     expect(toc).toContain('<a href="#c4"><span class="ts">0:40:00</span>');
   });
+  it("TOC entries are escaped once (entities in headings are decoded first)", () => {
+    const html = article.replace('<h2 id="c0">第 1 章</h2>', '<h2 id="c0">A &amp; B &lt;x&gt;</h2>');
+    const toc = buildToc(html);
+    expect(toc).toContain("<span>A &amp; B &lt;x&gt;</span>");
+    expect(toc).not.toContain("&amp;amp;");
+  });
   it("still finds the kicker after block ids are added to every paragraph", () => {
     const withIds = article.replace(/<p class="ink-kicker">/g, (_, i) => `<p class="ink-kicker" data-block-id="b${i}">`);
     expect(buildToc(withIds)).toContain('<a href="#c2"><span class="ts">0:20:00</span>');

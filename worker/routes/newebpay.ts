@@ -10,7 +10,7 @@ import type { WaitUntil } from "../lib/jobs/runner";
 import { escapeHtml } from "../lib/security/escape";
 import { randomId, timingSafeEqual } from "../lib/security/crypto";
 import { log } from "../lib/security/redact";
-import { fulfillPayment } from "./billing";
+import { fulfillPayment, paidButUnfulfilled } from "./billing";
 
 /**
  * NewebPay（藍新金流）MPG 2.0 routes (docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md §8):
@@ -78,8 +78,19 @@ export async function handleNewebpayNotify(env: Env, ctx: WaitUntil | null, form
     if (pay.status === "pending") await env.DB.batch([env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), pay.id), audit("amount mismatch")]);
     return { status: 400, result: "amount mismatch", pay };
   }
-  const marked = await env.DB.prepare("UPDATE payments SET status = 'paid', provider_trade_no = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(r.TradeNo.slice(0, 40), now(), pay.id).run();
-  if ((marked.meta.changes ?? 0) !== 1) return { status: 200, result: "duplicate", pay };
+  // a late SUCCESS after we expired the payment (ATM paid days later) or after a failed notify is
+  // still money received: accept it (audit M2); fulfilPayment refunds if the job moved on
+  const marked = await env.DB.prepare("UPDATE payments SET status = 'paid', provider_trade_no = ?, updated_at = ? WHERE id = ? AND status IN ('pending','expired','failed')").bind(r.TradeNo.slice(0, 40), now(), pay.id).run();
+  if ((marked.meta.changes ?? 0) !== 1) {
+    // already paid: if the first attempt crashed before fulfilment, finish it now (audit M3)
+    const cur = await first<PayRow>(env.DB, "SELECT * FROM payments WHERE id = ?", pay.id);
+    if (cur?.status === "paid" && (await paidButUnfulfilled(env, cur))) {
+      const result = await fulfillPayment(env, ctx, cur);
+      await audit(`refulfilled: ${result}`).run();
+      return { status: 200, result, pay: cur };
+    }
+    return { status: 200, result: "duplicate", pay };
+  }
   const result = await fulfillPayment(env, ctx, { ...pay, stripe_checkout_session_id: pay.stripe_checkout_session_id });
   await audit(result).run();
   return { status: 200, result, pay };
