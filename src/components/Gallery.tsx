@@ -60,7 +60,7 @@ function Column({ cards, index }: { cards: WallCard[]; index: number }) {
     const dur = Number(a?.effect?.getComputedTiming().duration ?? 0);
     if (!tr || !a || !dur) return;
     const half = tr.scrollHeight / 2;
-    const centre = (tr.parentElement!.clientHeight - el.offsetHeight) / 2;
+    const centre = ((tr.closest<HTMLElement>(".wall")?.clientHeight ?? 0) - el.offsetHeight) / 2;
     a.currentTime = (Math.min(half, Math.max(0, el.offsetTop - centre)) / half) * dur;
   };
 

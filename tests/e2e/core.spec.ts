@@ -22,6 +22,20 @@ test("home: staggered wall of real record sections drifts, pauses on hover, and 
   await expect(page.locator(".ink-showcase-bar")).toContainText("做一份自己的");
 });
 
+test("home wall: keyboard focus brings an off-screen card into view; each loop is taller than the wall", async ({ page }) => {
+  await page.goto("/");
+  const loops = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".wall-track")].map((t) => t.scrollHeight / 2 - t.closest(".wall")!.clientHeight));
+  for (const spare of loops) expect(spare).toBeGreaterThan(0);
+  await page.getByTestId("drop-pill").focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+  await page.waitForTimeout(500);
+  const [card, wall] = await page.evaluate(() => [document.activeElement!, document.querySelector(".wall")!].map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  expect(await page.evaluate(() => document.activeElement!.className)).toContain("wall-card");
+  const mid = card!.top + card!.height / 2;
+  expect(mid).toBeGreaterThan(wall!.top);
+  expect(mid).toBeLessThan(wall!.bottom);
+});
+
 test("home with prefers-reduced-motion: a static wall, one copy of each card", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
