@@ -9,7 +9,7 @@ function useLineText() {
     const label = item === "claude" ? t(transcriptMode ? "ledger.item.claudeIndex" : hybrid ? "ledger.item.claudeDesign" : "ledger.item.claude") + (meta.model && !meta.model.startsWith("claude-opus-5-5") ? ` · ${meta.model}` : "") : t(`ledger.item.${item}`);
     let detail = "";
     if ((item === "soniox" || item === "gemini" || item === "deepgram") && meta.minutes != null) detail = t("ledger.detail.audio", { duration: formatMinutesL(locale, meta.minutes) });
-    else if ((item === "claude" || item === "writer" || item === "architect") && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });
+    else if ((item === "claude" || item === "writer" || item === "architect" || item === "verify") && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });
     else if (item === "hosting") detail = t("ledger.detail.hosting");
     else if (item === "tip") detail = t("ledger.detail.tip");
     return { label, detail };

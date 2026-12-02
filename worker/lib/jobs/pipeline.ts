@@ -21,6 +21,7 @@ import { GenerationError, type GenerationImage, type GenerationInput, type Model
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
+import { parseUncertainEntities, spellingBlock, verifyEntities, type VerifiedSpelling, type VerifyUsage } from "../generation/verifyEntities";
 import { ensureInitialRevision } from "../editor/revisions";
 import { buildPackEntries, type PackMedia } from "../pack/byoai";
 import { zipStream } from "../pack/zip";
@@ -456,6 +457,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         claude: result.claude.map((u) => ({ model: u.model, usage: u.usage })),
         ...(result.writer ? { writer: result.writer } : {}),
         ...(result.architect ? { architect: result.architect.map((u) => ({ model: u.model, usage: u.usage })) } : {}),
+        ...(result.verify ? { verify: result.verify } : {}),
       };
       if (s?.usage.kind === "gemini") actual.gemini = { audioTokens: s.usage.audioTokens, textTokens: s.usage.textTokens, outputTokens: s.usage.outputTokens };
       else if (s && config(env).secondary === "deepgram") actual.deepgramDurationMs = s.durationMs;
@@ -465,7 +467,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         env.DB.prepare("INSERT INTO cost_events (id, job_id, item, quantity, unit, unit_cost_micros, amount_micros, meta_json, created_at) VALUES (?, ?, ?, 1, 'line', ?, ?, ?, ?)").bind(
           randomId("cost"),
           jobId,
-          l.item === "claude" ? (result.writer ? "claude_design" : "claude_output") : l.item === "writer" ? "gemini_writing" : l.item === "architect" ? "claude_blueprint" : l.item,
+          l.item === "claude" ? (result.writer ? "claude_design" : "claude_output") : l.item === "writer" ? "gemini_writing" : l.item === "architect" ? "claude_blueprint" : l.item === "verify" ? "entity_verification" : l.item,
           l.amountMicros,
           l.amountMicros,
           JSON.stringify({ label: l.label, detail: l.detail }),
@@ -516,11 +518,13 @@ export interface GenerationResult {
   writer?: WriterUsage;
   /** stage-1 blueprint usage (three-stage pipeline) */
   architect?: ModelUsage[];
+  /** Phase 18 grounded proper-noun check */
+  verify?: VerifyUsage;
 }
 
 export function normaliseResult(r: GenerationResult | ModelUsage[] | null | undefined): GenerationResult {
   if (!r) return { claude: [] };
-  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}), ...(r.architect?.length ? { architect: r.architect } : {}) };
+  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}), ...(r.architect?.length ? { architect: r.architect } : {}), ...(r.verify ? { verify: r.verify } : {}) };
 }
 
 async function generateRecord(
@@ -594,6 +598,7 @@ async function generateRecord(
   // Failed model calls are not billed; a blueprint that was produced is billed (it is used).
   let writerUsage: WriterUsage | undefined;
   let architectUsage: ModelUsage[] | undefined;
+  let verifyUsage: VerifyUsage | undefined;
   const hybrid = a.job.mode !== "transcript" && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai, audioDurationsMs: [a.primary.durationMs] });
   if (hybrid) {
     const minutes = a.primary.durationMs / 60_000;
@@ -617,6 +622,23 @@ async function generateRecord(
       } catch (err) {
         log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
         await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
+      }
+    }
+    if (input.blueprint) {
+      // Phase 18 §2: ≤ 8 doubtful names → one grounded Gemini call (never the transcript); skip on any failure
+      const saved = await getJson<{ spellings: VerifiedSpelling[]; usage?: VerifyUsage }>(env, work(a.job.id, "entities.json"));
+      if (saved) {
+        input.spellings = spellingBlock(saved.spellings) || null;
+        verifyUsage = saved.usage;
+      } else {
+        const items = parseUncertainEntities(input.blueprint);
+        const v = items.length && !cfg.mock && env.GEMINI_API_KEY ? await verifyEntities(env.GEMINI_API_KEY, items) : null;
+        if (v) {
+          input.spellings = spellingBlock(v.spellings) || null;
+          verifyUsage = v.usage;
+          log("info", "entities.verified", { jobId: a.job.id, asked: items.length, fixed: v.spellings.length, queries: v.usage.searchQueries });
+        }
+        await putJson(env, work(a.job.id, "entities.json"), { spellings: v?.spellings ?? [], ...(v ? { usage: v.usage } : {}) });
       }
     }
     const task: WriterTask = input.blueprint ? "expand" : "scratch";
@@ -671,7 +693,7 @@ async function generateRecord(
   const size = await writeStandalone(env, a.recordId, source);
   await insertRecord(env, a, { kind: "html", title: meta.title, summary: meta.summary, tags: meta.tags, size, lang, eventDate: source.eventDate });
   await ensureInitialRevision(env, a.recordId);
-  return { claude: usage, ...(writerUsage ? { writer: writerUsage } : {}), ...(architectUsage ? { architect: architectUsage } : {}) };
+  return { claude: usage, ...(writerUsage ? { writer: writerUsage } : {}), ...(architectUsage ? { architect: architectUsage } : {}), ...(verifyUsage ? { verify: verifyUsage } : {}) };
 }
 
 async function insertRecord(

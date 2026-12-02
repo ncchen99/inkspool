@@ -201,6 +201,7 @@ export type LineItem =
   | "deepgram"
   | "architect"
   | "writer"
+  | "verify"
   | "claude"
   | "hosting"
   | "tip";
@@ -211,6 +212,20 @@ export interface QuoteLine {
   detail: string;
   estimateMicros: number;
   capMicros: number;
+}
+
+/**
+ * Phase 18 §2: grounded proper-noun check (≤ 8 names + one line of context each, never the
+ * transcript) on Gemini 4 Hydrogen with Google Search. Google Search grounding is billed per search
+ * query; Gemini 3 lists US$14 / 1,000 queries and Gemini 4 is assumed to match until the founder's rate
+ * card says otherwise.
+ */
+export const GROUNDING_QUERY_MICROS = 14_000;
+export const VERIFY_BUDGET = { model: "gemini-4-hydrogen", inputEstimate: 1_500, inputMax: 4_000, outputEstimate: 600, outputMax: 1_024, queriesEstimate: 4, queriesMax: 8 };
+
+export function verifyCostMicros(u: { model: string; inputTokens: number; outputTokens: number; searchQueries: number }): number {
+  const r = geminiRate(u.model);
+  return Math.round(u.inputTokens * r.input + u.outputTokens * r.output + u.searchQueries * GROUNDING_QUERY_MICROS);
 }
 
 export interface Quote {
@@ -461,6 +476,16 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
     });
   }
+  if (usesWriter(input) && withArchitect) {
+    const v = VERIFY_BUDGET;
+    lines.push({
+      item: "verify",
+      label: "名詞查核（Gemini＋Google 搜尋）",
+      detail: `最多 8 個名詞，約 ${v.queriesEstimate} 次搜尋`,
+      estimateMicros: verifyCostMicros({ model: v.model, inputTokens: v.inputEstimate, outputTokens: v.outputEstimate, searchQueries: v.queriesEstimate }),
+      capMicros: verifyCostMicros({ model: v.model, inputTokens: v.inputMax, outputTokens: v.outputMax, searchQueries: v.queriesMax }),
+    });
+  }
   if (!input.byoai) {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
     const craft = input.craftLevel ?? "crafted";
@@ -547,6 +572,8 @@ export interface ActualUsage {
   deepgramDurationMs?: number;
   /** stage-2 prose written by Gemini (three-stage pipeline) */
   writer?: { model: string; inputTokens: number; outputTokens: number };
+  /** Phase 18 grounded proper-noun check */
+  verify?: { model: string; inputTokens: number; outputTokens: number; searchQueries: number };
   /** stage-1 editorial blueprint written by Claude (three-stage pipeline) */
   architect?: { model: string; usage: ClaudeUsage }[];
   claude?: { model: string; usage: ClaudeUsage }[];
@@ -622,6 +649,16 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       detail: `${formatTokens(w.inputTokens)} 輸入 + ${formatTokens(w.outputTokens)} 輸出 tokens`,
       meta: { inputTokens: w.inputTokens, outputTokens: w.outputTokens, model: w.model },
       amountMicros: Math.round(w.inputTokens * geminiRate(w.model).input + w.outputTokens * geminiRate(w.model).output),
+    });
+  }
+  if (actual.verify) {
+    const v = actual.verify;
+    lines.push({
+      item: "verify",
+      label: "名詞查核（Gemini＋Google 搜尋）",
+      detail: `${formatTokens(v.inputTokens)} 輸入 + ${formatTokens(v.outputTokens)} 輸出 tokens，${v.searchQueries} 次搜尋`,
+      meta: { inputTokens: v.inputTokens, outputTokens: v.outputTokens, model: v.model },
+      amountMicros: verifyCostMicros(v),
     });
   }
   for (const c of actual.claude ?? []) {

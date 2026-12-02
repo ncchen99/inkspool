@@ -62,7 +62,7 @@ describe("hybrid writer pricing", () => {
     const solo = quote({ ...short, writer: "none" });
     const hybrid = quote({ ...short, writer: "gemini" });
     expect(solo.lines.map((l) => l.item)).not.toContain("writer");
-    expect(hybrid.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
+    expect(hybrid.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "verify", "claude", "tip"]);
     expect(hybrid.architect!.outputEstimate).toBeLessThan(hybrid.claude!.maxTokens); // notes, not HTML
     // long recordings stay three-stage now: the blueprint is what keeps long drafts complete
     expect(quote({ ...base, audioDurationsMs: [68 * 60_000], writer: "gemini" }).lines.map((l) => l.item)).toEqual(expect.arrayContaining(["architect", "writer", "claude"]));

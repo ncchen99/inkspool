@@ -129,7 +129,7 @@ describe("stage 1: Claude architect blueprint", () => {
 describe("three-stage pricing: quote and receipt", () => {
   it("quotes blueprint + prose + design separately; the blueprint estimate stays under the design cap", () => {
     const q = quote(base);
-    expect(q.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "claude", "tip"]);
+    expect(q.lines.map((l) => l.item)).toEqual(["soniox", "gemini", "architect", "writer", "verify", "claude", "tip"]);
     const b = blueprintTokens(base, 68);
     expect(q.architect!.outputEstimate).toBe(b.outEstimate);
     expect(b.outMax).toBe(BLUEPRINT_BUDGET.max + Math.round(68 * BLUEPRINT_BUDGET.maxPerMin));

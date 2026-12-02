@@ -200,7 +200,7 @@
     "paidWallet": "The actual cost was taken from your wallet and the rest of the hold released.",
     "item": {
       "soniox": "Transcription (Soniox)",
-      "gemini": "Cross-check (Gemini 2.5 Flash)",
+      "gemini": "Cross-check (Gemini)",
       "deepgram": "Cross-check (Deepgram Nova-3)",
       "claude": "Typesetting and charts (Claude)",
       "claudeIndex": "Title and contents (Claude)",
@@ -208,7 +208,8 @@
       "tip": "Misc. overhead",
       "architect": "Blueprint & fact-check (Claude)",
       "writer": "Writing (Gemini)",
-      "claudeDesign": "Layout & design (Claude)"
+      "claudeDesign": "Layout & design (Claude)",
+      "verify": "Name check (Gemini + Google Search)"
     },
     "detail": {
       "audio": "{duration} of audio",
@@ -626,7 +627,7 @@
     "q1": "Do I need an account?",
     "a1": "No. Pay once and go; sign in with email when you want a wallet or a library",
     "q2": "What does a record cost?",
-    "a2": "One-off payments start at NT$30; a one-hour recording costs about NT$15 (transcript) to NT$85 (crafted record). Wallet packs are NT$100 / 300 / 500, never expire and never auto-renew. You see a cap before each run and are never charged above it",
+    "a2": "One-off payments start at NT$30; a one-hour recording costs about NT$15 (transcript) to NT$90 (crafted record). Wallet packs are NT$100 / 300 / 500, never expire and never auto-renew. You see a cap before each run and are never charged above it",
     "q3": "Is my audio used for training?",
     "a3": "No. Original audio is deleted after transcription, and the paid APIs we use don't train on customer data under their terms",
     "q4": "I already pay for Claude or ChatGPT",
