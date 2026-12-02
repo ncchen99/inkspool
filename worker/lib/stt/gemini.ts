@@ -1,3 +1,4 @@
+import { GEMINI_WINDOW_MINUTES } from "../../../shared/pricing";
 import { toTaiwanTraditional } from "./opencc";
 import { fixedLength } from "./multipart";
 import { formatTimestamp, parseTimestamp } from "./segments";
@@ -15,7 +16,54 @@ import {
 } from "./types";
 
 const BASE = "https://generativelanguage.googleapis.com";
-export const GEMINI_WINDOW_MS = 120 * 60 * 1000;
+export const GEMINI_WINDOW_MS = GEMINI_WINDOW_MINUTES * 60 * 1000;
+/** Windows transcribed at once: fast enough for a 4-hour file, gentle on per-key rate limits. */
+export const GEMINI_WINDOW_CONCURRENCY = 3;
+
+/** [start, end) windows covering the recording; one open-ended window when the duration is unknown. */
+export function geminiWindows(durationMs: number, windowMs = GEMINI_WINDOW_MS): [number, number][] {
+  if (durationMs <= 0) return [[0, windowMs]];
+  const out: [number, number][] = [];
+  for (let s = 0; s < durationMs; s += windowMs) out.push([s, Math.min(durationMs, s + windowMs)]);
+  return out;
+}
+
+/** Run tasks with at most `limit` in flight, keeping results in input order. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!, i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+const norm = (t: string) => t.replace(/[\s，。、！？,.!?「」"'…]/g, "").toLowerCase();
+
+/**
+ * Merge per-window segments in timestamp order. Neighbouring windows may both transcribe the few
+ * seconds around a boundary (each is allowed ±5 s), so a segment within 8 s of an earlier one whose
+ * text is the same (or contained in it) is dropped. End times are filled from the next start.
+ */
+export function mergeWindowSegments(perWindow: Segment[][], durationMs: number): Segment[] {
+  const all = perWindow.flat().sort((a, b) => a.startMs - b.startMs);
+  const out: Segment[] = [];
+  for (const seg of all) {
+    const n = norm(seg.text);
+    const dup = out.slice(-6).some((o) => {
+      if (Math.abs(o.startMs - seg.startMs) > 8_000) return false;
+      const m = norm(o.text);
+      return m === n || (n.length >= 4 && m.includes(n)) || (m.length >= 4 && n.includes(m));
+    });
+    if (!dup) out.push({ ...seg });
+  }
+  for (let i = 0; i < out.length; i++) out[i]!.endMs = out[i + 1]?.startMs ?? Math.max(out[i]!.startMs, durationMs);
+  return out;
+}
 
 interface GeminiUsage {
   promptTokenCount?: number;
@@ -66,9 +114,11 @@ export function windowPrompt(startMs: number, endMs: number, opts: TranscribeOpt
 }
 
 /**
- * Gemini 2.5 Flash as the secondary engine. The file is streamed into the Files API (resumable
- * protocol), then transcribed in ≤ 120-minute windows so each JSON response fits the output limit.
- * Thinking is disabled (thinkingBudget 0) so we pay only for transcript tokens.
+ * Gemini (Flash-Lite in production) as the secondary engine. The file is streamed once into the Files
+ * API (resumable protocol); every 15-minute window then references the same file URI, up to
+ * GEMINI_WINDOW_CONCURRENCY at a time, so each JSON response stays well under the output limit.
+ * Gemini can't clip audio parts (video_metadata offsets are video-only), so each call bills the whole
+ * file's audio tokens — priced in geminiCostMicros. Thinking is minimal: we pay for transcript tokens.
  */
 export class GeminiProvider implements STTProvider {
   readonly engine = "gemini" as const;
@@ -123,56 +173,59 @@ export class GeminiProvider implements STTProvider {
 
   async collect(handle: ProviderHandle, src: AudioSource, opts: TranscribeOptions): Promise<Transcript> {
     const durationMs = src.durationMs ?? 0;
-    const windows: [number, number][] = [];
-    if (durationMs <= 0) windows.push([0, GEMINI_WINDOW_MS]);
-    else for (let s = 0; s < durationMs; s += GEMINI_WINDOW_MS) windows.push([s, Math.min(durationMs, s + GEMINI_WINDOW_MS)]);
-
     const convert = await toTaiwanTraditional();
-    const segments: Segment[] = [];
-    let audioTokens = 0;
-    let textTokens = 0;
-    let outputTokens = 0;
-    const warnings: string[] = [];
-
-    for (const [ws, we] of windows) {
-      const res = await this.fetch(`${BASE}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`, {
-        method: "POST",
-        headers: { "x-goog-api-key": this.apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ file_data: { mime_type: handle.data.mimeType, file_uri: handle.data.uri } }, { text: windowPrompt(ws, we, opts) }] }],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 65_536,
-            responseMimeType: "application/json",
-            responseSchema: GEMINI_SCHEMA,
-            thinkingConfig: thinkingOff(this.model),
-          },
-        }),
-      });
-      if (!res.ok) throw await providerFailure("gemini", "generateContent", res);
-      const body = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
-        usageMetadata?: GeminiUsage;
-      };
-      const u = body.usageMetadata ?? {};
-      const audio = u.promptTokensDetails?.find((d) => d.modality === "AUDIO")?.tokenCount ?? 0;
-      audioTokens += audio;
-      textTokens += Math.max(0, (u.promptTokenCount ?? 0) - audio);
-      outputTokens += (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
-      const cand = body.candidates?.[0];
-      if (cand?.finishReason === "MAX_TOKENS") warnings.push(`Gemini 在 ${formatTimestamp(ws)} 起的區段輸出被截斷`);
-      const text = cand?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-      for (const seg of parseGeminiSegments(text, ws, we)) segments.push({ ...seg, text: convert(seg.text) });
-    }
-    segments.sort((a, b) => a.startMs - b.startMs);
-    for (let i = 0; i < segments.length; i++) segments[i]!.endMs = segments[i + 1]?.startMs ?? Math.max(segments[i]!.startMs, durationMs);
+    const results = await mapLimit(geminiWindows(durationMs), GEMINI_WINDOW_CONCURRENCY, ([ws, we]) => this.transcribeWindow(handle, ws, we, opts));
+    const warnings = results.flatMap((r) => r.warning ? [r.warning] : []);
+    const segments = mergeWindowSegments(
+      results.map((r) => r.segments.map((seg) => ({ ...seg, text: convert(seg.text) }))),
+      durationMs,
+    );
     return {
       engine: "gemini",
       model: this.model,
       segments,
       durationMs,
-      usage: { kind: "gemini", audioTokens, textTokens, outputTokens, durationMs },
+      usage: {
+        kind: "gemini",
+        audioTokens: results.reduce((a, r) => a + r.audioTokens, 0),
+        textTokens: results.reduce((a, r) => a + r.textTokens, 0),
+        outputTokens: results.reduce((a, r) => a + r.outputTokens, 0),
+        durationMs,
+      },
       warnings,
+    };
+  }
+
+  private async transcribeWindow(handle: ProviderHandle, ws: number, we: number, opts: TranscribeOptions) {
+    const res = await this.fetch(`${BASE}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": this.apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ file_data: { mime_type: handle.data.mimeType, file_uri: handle.data.uri } }, { text: windowPrompt(ws, we, opts) }] }],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 65_536,
+          responseMimeType: "application/json",
+          responseSchema: GEMINI_SCHEMA,
+          thinkingConfig: thinkingOff(this.model),
+        },
+      }),
+    });
+    if (!res.ok) throw await providerFailure("gemini", "generateContent", res);
+    const body = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+      usageMetadata?: GeminiUsage;
+    };
+    const u = body.usageMetadata ?? {};
+    const audio = u.promptTokensDetails?.find((d) => d.modality === "AUDIO")?.tokenCount ?? 0;
+    const cand = body.candidates?.[0];
+    const text = cand?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+    return {
+      segments: parseGeminiSegments(text, ws, we),
+      audioTokens: audio,
+      textTokens: Math.max(0, (u.promptTokenCount ?? 0) - audio),
+      outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0),
+      warning: cand?.finishReason === "MAX_TOKENS" ? `Gemini 在 ${formatTimestamp(ws)} 起的區段輸出被截斷` : null,
     };
   }
 

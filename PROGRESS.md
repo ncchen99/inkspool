@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 17 complete
-- **Overall Status**: Phase 1–13 complete; live at https://inkspool.app
+- **Current Phase**: Phase 18 in progress (Gemini windows done)
+- **Overall Status**: Phase 1–17 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -113,6 +113,9 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 18 deliverables
+- §1 Gemini secondary STT in 15-minute windows (was 120: one JSON response stopped around 0:02 on a 68-minute recording). One upload, every window reuses the file URI, 3 windows in flight, segments merged in time order with boundary duplicates dropped, file deleted in cleanup. Gemini can't clip audio parts (`video_metadata` offsets are video-only, probed live), so each call bills the whole file's audio; the quote prices windows × audio (`GEMINI_WINDOW_MINUTES` shared by quote and provider). 1-hour crafted estimate ≈ NT$83 → `/pricing` and FAQ now say 約 NT$75–85
 
 ## Phase 17B deliverables — spec §2–§3
 - Home is a 3D spatial gallery: one quiet line, a `motion/react` coverflow (perspective 1200px, spring position → rotateY / translateZ / scale / edge blur; drag, wheel, arrow keys, dots; reduced-motion flat fan) of four real records, one creation pill, full-page drop veil; pricing / how / FAQ tucked below

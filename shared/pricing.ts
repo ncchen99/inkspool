@@ -29,6 +29,12 @@ export interface ClaudeRate {
   cacheRead: number;
 }
 
+/**
+ * Gemini secondary STT window (Phase 18): 15 minutes. A 120-minute window stopped around 0:02 on a
+ * 68-minute recording because one JSON response hit the model's output limit.
+ */
+export const GEMINI_WINDOW_MINUTES = 15;
+
 export interface Rates {
   /** Soniox async STT: USD 0.10 / hour (soniox.com/pricing, checked 2026-11). */
   sonioxPerMinute: number;
@@ -61,7 +67,8 @@ export const DEFAULT_RATES: Rates = {
   geminiTextPerToken: 0.3,
   geminiOutputPerToken: 2.5,
   geminiAudioTokensPerSecond: 32,
-  geminiWindowMinutes: 120,
+  // one Gemini call per window; every call bills the whole file's audio (audio can't be clipped), so cost ≈ windows × audio
+  geminiWindowMinutes: GEMINI_WINDOW_MINUTES,
   deepgramPerMinute: 0.0052 * MICROS_PER_USD,
   claude: {
     "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },

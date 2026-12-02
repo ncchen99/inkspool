@@ -79,6 +79,9 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 - **Cloudflare Email Service** (configured): `inkspool.app` is onboarded, `send_email` binding `EMAIL`, `EMAIL_FROM="Inkspool <noreply@inkspool.app>"`.
 - **Resend**: verify the domain, set `RESEND_API_KEY` and `EMAIL_FROM`.
 
+## Phase 18 notes
+- Gemini secondary STT now runs 15-minute windows (`GEMINI_WINDOW_MINUTES` in `shared/pricing.ts`). Production model stays `GEMINI_MODEL=gemini-3.5-flash-lite` (`gemini-2.5-flash` is no longer available to new keys). No new secrets.
+
 ## Optional hardening
 - Direct-to-R2 presigned uploads: create an R2 API token (Object Read & Write on `inkspool-storage` only), set `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com`, and a bucket CORS rule: origin = `APP_URL`, methods `PUT`, headers `*`, expose `ETag`.
 - WAF rate-limit rule on `/api/auth/*` (defence in depth on top of the Worker limiter).
