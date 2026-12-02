@@ -54,5 +54,5 @@ for name in SONIOX_API_KEY ANTHROPIC_API_KEY NEWEBPAY_MERCHANT_ID NEWEBPAY_HASH_
 done
 
 npx wrangler d1 migrations apply inkspool-db --remote
-npx wrangler deploy --var "APP_URL:${APP_URL}" --var "INKSPOOL_MOCK_EXTERNAL:0" --var "NEWEBPAY_ENV:${NEWEBPAY_ENV:-sandbox}"
+npx wrangler deploy --var "APP_URL:${APP_URL}" --var "INKSPOOL_MOCK_EXTERNAL:0" --var "NEWEBPAY_ENV:${NEWEBPAY_ENV:-production}"
 echo "✓ deployed. Smoke test: curl -fsS ${APP_URL}/healthz"

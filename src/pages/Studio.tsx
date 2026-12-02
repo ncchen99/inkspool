@@ -475,7 +475,7 @@ export function Studio() {
                   </Button>
                   {twd && payment !== "wallet" && (
                     <ul className="pay-methods" aria-label={t("pay.methodsAria")}>
-                      {[...(me?.features.payMethods ?? ["card"]).map((m) => (m === "card" ? t("pay.card") : m === "atm" ? "ATM" : m)), t("pay.newebpay")].map((m) => (
+                      {(me?.features.payMethods ?? ["card"]).map((m) => (m === "card" ? t("pay.card") : m === "atm" ? "ATM" : m)).map((m) => (
                         <li key={m}>{m}</li>
                       ))}
                     </ul>

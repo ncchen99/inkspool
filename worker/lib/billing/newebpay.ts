@@ -115,18 +115,20 @@ export interface NewebpayMethods {
   credit: boolean;
   applePay: boolean;
   googlePay: boolean;
+  samsungPay: boolean;
   taiwanPay: boolean;
   linePay: boolean;
   atm: boolean;
 }
-export const DEFAULT_NEWEBPAY_METHODS: NewebpayMethods = { credit: true, applePay: false, googlePay: false, taiwanPay: false, linePay: false, atm: false };
+export const DEFAULT_NEWEBPAY_METHODS: NewebpayMethods = { credit: true, applePay: false, googlePay: false, samsungPay: false, taiwanPay: false, linePay: false, atm: false };
 
 /** Badge names for the methods that are on (Studio shows these instead of a hard-coded list). */
 export function methodLabels(m: NewebpayMethods): string[] {
   const out: string[] = [];
+  if (m.credit) out.push("card");
   if (m.applePay) out.push("Apple Pay");
   if (m.googlePay) out.push("Google Pay");
-  if (m.credit) out.push("card");
+  if (m.samsungPay) out.push("Samsung Pay");
   if (m.taiwanPay) out.push("台灣 Pay");
   if (m.linePay) out.push("LINE Pay");
   if (m.atm) out.push("atm");
@@ -157,6 +159,7 @@ export function mpgParams(order: MpgOrder, keys: NewebpayKeys): URLSearchParams 
     CREDIT: flag(m.credit),
     APPLEPAY: flag(m.applePay),
     ANDROIDPAY: flag(m.googlePay),
+    SAMSUNGPAY: flag(m.samsungPay),
     TAIWANPAY: flag(m.taiwanPay),
     LINEPAY: flag(m.linePay),
     VACC: flag(m.atm),

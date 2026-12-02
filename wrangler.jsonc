@@ -58,6 +58,14 @@
     "EMAIL_FROM": "Inkspool <noreply@inkspool.app>",
     // 藍新金流 MPG 2.0 (TWD). Keys are secrets; NEWEBPAY_ENV can be overridden by scripts/deploy.sh.
     "PAYMENT_PROVIDER": "newebpay",
-    "NEWEBPAY_ENV": "production"
+    "NEWEBPAY_ENV": "production",
+    // Only methods NewebPay approved for this store (2026-12-03): an unapproved flag rejects the checkout.
+    "NEWEBPAY_ENABLE_CREDIT": "1",
+    "NEWEBPAY_ENABLE_APPLEPAY": "1",
+    "NEWEBPAY_ENABLE_GOOGLEPAY": "1",
+    "NEWEBPAY_ENABLE_SAMSUNGPAY": "1",
+    "NEWEBPAY_ENABLE_TAIWANPAY": "0",
+    "NEWEBPAY_ENABLE_LINEPAY": "0",
+    "NEWEBPAY_ENABLE_ATM": "0"
   }
 }

@@ -1443,14 +1443,15 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 2px 0;
 }
 .pay-methods li {
-  padding: 2px 8px;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
   color: var(--ink-muted);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
+}
+.pay-methods li + li::before {
+  content: "·";
+  margin: 0 6px;
 }
 .pay-choice small {
   color: var(--ink-muted);

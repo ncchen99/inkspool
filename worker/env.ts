@@ -48,6 +48,7 @@ export interface Env {
   NEWEBPAY_ENABLE_CREDIT?: string;
   NEWEBPAY_ENABLE_APPLEPAY?: string;
   NEWEBPAY_ENABLE_GOOGLEPAY?: string;
+  NEWEBPAY_ENABLE_SAMSUNGPAY?: string;
   NEWEBPAY_ENABLE_TAIWANPAY?: string;
   NEWEBPAY_ENABLE_LINEPAY?: string;
   NEWEBPAY_ENABLE_ATM?: string;
@@ -175,6 +176,7 @@ export function config(env: Env): Config {
           credit: env.NEWEBPAY_ENABLE_CREDIT !== "0",
           applePay: env.NEWEBPAY_ENABLE_APPLEPAY === "1",
           googlePay: env.NEWEBPAY_ENABLE_GOOGLEPAY === "1",
+          samsungPay: env.NEWEBPAY_ENABLE_SAMSUNGPAY === "1",
           taiwanPay: env.NEWEBPAY_ENABLE_TAIWANPAY === "1",
           linePay: env.NEWEBPAY_ENABLE_LINEPAY === "1",
           atm: env.NEWEBPAY_ENABLE_ATM === "1",

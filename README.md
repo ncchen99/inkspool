@@ -113,7 +113,7 @@ to Claude writing and designing on its own.
 - **Inline editor**: Word-style editing inside a sandbox, an Ask-AI drawer scoped to a block or the
   whole document (exact micro-billing), version history, and republishing to the same short link.
 - **Library**: folders, CJK full-text search (FTS5 trigram), export everything as a ZIP.
-- **Payments in TWD**: NewebPay（藍新金流）MPG 2.0 with cards, Apple Pay, Google Pay and Taiwan Pay.
+- **Payments in TWD**: NewebPay（藍新金流）MPG 2.0 with cards, Apple Pay, Google Pay and Samsung Pay.
   Wallet top-ups of NT$100 / 300 / 500, one-off payments from NT$30. AES-256-CBC and TradeSha are
   implemented with Web Crypto and tested byte-for-byte against OpenSSL. Stripe stays available behind
   `PAYMENT_PROVIDER=stripe`.

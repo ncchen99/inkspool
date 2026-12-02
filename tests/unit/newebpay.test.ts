@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { config, type Env } from "../../worker/env";
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import {
   MOCK_NEWEBPAY_KEYS as K, buildMpgForm, methodLabels, decryptTradeInfo, encryptTradeInfo, microsToTwdCeil, mpgParams, pad32, signNotify, tradeSha, twdToMicros, unpad32, verifyNotify,
@@ -32,7 +34,7 @@ describe("NewebPay MPG crypto (byte-compatible with the PHP reference)", () => {
   });
   it("builds MPG params with the agreed payment methods (no CVS / barcode)", () => {
     const p = mpgParams({ merchantOrderNo: "pay_abc123", amountTwd: 300, itemDesc: "墨軸錢包儲值 NT$300", notifyUrl: "https://inkspool.app/api/webhooks/newebpay", returnUrl: "https://inkspool.app/api/billing/newebpay/return", clientBackUrl: "https://inkspool.app/wallet", timestamp: 1 }, K);
-    expect(Object.fromEntries(p)).toMatchObject({ Version: "2.0", RespondType: "JSON", Amt: "300", CREDIT: "1", APPLEPAY: "0", ANDROIDPAY: "0", TAIWANPAY: "0", LINEPAY: "0", VACC: "0", CVS: "0", BARCODE: "0" });
+    expect(Object.fromEntries(p)).toMatchObject({ Version: "2.0", RespondType: "JSON", Amt: "300", CREDIT: "1", APPLEPAY: "0", ANDROIDPAY: "0", SAMSUNGPAY: "0", TAIWANPAY: "0", LINEPAY: "0", VACC: "0", CVS: "0", BARCODE: "0" });
     expect(() => mpgParams({ merchantOrderNo: "bad-no!", amountTwd: 30, itemDesc: "", notifyUrl: "", returnUrl: "", clientBackUrl: "" }, K)).toThrow();
     expect(() => mpgParams({ merchantOrderNo: "ok", amountTwd: 30.5, itemDesc: "", notifyUrl: "", returnUrl: "", clientBackUrl: "" }, K)).toThrow();
   });
@@ -69,13 +71,22 @@ describe("payment methods follow the approved store", () => {
   it("defaults to card only: no unenabled method flag is ever sent", () => {
     const p = mpgParams(order, K);
     expect(p.get("CREDIT")).toBe("1");
-    for (const f of ["APPLEPAY", "ANDROIDPAY", "TAIWANPAY", "LINEPAY", "VACC", "CVS", "BARCODE"]) expect(p.get(f), f).toBe("0");
+    for (const f of ["APPLEPAY", "ANDROIDPAY", "SAMSUNGPAY", "TAIWANPAY", "LINEPAY", "VACC", "CVS", "BARCODE"]) expect(p.get(f), f).toBe("0");
+  });
+  it("the live wrangler.jsonc flags produce exactly the approved MPG 2.0 parameters (Phase 19)", () => {
+    const live = readFileSync("wrangler.jsonc", "utf8");
+    const vars = Object.fromEntries([...live.matchAll(/"(NEWEBPAY_(?:ENV|ENABLE_[A-Z]+))":\s*"([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    expect(vars).toEqual({ NEWEBPAY_ENV: "production", NEWEBPAY_ENABLE_CREDIT: "1", NEWEBPAY_ENABLE_APPLEPAY: "1", NEWEBPAY_ENABLE_GOOGLEPAY: "1", NEWEBPAY_ENABLE_SAMSUNGPAY: "1", NEWEBPAY_ENABLE_TAIWANPAY: "0", NEWEBPAY_ENABLE_LINEPAY: "0", NEWEBPAY_ENABLE_ATM: "0" });
+    const cfg = config({ APP_URL: "http://localhost:5173", SESSION_SECRET: "x".repeat(40), INKSPOOL_MOCK_EXTERNAL: "0", PAYMENT_PROVIDER: "newebpay", NEWEBPAY_MERCHANT_ID: K.merchantId, NEWEBPAY_HASH_KEY: K.hashKey, NEWEBPAY_HASH_IV: K.hashIv, ...vars } as unknown as Env);
+    expect(cfg.newebpay!.gatewayUrl).toBe("https://core.newebpay.com/MPG/mpg_gateway");
+    expect(Object.fromEntries(mpgParams({ ...order, methods: cfg.newebpay!.methods }, K))).toMatchObject({ Version: "2.0", CREDIT: "1", APPLEPAY: "1", ANDROIDPAY: "1", SAMSUNGPAY: "1", TAIWANPAY: "0", LINEPAY: "0", VACC: "0", CVS: "0", BARCODE: "0" });
+    expect(methodLabels(cfg.newebpay!.methods)).toEqual(["card", "Apple Pay", "Google Pay", "Samsung Pay"]);
   });
   it("sends exactly the enabled methods, and refuses an order with none", () => {
     const p = mpgParams({ ...order, methods: { applePay: true, googlePay: true, linePay: true } }, K);
     expect([p.get("CREDIT"), p.get("APPLEPAY"), p.get("ANDROIDPAY"), p.get("TAIWANPAY"), p.get("LINEPAY"), p.get("VACC")]).toEqual(["1", "1", "1", "0", "1", "0"]);
     expect(() => mpgParams({ ...order, methods: { credit: false } }, K)).toThrow(/at least one/);
-    expect(methodLabels({ credit: true, applePay: true, googlePay: false, taiwanPay: true, linePay: false, atm: false })).toEqual(["Apple Pay", "card", "台灣 Pay"]);
+    expect(methodLabels({ credit: true, applePay: true, googlePay: false, samsungPay: false, taiwanPay: true, linePay: false, atm: false })).toEqual(["card", "Apple Pay", "台灣 Pay"]);
   });
 });
 
