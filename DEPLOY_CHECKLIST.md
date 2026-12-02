@@ -81,6 +81,38 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 
 ## Phase 18 notes
 - Gemini secondary STT now runs 15-minute windows (`GEMINI_WINDOW_MINUTES` in `shared/pricing.ts`). Production model stays `GEMINI_MODEL=gemini-3.5-flash-lite` (`gemini-2.5-flash` is no longer available to new keys). No new secrets.
+- Grounded name check uses the existing `GEMINI_API_KEY` (gemini-4-hydrogen + Google Search). No new secrets. Grounding is billed per search query (assumed US$14 / 1,000, `GROUNDING_QUERY_MICROS`); update when the rate card says otherwise.
+
+### Route Claude through Amazon Bedrock (optional, uses the founder's Bedrock credits)
+Blueprint, design and editor AI revisions (≈ 80–85% of a job's API cost) can run on Amazon Bedrock's
+`bedrock-mantle` endpoint (`https://bedrock-mantle.{AWS_REGION}.api.aws/anthropic/v1/messages`, same
+Messages API, SSE streaming, prompt caching and adaptive thinking; server-side refusal fallbacks are
+not available there, so they are simply not requested).
+
+1. In the AWS console, enable model access for **Claude Opus 5.5** in Amazon Bedrock for the chosen region.
+2. Create **either** a Bedrock API key (Bedrock console → API keys; the IAM identity needs
+   `bedrock-mantle:CallWithBearerToken` + `bedrock-mantle:CreateInference`) **or** an IAM user / role
+   with `bedrock-mantle:CreateInference` on the Claude model ARNs. Use each console's Copy button →
+   `pbpaste` into `~/.config/inkspool/secrets.env` (chmod 600), then `pbcopy < /dev/null`. If AWS asks
+   for MFA / passkey, that click is yours.
+3. Add to `~/.config/inkspool/secrets.env`:
+   ```
+   CLAUDE_PROVIDER=bedrock
+   AWS_REGION=us-east-1
+   AWS_BEARER_TOKEN_BEDROCK=…            # or, instead of the key:
+   # AWS_ACCESS_KEY_ID=…
+   # AWS_SECRET_ACCESS_KEY=…
+   # AWS_SESSION_TOKEN=…                 # only for temporary credentials
+   BEDROCK_CLAUDE_MODEL_ID=anthropic.claude-opus-5-5   # optional, this is the default
+   ```
+4. `NEWEBPAY_ENV=production ./scripts/deploy.sh` pipes them to `wrangler secret put` on stdin and
+   prints `• Claude via Amazon Bedrock (us-east-1)`. If the region or credentials are incomplete the
+   Worker keeps using `ANTHROPIC_API_KEY` (keep that secret set as the fallback).
+5. Roll back: `printf anthropic | npx wrangler secret put CLAUDE_PROVIDER`.
+
+Receipts keep billing Claude at the Anthropic list rate of the underlying model (Bedrock ids such as
+`anthropic.claude-opus-5-5` / `global.anthropic.…` map to `claude-opus-5-5`); Bedrock's own invoice
+(global endpoint: no premium; regional: +10%) is Inkspool's cost, not the customer's.
 
 ## Optional hardening
 - Direct-to-R2 presigned uploads: create an R2 API token (Object Read & Write on `inkspool-storage` only), set `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com`, and a bucket CORS rule: origin = `APP_URL`, methods `PUT`, headers `*`, expose `ETag`.

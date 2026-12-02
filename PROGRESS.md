@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 18 in progress (Gemini windows + entity check done)
-- **Overall Status**: Phase 1–17 complete; live at https://inkspool.app
+- **Current Phase**: Phase 18 complete
+- **Overall Status**: Phase 1–18 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -117,6 +117,7 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 ## Phase 18 deliverables
 - §1 Gemini secondary STT in 15-minute windows (was 120: one JSON response stopped around 0:02 on a 68-minute recording). One upload, every window reuses the file URI, 3 windows in flight, segments merged in time order with boundary duplicates dropped, file deleted in cleanup. Gemini can't clip audio parts (`video_metadata` offsets are video-only, probed live), so each call bills the whole file's audio; the quote prices windows × audio (`GEMINI_WINDOW_MINUTES` shared by quote and provider). 1-hour crafted estimate ≈ NT$83 → `/pricing` and FAQ now say 約 NT$75–85
 - §2 grounded proper-noun check (`worker/lib/generation/verifyEntities.ts`): the blueprint lists ≤ 8 doubtful names under 「## 待查證名詞」 (`名詞 | context: …`); one `gemini-4-hydrogen` call with `google_search` gets only those lines (live: 443 input tokens, Bukitism → Buchheit, Nivy → Nivi, 勇器 → 勇氣); only spelling-level fixes are accepted (no sentences, added numbers or unasked terms); the map goes to the writer and designer as 「名詞拼寫查核」; saved in `entities.json` for retry resume; skipped on any failure. Own quote/receipt line (`verify`, tokens + US$14/1k search queries) and `cost_events.item = entity_verification`. With it the 1-hour examples are clean ≈ NT$71, crafted ≈ NT$85 → `/pricing` 約 NT$60–75 / 75–90, FAQ up to NT$90
+- §3 Claude on Amazon Bedrock (`CLAUDE_PROVIDER=bedrock`): Workers-native, no AWS SDK. Bedrock's `bedrock-mantle` endpoint serves the Messages API unchanged, so the lazily-loaded Anthropic SDK streams and parses as before; `worker/lib/generation/bedrock.ts` supplies the base URL and a signing `fetch` (Bedrock API key → `Authorization: Bearer`, else Web Crypto SigV4 for service `bedrock-mantle`, verified against botocore), strips `?beta=true` / the Anthropic key, and server-side fallbacks are not sent (unsupported there). Blueprint, design and editor revisions all go through `claudeClientOptions(env)`; Bedrock only when chosen and fully configured, otherwise the direct API. Model default `anthropic.claude-opus-5-5` (`BEDROCK_CLAUDE_MODEL_ID`); receipts map Bedrock ids to the Anthropic list rate. Env vars in `.env.example`, steps in `DEPLOY_CHECKLIST.md`; deploy pipes the new secrets when present
 
 ## Phase 17B deliverables — spec §2–§3
 - Home is a 3D spatial gallery: one quiet line, a `motion/react` coverflow (perspective 1200px, spring position → rotateY / translateZ / scale / edge blur; drag, wheel, arrow keys, dots; reduced-motion flat fan) of four real records, one creation pill, full-page drop veil; pricing / how / FAQ tucked below
@@ -262,6 +263,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-02 08:00`: Phase 18 complete — 15-minute Gemini STT windows, grounded name check, Claude via Amazon Bedrock.
 - `2026-12-02 06:00`: Phase 17 complete — Design Director records, 3D gallery home, four showcases, mind-reading Studio.
 - `2026-12-02 01:00`: Phase 16 complete — copy, link tokens, footer, three-track audit fixes.
 - `2026-12-02 16:40`: Phase 15 §3 Naval v2 experiment + blueprint sizing / truncation fixes, TOC kicker fix.

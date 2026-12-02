@@ -1,12 +1,12 @@
 import type { LineItem, Quote, Receipt } from "../../shared/pricing";
-import { formatTokens, formatTwd, formatUsd } from "../../shared/pricing";
+import { canonicalClaudeModel, formatTokens, formatTwd, formatUsd } from "../../shared/pricing";
 import { formatMinutesL, useI18n } from "../lib/i18n";
 import { CropMarks } from "./ui";
 
 function useLineText() {
   const { t, locale } = useI18n();
   return (item: LineItem, meta: { minutes?: number; inputTokens?: number; outputTokens?: number; model?: string }, transcriptMode = false, hybrid = false) => {
-    const label = item === "claude" ? t(transcriptMode ? "ledger.item.claudeIndex" : hybrid ? "ledger.item.claudeDesign" : "ledger.item.claude") + (meta.model && !meta.model.startsWith("claude-opus-5-5") ? ` · ${meta.model}` : "") : t(`ledger.item.${item}`);
+    const label = item === "claude" ? t(transcriptMode ? "ledger.item.claudeIndex" : hybrid ? "ledger.item.claudeDesign" : "ledger.item.claude") + (meta.model && !canonicalClaudeModel(meta.model).startsWith("claude-opus-5-5") ? ` · ${meta.model}` : "") : t(`ledger.item.${item}`);
     let detail = "";
     if ((item === "soniox" || item === "gemini" || item === "deepgram") && meta.minutes != null) detail = t("ledger.detail.audio", { duration: formatMinutesL(locale, meta.minutes) });
     else if ((item === "claude" || item === "writer" || item === "architect" || item === "verify") && meta.inputTokens != null) detail = t("ledger.detail.tokens", { in: formatTokens(meta.inputTokens), out: formatTokens(meta.outputTokens ?? 0) });

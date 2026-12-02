@@ -10,6 +10,7 @@ import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
 import { genreHintLine, guessGenre } from "./genre";
+import { anthropicClientOptions, type ClaudeClientOptions } from "./bedrock";
 import { BLUEPRINT_SYSTEM, BlueprintFormatError, blueprintBlock, buildBlueprintUserText, parseBlueprint } from "./blueprint";
 import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
 import { buildDesignUserText, craftInstruction } from "./hybrid";
@@ -103,13 +104,16 @@ export class ClaudeGenerator implements HtmlGenerator {
   readonly name = "claude";
   private clientP: Promise<Anthropic> | null = null;
 
-  constructor(
-    private readonly apiKey: string,
-    private readonly fetchImpl?: FetchLike,
-  ) {}
+  private readonly opts: ClaudeClientOptions;
+
+  /** a bare API key (direct Anthropic) or client options from claudeClientOptions (Anthropic or Bedrock) */
+  constructor(opts: ClaudeClientOptions | string, fetchImpl?: FetchLike) {
+    this.opts = typeof opts === "string" ? anthropicClientOptions(opts, fetchImpl) : opts;
+  }
 
   private client(): Promise<Anthropic> {
-    return (this.clientP ??= loadAnthropic().then(({ default: A }) => new A({ apiKey: this.apiKey, maxRetries: 2, timeout: 30 * 60 * 1000, ...(this.fetchImpl ? { fetch: this.fetchImpl } : {}) })));
+    const o = this.opts;
+    return (this.clientP ??= loadAnthropic().then(({ default: A }) => new A({ apiKey: o.apiKey, maxRetries: 2, timeout: 30 * 60 * 1000, ...(o.baseURL ? { baseURL: o.baseURL } : {}), ...(o.fetch ? { fetch: o.fetch } : {}) })));
   }
 
   private async run(model: string, maxTokens: number, system: string, content: Anthropic.Beta.Messages.BetaContentBlockParam[], effort: "low" | "medium" | "high") {
@@ -121,8 +125,8 @@ export class ClaudeGenerator implements HtmlGenerator {
         messages: [{ role: "user", content }],
         thinking: { type: "adaptive" },
         output_config: { effort },
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        // server-side refusal fallbacks exist on the Claude API only (not on Bedrock)
+        ...(this.opts.provider === "bedrock" ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       });
       const final = await stream.finalMessage();
       const usage = usageByModel(final.model, final.usage as unknown as UsageWithIterations);

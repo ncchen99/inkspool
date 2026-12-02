@@ -21,6 +21,7 @@ import { applyBlockOps, listBlocks, PatchError, type BlockOp } from "../lib/edit
 import { ContentError, inlineAssetsForEdit, normaliseEditedArticle } from "../lib/editor/content";
 import { createRevision, ensureInitialRevision, restoreRevision, saveContent, type RevisionRow } from "../lib/editor/revisions";
 import { withBridge } from "../lib/editor/bridge";
+import { claudeClientOptions } from "../lib/providers";
 import { ClaudeReviser, MockReviser, RevisionError, estimateRevision, type Reviser, type RevisionScope } from "../lib/editor/reviser";
 import { chargeRevision, owedMicros, preflight, releaseReservation } from "../lib/editor/billing";
 import { compactLines } from "../lib/stt/segments";
@@ -44,8 +45,9 @@ async function editable(env: Env, id: string, owner: Owner): Promise<EditorRow> 
 
 function reviser(env: Env): Reviser {
   if (config(env).mock) return new MockReviser();
-  if (!env.ANTHROPIC_API_KEY) throw unavailable("AI 修改尚未設定（缺少 ANTHROPIC_API_KEY）。手動編輯可以照常使用。", "generator_unconfigured");
-  return new ClaudeReviser(env.ANTHROPIC_API_KEY);
+  const opts = claudeClientOptions(env);
+  if (!opts) throw unavailable("AI 修改尚未設定（缺少 ANTHROPIC_API_KEY 或 Bedrock 設定）。手動編輯可以照常使用。", "generator_unconfigured");
+  return new ClaudeReviser(opts);
 }
 
 async function editorState(env: Env, row: EditorRow, owner: Owner) {

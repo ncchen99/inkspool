@@ -26,7 +26,12 @@ fi
 APP_URL="${APP_URL:-https://inkspool.app}"
 [[ "$APP_URL" =~ ^https://[^/]+$ ]] || fail "APP_URL must be https://host (no trailing slash)"
 [[ -n "${SONIOX_API_KEY:-}" ]] || fail "SONIOX_API_KEY is required"
-[[ -n "${ANTHROPIC_API_KEY:-}" ]] || echo "• no ANTHROPIC_API_KEY: Claude layouts and AI revisions disabled"
+[[ -n "${ANTHROPIC_API_KEY:-}" || "${CLAUDE_PROVIDER:-}" == "bedrock" ]] || echo "• no ANTHROPIC_API_KEY (and CLAUDE_PROVIDER≠bedrock): Claude layouts and AI revisions disabled"
+if [[ "${CLAUDE_PROVIDER:-}" == "bedrock" ]]; then
+  [[ -n "${AWS_REGION:-}" && ( -n "${AWS_BEARER_TOKEN_BEDROCK:-}" || ( -n "${AWS_ACCESS_KEY_ID:-}" && -n "${AWS_SECRET_ACCESS_KEY:-}" ) ) ]] \
+    && echo "• Claude via Amazon Bedrock (${AWS_REGION})" \
+    || echo "• CLAUDE_PROVIDER=bedrock but AWS_REGION / credentials incomplete: the Worker falls back to the direct Anthropic API"
+fi
 [[ -n "${NEWEBPAY_MERCHANT_ID:-}" && -n "${NEWEBPAY_HASH_KEY:-}" && -n "${NEWEBPAY_HASH_IV:-}" ]] || echo "• no NewebPay keys: payments disabled (UI shows a notice)"
 [[ -n "${GEMINI_API_KEY:-}${DEEPGRAM_API_KEY:-}" ]] || echo "• no GEMINI_API_KEY / DEEPGRAM_API_KEY: secondary engine disabled (Soniox-only, never billed)"
 
@@ -44,7 +49,7 @@ if ! grep -q '"SESSION_SECRET"' <<<"$existing"; then
   put SESSION_SECRET
   unset SESSION_SECRET
 fi
-for name in SONIOX_API_KEY ANTHROPIC_API_KEY NEWEBPAY_MERCHANT_ID NEWEBPAY_HASH_KEY NEWEBPAY_HASH_IV STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT; do
+for name in SONIOX_API_KEY ANTHROPIC_API_KEY NEWEBPAY_MERCHANT_ID NEWEBPAY_HASH_KEY NEWEBPAY_HASH_IV STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLAUDE_PROVIDER AWS_REGION AWS_BEARER_TOKEN_BEDROCK AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN BEDROCK_CLAUDE_MODEL_ID; do
   [[ -n "${!name:-}" ]] && put "$name"
 done
 

@@ -1,3 +1,4 @@
+import { DEFAULT_BEDROCK_CLAUDE_MODEL, type BedrockConfig } from "./lib/generation/bedrock";
 import type { SecondaryEngine } from "../shared/pricing";
 import { DEFAULT_RATES, PRO_WRITER_MODELS, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
 import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys, type NewebpayMethods } from "./lib/billing/newebpay";
@@ -54,6 +55,17 @@ export interface Env {
   WRITER_MODEL?: string;
   DEEPGRAM_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
+  /** Phase 18: "bedrock" routes every Claude call through Amazon Bedrock (bedrock-mantle); default "anthropic" */
+  CLAUDE_PROVIDER?: string;
+  AWS_REGION?: string;
+  /** Bedrock API key (preferred when set) … */
+  AWS_BEARER_TOKEN_BEDROCK?: string;
+  /** … otherwise SigV4 with these */
+  AWS_ACCESS_KEY_ID?: string;
+  AWS_SECRET_ACCESS_KEY?: string;
+  AWS_SESSION_TOKEN?: string;
+  /** default anthropic.claude-opus-5-5 */
+  BEDROCK_CLAUDE_MODEL_ID?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
@@ -84,6 +96,9 @@ export interface Config {
   /** Claude architect stage (blueprint) on; HYBRID_ARCHITECT=0 turns it off (Pro writes from scratch) */
   architect: boolean;
   claudeModel: string;
+  /** which API serves Claude; "bedrock" only when CLAUDE_PROVIDER=bedrock and AWS region + credentials are set */
+  claudeProvider: "anthropic" | "bedrock";
+  bedrock: BedrockConfig | null;
   geminiModel: string;
   deepgramModel: string;
   sonioxModel: string;
@@ -95,6 +110,20 @@ export interface Config {
   paymentProvider: PaymentProvider;
   newebpay: { keys: NewebpayKeys; env: NewebpayEnv; gatewayUrl: string; methods: NewebpayMethods } | null;
   googleEnabled: boolean;
+}
+
+/**
+ * Bedrock when explicitly chosen and fully configured; otherwise the direct Anthropic API stays the
+ * default (a half-configured Bedrock never silently breaks generation).
+ */
+export function bedrockConfig(env: Pick<Env, "CLAUDE_PROVIDER" | "AWS_REGION" | "AWS_BEARER_TOKEN_BEDROCK" | "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN">): BedrockConfig | null {
+  if ((env.CLAUDE_PROVIDER ?? "").trim().toLowerCase() !== "bedrock") return null;
+  const region = (env.AWS_REGION ?? "").trim();
+  if (!region) return null;
+  if (env.AWS_BEARER_TOKEN_BEDROCK) return { region, auth: { kind: "bearer", token: env.AWS_BEARER_TOKEN_BEDROCK } };
+  if (env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY)
+    return { region, auth: { kind: "sigv4", credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY, ...(env.AWS_SESSION_TOKEN ? { sessionToken: env.AWS_SESSION_TOKEN } : {}) } } };
+  return null;
 }
 
 export class ConfigError extends Error {
@@ -152,6 +181,7 @@ export function config(env: Env): Config {
         } satisfies NewebpayMethods,
       }
     : null;
+  const bedrock = bedrockConfig(env);
   const cfg: Config = {
     mock,
     appUrl,
@@ -162,7 +192,9 @@ export function config(env: Env): Config {
     writerModel: env.WRITER_MODEL || WRITER_MODELS[0],
     proWriterModel: env.PRO_WRITER_MODEL || PRO_WRITER_MODELS[0],
     architect: env.HYBRID_ARCHITECT !== "0",
-    claudeModel: env.CLAUDE_MODEL || "claude-opus-5-5",
+    claudeModel: bedrock ? env.BEDROCK_CLAUDE_MODEL_ID || DEFAULT_BEDROCK_CLAUDE_MODEL : env.CLAUDE_MODEL || "claude-opus-5-5",
+    claudeProvider: bedrock ? "bedrock" : "anthropic",
+    bedrock,
     geminiModel: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     deepgramModel: env.DEEPGRAM_MODEL || "nova-3",
     sonioxModel: env.SONIOX_MODEL || "stt-async-v6",

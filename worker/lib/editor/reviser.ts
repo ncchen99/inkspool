@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { loadAnthropic } from "../generation/claude";
+import { anthropicClientOptions, type ClaudeClientOptions } from "../generation/bedrock";
 import { z } from "zod";
 import { claudeCostMicros, DEFAULT_RATES, type ClaudeUsage, type Rates } from "../../../shared/pricing";
 import { escapeHtml } from "../security/escape";
@@ -176,13 +177,14 @@ export interface Reviser {
 
 export class ClaudeReviser implements Reviser {
   private clientP: Promise<Anthropic> | null = null;
-  constructor(
-    private readonly apiKey: string,
-    private readonly fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
-  ) {}
+  private readonly opts: ClaudeClientOptions;
+  constructor(opts: ClaudeClientOptions | string, fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
+    this.opts = typeof opts === "string" ? anthropicClientOptions(opts, fetchImpl) : opts;
+  }
 
   private client(): Promise<Anthropic> {
-    return (this.clientP ??= loadAnthropic().then(({ default: A }) => new A({ apiKey: this.apiKey, maxRetries: 2, timeout: 10 * 60 * 1000, ...(this.fetchImpl ? { fetch: this.fetchImpl } : {}) })));
+    const o = this.opts;
+    return (this.clientP ??= loadAnthropic().then(({ default: A }) => new A({ apiKey: o.apiKey, maxRetries: 2, timeout: 10 * 60 * 1000, ...(o.baseURL ? { baseURL: o.baseURL } : {}), ...(o.fetch ? { fetch: o.fetch } : {}) })));
   }
 
   async revise(req: RevisionRequest): Promise<RevisionResult> {
@@ -196,8 +198,7 @@ export class ClaudeReviser implements Reviser {
           messages: buildRevisionMessages(req),
           thinking: { type: "adaptive" },
           output_config: { effort: req.scope === "block" ? "medium" : "high", format: { type: "json_schema", schema: REVISION_SCHEMA as unknown as Record<string, unknown> } },
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default",
+          ...(this.opts.provider === "bedrock" ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
         })
         .finalMessage();
     } catch (err) {

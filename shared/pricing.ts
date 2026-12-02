@@ -161,8 +161,17 @@ export function geminiRate(model: string | undefined): { input: number; audio: n
   return (model && GEMINI_RATES[model]) || Object.values(GEMINI_RATES).reduce((a, b) => (b.output > a.output ? b : a));
 }
 
+/**
+ * Bedrock spells the same models differently: `anthropic.claude-opus-5-5`, inference profiles such as
+ * `global.anthropic.claude-opus-5-5` / `us.anthropic.…`, or legacy `…-v1:0` suffixes. Receipts bill
+ * the Anthropic list rate of the underlying model (Phase 18 §3).
+ */
+export function canonicalClaudeModel(model: string): string {
+  return model.replace(/^(global|us|eu|apac|jp|au|us-gov)\./, "").replace(/^anthropic\./, "").replace(/-v\d+(:\d+)?$/, "");
+}
+
 export function claudeRate(model: string, rates: Rates = DEFAULT_RATES): ClaudeRate {
-  const exact = rates.claude[model];
+  const exact = rates.claude[model] ?? rates.claude[canonicalClaudeModel(model)];
   if (exact) return exact;
   // Unknown model ids are priced at the most expensive known rate so a quote is never understated.
   const all = Object.values(rates.claude);

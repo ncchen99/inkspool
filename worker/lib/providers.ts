@@ -7,6 +7,7 @@ import { MockSTTProvider } from "./stt/mock";
 import { SonioxProvider } from "./stt/soniox";
 import type { STTProvider } from "./stt/types";
 import { ClaudeGenerator } from "./generation/claude";
+import { anthropicClientOptions, bedrockClientOptions, type ClaudeClientOptions } from "./generation/bedrock";
 import { MockGenerator } from "./generation/mock";
 import type { HtmlGenerator } from "./generation/types";
 
@@ -44,8 +45,9 @@ export function secondaryProvider(env: Env): STTProvider | null {
 export function generator(env: Env): HtmlGenerator {
   const cfg = config(env);
   if (cfg.mock) return new MockGenerator();
-  if (!env.ANTHROPIC_API_KEY) throw new ConfigError("ANTHROPIC_API_KEY 未設定，只能使用素材包模式");
-  return new ClaudeGenerator(env.ANTHROPIC_API_KEY);
+  const opts = claudeClientOptions(env);
+  if (!opts) throw new ConfigError("ANTHROPIC_API_KEY（或 Bedrock 設定）未設定，只能使用素材包模式");
+  return new ClaudeGenerator(opts);
 }
 
 /**
@@ -60,8 +62,19 @@ export function manuscriptWriter(env: Env, task: WriterTask = "expand", craft: C
   return env.GEMINI_API_KEY ? new GeminiManuscriptWriter(env.GEMINI_API_KEY, chain) : null;
 }
 
+/**
+ * Phase 18 §3: which API serves Claude (blueprint, design, editor revisions). Bedrock when
+ * CLAUDE_PROVIDER=bedrock and AWS_REGION + a Bedrock API key or SigV4 keys are set; otherwise the
+ * direct Anthropic API (the default). null when neither is configured.
+ */
+export function claudeClientOptions(env: Env): ClaudeClientOptions | null {
+  const cfg = config(env);
+  if (cfg.bedrock) return bedrockClientOptions(cfg.bedrock);
+  return env.ANTHROPIC_API_KEY ? anthropicClientOptions(env.ANTHROPIC_API_KEY) : null;
+}
+
 export function canGenerate(env: Env): boolean {
-  return config(env).mock || !!env.ANTHROPIC_API_KEY;
+  return config(env).mock || !!claudeClientOptions(env);
 }
 
 export function canTranscribe(env: Env): boolean {
