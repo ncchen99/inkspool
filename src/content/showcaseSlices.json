@@ -1,0 +1,110 @@
+{
+  "naval": [
+    {
+      "name": "cover",
+      "w": 720,
+      "h": 960
+    },
+    {
+      "name": "chart",
+      "w": 720,
+      "h": 526
+    },
+    {
+      "name": "photo",
+      "w": 720,
+      "h": 514
+    },
+    {
+      "name": "quote",
+      "w": 720,
+      "h": 350
+    },
+    {
+      "name": "chart2",
+      "w": 720,
+      "h": 535
+    }
+  ],
+  "threshold-happiness": [
+    {
+      "name": "cover",
+      "w": 720,
+      "h": 960
+    },
+    {
+      "name": "quote",
+      "w": 720,
+      "h": 370
+    },
+    {
+      "name": "photo",
+      "w": 720,
+      "h": 386
+    },
+    {
+      "name": "chart",
+      "w": 720,
+      "h": 638
+    },
+    {
+      "name": "tldr",
+      "w": 720,
+      "h": 806
+    }
+  ],
+  "inner-wealth": [
+    {
+      "name": "cover",
+      "w": 720,
+      "h": 960
+    },
+    {
+      "name": "chart",
+      "w": 720,
+      "h": 1003
+    },
+    {
+      "name": "photo",
+      "w": 720,
+      "h": 764
+    },
+    {
+      "name": "chart2",
+      "w": 720,
+      "h": 623
+    },
+    {
+      "name": "quote",
+      "w": 720,
+      "h": 218
+    }
+  ],
+  "ai-capital": [
+    {
+      "name": "cover",
+      "w": 720,
+      "h": 960
+    },
+    {
+      "name": "chart",
+      "w": 720,
+      "h": 493
+    },
+    {
+      "name": "map",
+      "w": 720,
+      "h": 741
+    },
+    {
+      "name": "quote",
+      "w": 720,
+      "h": 237
+    },
+    {
+      "name": "photo",
+      "w": 720,
+      "h": 521
+    }
+  ]
+}

@@ -302,7 +302,6 @@ export function Studio() {
           <m.h1 id="studio-title" className="home-line" {...enter}>
             {t("home.line")}
           </m.h1>
-          <Gallery />
           <m.div className="home-drop" {...enter} transition={{ ...(enter.transition ?? {}), delay: reduced ? 0 : 0.12 }}>
             <button type="button" className="drop-pill" onClick={() => inputRef.current?.click()} data-testid="drop-pill">
               <IconUpload size={18} aria-hidden="true" />
@@ -310,6 +309,7 @@ export function Studio() {
             </button>
             <p className="drop-hint">{t("home.dropHint")}</p>
           </m.div>
+          <Gallery />
         </section>
       ) : (
         <header className="studio-compact">

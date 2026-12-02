@@ -239,7 +239,6 @@
     "minShort": "單次付款最低 {min}",
     "methodsAria": "付款方式",
     "card": "信用卡",
-    "newebpay": "藍新",
     "previewOff": {
       "too_long": "超過 30 分鐘的錄音要先付款",
       "daily_limit": "今天的免費預覽用完了",
@@ -673,6 +672,13 @@
   "gallery": {
     "aria": "墨軸做的紀錄",
     "open": "打開紀錄：{title}",
-    "pick": "選一份紀錄"
+    "slice": {
+      "cover": "封面",
+      "chart": "圖表",
+      "photo": "照片",
+      "quote": "引句",
+      "tldr": "三十秒版本",
+      "map": "關係圖"
+    }
   }
 }

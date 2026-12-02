@@ -239,7 +239,6 @@
     "minShort": "One-off payments start at {min}",
     "methodsAria": "Payment methods",
     "card": "Card",
-    "newebpay": "NewebPay",
     "previewOff": {
       "too_long": "Recordings over 30 min are paid upfront",
       "daily_limit": "Today's free preview is used",
@@ -673,6 +672,13 @@
   "gallery": {
     "aria": "Records made with Inkspool",
     "open": "Open record: {title}",
-    "pick": "Pick a record"
+    "slice": {
+      "cover": "cover",
+      "chart": "chart",
+      "photo": "photo",
+      "quote": "quote",
+      "tldr": "30-second version",
+      "map": "map"
+    }
   }
 }

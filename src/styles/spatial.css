@@ -1,12 +1,11 @@
 /*
  * Phase 17 §2.3 — the spatial layer of the design system. One quiet language on every page:
- * architectural hairlines instead of boxes, depth from perspective and soft paper shadows, spring
+ * space and surface tone instead of lines and boxes, soft paper shadows, spring
  * choreography from motion/react (always off under prefers-reduced-motion), generous air.
  * Tokens: --depth-* (shadows for objects that float in space), --spring-* (CSS fallbacks for the
- * motion springs), --stage-perspective.
+ * motion springs).
  */
 :root {
-  --stage-perspective: 1200px;
   --depth-1: 0 1px 1px rgb(23 22 20 / 0.05), 0 18px 40px -24px rgb(23 22 20 / 0.28);
   --depth-2: 0 2px 4px rgb(23 22 20 / 0.06), 0 40px 80px -36px rgb(23 22 20 / 0.42);
   --spring-out: cubic-bezier(0.22, 1.2, 0.36, 1);
@@ -23,7 +22,7 @@
   }
 }
 
-/* ───────────── home: one line, the gallery, one pill ───────────── */
+/* ───────────── home: one line, one pill, the living wall ───────────── */
 .home {
   display: grid;
   justify-items: center;
@@ -37,112 +36,99 @@
   color: var(--ink-muted);
   max-width: 28em;
 }
-.gallery {
+/* staggered columns drifting upward; the list is doubled, so -50% loops without a seam */
+.wall {
+  --wall-gap: clamp(10px, 1.6vw, 22px);
+  --wall-shadow: 0 1px 2px rgb(23 22 20 / 0.05), 0 10px 28px -18px rgb(23 22 20 / 0.3);
   width: 100%;
-  overflow-x: clip;
-  overflow-y: visible;
-  padding-block: 8px;
+  height: clamp(460px, calc(100svh - 330px), 820px);
   display: grid;
-  justify-items: center;
-  gap: var(--s-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--wall-gap);
+  overflow: clip;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
 }
-.gallery-stage {
+.wall-col {
   position: relative;
-  width: 100%;
-  perspective: var(--stage-perspective);
-  perspective-origin: 50% 45%;
-  transform-style: preserve-3d;
-  touch-action: pan-y;
-  user-select: none;
-  cursor: grab;
-  overflow: visible;
+  min-width: 0;
 }
-.gallery-stage:active {
-  cursor: grabbing;
+.wall-track {
+  position: relative;
+  display: grid;
+  animation: wall-up 84s linear infinite;
+  will-change: transform;
 }
-.gallery-card {
-  position: absolute;
-  left: 50%;
-  top: 20px;
-  aspect-ratio: 3 / 4;
+/* a negative delay is the starting offset: 0%, 35% and 68% of each column's own loop */
+.wall-track-1 {
+  animation-duration: 104s;
+  animation-delay: -36.4s;
+}
+.wall-track-2 {
+  animation-duration: 92s;
+  animation-delay: -62.5s;
+}
+@keyframes wall-up {
+  to {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+.wall-card {
+  display: block;
+  margin-bottom: var(--wall-gap);
   border-radius: 10px;
   overflow: hidden;
-  box-shadow: var(--depth-1);
-  transform-style: preserve-3d;
-  will-change: transform;
-  outline: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-  outline-offset: -1px;
+  box-shadow: var(--wall-shadow);
   -webkit-tap-highlight-color: transparent;
 }
-.gallery-card.is-active {
-  box-shadow: var(--depth-2);
-}
-.gallery-card img {
+.wall-card img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: top center;
-  pointer-events: none;
+  transition: transform var(--dur-3) var(--ease-out);
 }
-.gallery-card:focus-visible {
+@media (hover: hover) {
+  .wall-card:hover img {
+    transform: scale(1.025);
+  }
+}
+.wall-card:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 4px;
+  outline-offset: -2px;
 }
-.gallery-caption {
-  display: grid;
-  gap: 2px;
-  min-height: 3.4em;
+@media (max-width: 899px) {
+  .wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: clamp(400px, calc(100svh - 300px), 720px);
+  }
+  .wall-col:nth-child(3) {
+    display: none;
+  }
 }
-.gallery-meta {
-  font-size: 0.82rem;
-  color: var(--ink-muted);
-  letter-spacing: 0.02em;
-}
-.gallery-title {
-  display: inline-block;
-  max-width: 22em;
-  padding-inline: var(--s-4);
-  font: 600 var(--step-1) / 1.35 var(--font-display);
-  color: var(--ink);
-  text-decoration: none;
-  text-wrap: balance;
-}
-.gallery-title svg {
-  vertical-align: -2px;
-  margin-left: 4px;
-  transition: transform var(--dur-2) var(--spring-out);
-}
-.gallery-title:hover svg {
-  transform: translateX(3px);
-}
-.gallery-dots {
-  display: flex;
-  gap: 6px;
-}
-.gallery-dots button {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-.gallery-dots button::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background: var(--rule-strong);
-  transition:
-    width var(--dur-2) var(--spring-out),
-    background var(--dur-2);
-}
-.gallery-dots button[aria-selected="true"]::before {
-  width: 18px;
-  background: var(--ink);
+@media (prefers-reduced-motion: reduce) {
+  .wall {
+    height: auto;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .wall-track {
+    animation: none;
+    will-change: auto;
+  }
+  .wall-card.is-copy {
+    display: none;
+  }
+  .wall-col:nth-child(2) {
+    margin-top: 72px;
+  }
+  .wall-col:nth-child(3) {
+    margin-top: 28px;
+  }
+  .wall-card:hover img {
+    transform: none;
+  }
 }
 .home-drop {
   display: grid;
@@ -352,7 +338,7 @@
   box-shadow: var(--depth-1);
 }
 
-/* below the gallery: pricing + how + FAQ, quiet */
+/* below the wall: pricing + how + FAQ, quiet */
 .home + .how .pricing-strip {
   text-align: center;
   margin-bottom: var(--s-5);
@@ -388,8 +374,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .drop-pill,
-  .gallery-title svg,
-  .gallery-dots button::before,
   .btn {
     transition: none;
   }
@@ -398,4 +382,87 @@
   .btn:active:not(:disabled) {
     transform: none;
   }
+}
+
+/* ───────────── Phase 19 §3: fewer lines on the homepage and in the Studio ───────────── */
+.topbar,
+.colophon,
+.how,
+.how-details {
+  border: 0;
+}
+.lang-switch {
+  border-color: transparent;
+  background: none;
+}
+.lang-switch button.is-on {
+  box-shadow: none;
+  background: var(--surface);
+}
+.home + .how {
+  margin-top: var(--s-6);
+  justify-items: center;
+}
+.home + .how .how-details > summary {
+  justify-content: center;
+  padding: var(--s-2) 0;
+  color: var(--ink-muted);
+}
+.home + .how .how-details > summary h2 {
+  font: 500 0.95rem var(--font-sans);
+}
+.home + .how .how-details[open] > summary {
+  color: var(--ink);
+}
+.home + .how .how-details > :not(summary) {
+  max-width: 900px;
+  padding-top: var(--s-3);
+}
+.studio-work .file-list {
+  background: none;
+  padding: 0;
+}
+.add-more {
+  border: 0;
+  background: var(--surface);
+}
+.craft-option,
+.pay-choice label {
+  border: 0;
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+  transition: background var(--dur-1);
+}
+.craft-option:hover,
+.pay-choice label:hover {
+  background: var(--surface);
+}
+.craft-option.is-on,
+.pay-choice label.is-on {
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.craft-option.is-on .craft-name::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 99px;
+  background: var(--vermilion);
+  vertical-align: 2px;
+}
+.studio-side .side-card {
+  border: 0;
+  box-shadow: none;
+  background: none;
+  padding-top: 0;
+}
+.studio-side .ledger-total,
+.studio-side .ledger-details,
+.studio-side .ledger-lines li {
+  border: 0;
+}
+.studio-side .ledger-total {
+  margin-top: 0;
+  padding-top: 0;
 }

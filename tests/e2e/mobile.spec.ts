@@ -3,9 +3,9 @@ import { createRecord, noHorizontalOverflow } from "./helpers";
 
 test("375 px: every screen fits without horizontal scrolling", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("gallery-card")).toHaveCount(4);
+  await expect(page.locator(".wall-col:visible")).toHaveCount(page.viewportSize()!.width < 900 ? 2 : 3);
   await noHorizontalOverflow(page);
-  for (const slug of ["naval", "inner-wealth", "ai-capital"]) {
+  for (const slug of ["naval", "threshold-happiness", "inner-wealth", "ai-capital"]) {
     await page.goto(`/showcase/${slug}/`);
     await expect(page.locator("article.ink-record h1")).toBeVisible();
     await noHorizontalOverflow(page);

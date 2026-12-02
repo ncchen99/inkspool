@@ -143,7 +143,7 @@ itemised bill.
 
 ## 9. Components (inventory)
 Button (primary vermilion / secondary ink outline / quiet text / danger), Field (label above, hint
-below, error in `--danger` with icon), Segmented control, Craft choice (樸素／精緻), Gallery card (3D coverflow), Drop pill + full-page drop veil, Note line,
+below, error in `--danger` with icon), Segmented control, Craft choice (樸素／精緻), Wall card (record section), Drop pill + full-page drop veil, Note line,
 Drop zone, File row (name, type chip, size mono, progress rule, remove), Cost ledger (two-column,
 mono numbers, totals rule), Stage track (5 stages with Moku), Drawer (discrepancy report), Toast
 (bottom-left, auto-dismiss 5 s, `role=status`), Folder tree (HackMD-style sidebar), Record row,
@@ -156,28 +156,32 @@ Records produced by Claude follow their own embedded stylesheet (see
 offline: inline CSS, inline SVG, data-URI images, system-font fallbacks. They carry no Inkspool chrome
 apart from a one-line colophon「由 墨軸 Inkspool 排版」 that the user can remove.
 
-## 11. The spatial layer (Phase 17)
+## 11. The spatial layer (Phase 17, wall and borderless pass in Phase 19)
 
 The printshop gains depth. One language on every page, defined in `src/styles/spatial.css`:
 
 - **Space, not chrome.** Objects that are genuinely objects (a record, a cost card, the creation pill)
   float on `--depth-1` / `--depth-2` paper shadows; everything else is hairlines and air. No cards
   inside cards, no option walls.
-- **The gallery is the hero.** The home page is one quiet line, a CSS 3D coverflow
-  (`perspective: var(--stage-perspective)` = 1200px; `rotateY`, `translateZ`, depth scale and a
-  slight edge blur, all derived from one spring position) of four real records, and one pill:
-  「放進錄音或簡報，開始整理」. Dropping a file anywhere on the page opens the Studio (full-page veil).
-- **Spring choreography.** `motion/react` springs (stiffness ≈170–260, damping ≈24–28) for the gallery,
+- **The wall is the hero.** The home page is one quiet line, one pill 「放進錄音或簡報，開始整理」, and a
+  staggered wall of real record sections (covers, diagrams, quotes, photos, a TL;DR): three columns
+  from 900px, two below, each starting at its own offset and drifting upward at its own calm speed
+  behind top and bottom fade masks. Hover, focus or touch eases a column to a stop; every card opens
+  its record. Reduced motion: one static staggered copy. Dropping a file anywhere opens the Studio.
+- **Lines are the last resort.** No hairline under the header, above the footer, around the cost column
+  or between disclosures on the home page and in the Studio. Choices are surface tone plus a vermilion
+  dot or radio; only the note line keeps its underline, because it is a field.
+- **Spring choreography.** `motion/react` springs (stiffness ≈170–260, damping ≈24–28) for
   presence (drop veil, disclosure) and entrances; CSS `--spring-out` for hover/press micro-motion
   (buttons scale to .98 on press). Animation features load lazily (`LazyMotion` + `m.*`).
-  `prefers-reduced-motion`: no spring, no blur, a flatter fan, no hover lift.
+  `prefers-reduced-motion`: no spring, a static wall, no hover lift.
 - **Mind-reading Studio.** After a drop: a borderless file list, one optional instruction line
   「有什麼想特別留意的？（選填）」, the 樸素／精緻 choice, the TWD quote and one primary button.
   Transcript-only and the AI pack hide behind one small link 「只要逐字稿或素材包？」. Genre, language,
   depth, diagrams, slide use, audio enhancement and Soniox terms (from slide text and file names) are
   inferred.
 - **Showcase records** live at `/showcase/<slug>/` as static, sandboxed files with a floating pill
-  (← 墨軸 · 原始影片 · 做一份自己的 →). Each keeps its own art direction; the gallery covers are
-  screenshots of their real first screens.
+  (← 墨軸 · 原始影片 · 做一份自己的 →). Each keeps its own art direction; the wall's cards are
+  crops of their real sections (`scripts/showcase-slices.mjs`).
 - **Legal pages and footer** keep the Phase 16 calm two-column footer and the three NewebPay
   disclosures (TWD pricing, support contact and hours, refund policy) in plain sight.

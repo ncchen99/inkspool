@@ -101,7 +101,7 @@ const shoot = async (p, name, opts = {}) => {
   await shoot(p, "mobile-home-zh", { wait: 2000 });
   await ctx.close();
 }
-// Phase 17 showcase records (static, sandboxed): first screen on desktop, and the 3D gallery mid-flip
+// Phase 17 showcase records (static, sandboxed): first screen on desktop
 {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-TW", deviceScaleFactor: 2 });
   const p = await ctx.newPage();
@@ -109,9 +109,6 @@ const shoot = async (p, name, opts = {}) => {
     await p.goto(`${base}/showcase/${slug}/`);
     await shoot(p, `showcase-${slug}`, { wait: 1800 });
   }
-  await p.goto(base + "/");
-  await p.locator(".gallery-dots button").nth(3).click();
-  await shoot(p, "home-gallery-zh", { wait: 1400 });
   await ctx.close();
 }
 await browser.close();

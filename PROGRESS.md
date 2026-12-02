@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 18 complete
-- **Overall Status**: Phase 1–18 complete; live at https://inkspool.app
+- **Current Phase**: Phase 19 complete
+- **Overall Status**: Phase 1–19 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -113,6 +113,11 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 19 deliverables — `docs/PHASE19_NEWEBPAY_LIVE_AND_VERTICAL_WALL_SPEC.md`
+- §1 NewebPay live methods: card, Apple Pay, Google Pay, Samsung Pay (`SAMSUNGPAY=1`); Taiwan Pay, LINE Pay and ATM off; flags in `wrangler.jsonc`, badges 「信用卡 · Apple Pay · Google Pay · Samsung Pay」; `scripts/deploy.sh` now defaults to the production gateway
+- §2 home: the 3D coverflow is replaced by a staggered vertical wall (3 columns ≥900px, 2 below) of 20 real record sections captured by `scripts/showcase-slices.mjs`; CSS loop, eased pause on hover / focus, static on reduced motion
+- §3 borderless home and Studio: header, footer, disclosure, cost-card and choice borders removed; NewebPay disclosures unchanged
 
 ## Phase 18 deliverables
 - §1 Gemini secondary STT in 15-minute windows (was 120: one JSON response stopped around 0:02 on a 68-minute recording). One upload, every window reuses the file URI, 3 windows in flight, segments merged in time order with boundary duplicates dropped, file deleted in cleanup. Gemini can't clip audio parts (`video_metadata` offsets are video-only, probed live), so each call bills the whole file's audio; the quote prices windows × audio (`GEMINI_WINDOW_MINUTES` shared by quote and provider). 1-hour crafted estimate ≈ NT$83 → `/pricing` and FAQ now say 約 NT$75–85
@@ -263,6 +268,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 19 — live NewebPay methods, vertical showcase wall, borderless pass.
 - `2026-12-02 08:00`: Phase 18 complete — 15-minute Gemini STT windows, grounded name check, Claude via Amazon Bedrock.
 - `2026-12-02 06:00`: Phase 17 complete — Design Director records, 3D gallery home, four showcases, mind-reading Studio.
 - `2026-12-02 01:00`: Phase 16 complete — copy, link tokens, footer, three-track audit fixes.

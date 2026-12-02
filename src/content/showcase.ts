@@ -1,8 +1,8 @@
 /**
  * Phase 17 §2.2: four real Inkspool records from public talks, rendered once with the production
  * pipeline and served as static, sandboxed files from public/showcase/<slug>/ (zero API cost per
- * visit). Covers are screenshots of each record's own first screen, so the gallery shows the real
- * art direction. Titles are the records' own.
+ * visit). The home wall shows crops of their own sections (scripts/showcase-slices.mjs), so visitors see
+ * the real art direction. Titles are the records' own.
  */
 export interface Showcase {
   slug: string;

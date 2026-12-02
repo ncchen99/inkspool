@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home-zh.webp" alt="Inkspool home page in Traditional Chinese: one quiet line, a 3D coverflow of four real records, and one upload pill" width="900">
+  <img src="docs/screenshots/home-zh.webp" alt="Inkspool home page in Traditional Chinese: one quiet line, one upload pill, and a staggered wall of sections from four real records drifting upward" width="900">
 </p>
 
 Drop in a one-to-four-hour recording, with slides and photos if you have them. There is nothing to configure: genre, language, depth, diagrams and the speech-recognition glossary are inferred, and one optional line takes anything you want to point out.
@@ -58,7 +58,7 @@ is deleted right after transcription.
 | **Showcase**: a podcast with one static frame for the whole episode | **Showcase**: a two-person radio-studio interview |
 
 The four showcase records are real Inkspool output from public talks, served as static, sandboxed pages
-at `/showcase/<slug>/` (no API cost per visit) and shown on the home page as a 3D gallery.
+at `/showcase/<slug>/` (no API cost per visit) and shown on the home page as a slowly drifting wall of their sections.
 
 <p align="center"><img src="docs/screenshots/mobile-home-zh.webp" width="280" alt="Home page on a 375 px phone"></p>
 

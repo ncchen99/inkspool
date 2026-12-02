@@ -1,22 +1,34 @@
 import { expect, test } from "@playwright/test";
 import { choosePayNow, createRecord, wavFile } from "./helpers";
 
-test("home: 3D gallery of four real records; arrows, dots and the active card open /showcase/<slug>/", async ({ page }) => {
+test("home: staggered wall of real record sections drifts, pauses on hover, and any card opens /showcase/<slug>/", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
-  await expect(page.getByTestId("gallery-card")).toHaveCount(4);
-  await expect(page.getByTestId("gallery-open")).toHaveAttribute("href", "/showcase/naval/");
-  await page.locator(".gallery-stage").focus();
-  await page.getByTestId("gallery-card").first().focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByTestId("gallery-open")).toHaveAttribute("href", "/showcase/threshold-happiness/");
-  await page.locator(".gallery-dots button").nth(3).click();
-  await expect(page.getByTestId("gallery-open")).toHaveAttribute("href", "/showcase/ai-capital/");
   await expect(page.getByTestId("drop-pill")).toBeVisible();
-  await page.getByTestId("gallery-open").click();
-  await page.waitForURL(/\/showcase\/ai-capital\/$/);
+  const cards = page.getByTestId("wall-card");
+  await expect(cards).toHaveCount(20);
+  const hrefs = await cards.evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+  expect([...new Set(hrefs)].sort()).toEqual(["/showcase/ai-capital/", "/showcase/inner-wealth/", "/showcase/naval/", "/showcase/threshold-happiness/"]);
+  await expect(page.locator(".wall-col:visible")).toHaveCount(3);
+
+  const rate = () => page.locator(".wall-track-1").evaluate((e) => e.getAnimations()[0]!.playbackRate);
+  expect(await rate()).toBe(1);
+  // a click on whatever card is under the pointer in the middle of the wall (copies included)
+  await page.locator(".wall-col").nth(1).hover();
+  await expect.poll(rate).toBe(0);
+  await page.locator(".wall-col").nth(1).click();
+  await page.waitForURL(/\/showcase\/[a-z-]+\/$/);
   await expect(page.locator("article.ink-record h1")).toBeVisible();
   await expect(page.locator(".ink-showcase-bar")).toContainText("做一份自己的");
+});
+
+test("home with prefers-reduced-motion: a static wall, one copy of each card", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.locator(".wall-card:visible")).toHaveCount(20);
+  expect(await page.locator(".wall-track-0").evaluate((e) => e.getAnimations().length)).toBe(0);
+  await page.getByTestId("wall-card").first().click();
+  await page.waitForURL(/\/showcase\/[a-z-]+\/$/);
 });
 
 test("guest: upload → mode → mock pipeline → preview → download HTML → share link", async ({ page, context }) => {
