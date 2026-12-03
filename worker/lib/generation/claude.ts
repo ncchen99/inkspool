@@ -10,6 +10,7 @@ import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
 import { genreHintLine, guessGenre } from "./genre";
+import { outputLanguage } from "./prompt";
 import { anthropicClientOptions, type ClaudeClientOptions } from "./bedrock";
 import { BLUEPRINT_SYSTEM, BlueprintFormatError, blueprintBlock, buildBlueprintUserText, parseBlueprint } from "./blueprint";
 import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
@@ -182,7 +183,7 @@ export class ClaudeGenerator implements HtmlGenerator {
         text: [
           input.context.title ? `活動名稱：${input.context.title}` : "",
           input.speakerNames.size ? `講者對應：${[...input.speakerNames].map(([k, v]) => `${k}=${v}`).join("、")}` : "",
-          `輸出語言：${input.options.language === "en" ? "English" : "台灣繁體中文"}`,
+          `輸出語言：${outputLanguage(input.options.language)}`,
           "<transcript>",
           compactLines(input.primary.segments, input.speakerNames),
           "</transcript>",

@@ -47,16 +47,18 @@ const KIND_LABEL = { audio: "studio.kindAudio", slides: "studio.kindSlides", pho
 export function Studio() {
   const { me, refresh } = useSession();
   const { navigate } = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const [job, setJob] = useState<JobDTO | null>(null);
   const jobRef = useRef<Promise<JobDTO> | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [mode, setMode] = useState<Mode>("editorial");
   const [byoai, setByoai] = useState(false);
-  // everything except the craft tier is inferred: language follows the recording, slides and photos are
-  // used when present, audio is analysed and enhanced only when it needs it, terms come from the slides
-  const [options, setOptions] = useState<JobOptions>(() => ({ ...DEFAULT_JOB_OPTIONS, language: "auto" }));
+  // everything except the craft tier is inferred: slides and photos are used when present, audio is
+  // analysed and enhanced only when it needs it, terms come from the slides. The output language is the
+  // UI language (Phase 21), kept in sync until the job starts; a language named in the note line wins.
+  const [craftOptions, setOptions] = useState<JobOptions>(() => ({ ...DEFAULT_JOB_OPTIONS }));
+  const options = useMemo<JobOptions>(() => ({ ...craftOptions, language: locale === "en" ? "en" : "zh-TW" }), [craftOptions, locale]);
   const [context, setContext] = useState<JobContext>(EMPTY_CONTEXT);
   const [altOpen, setAltOpen] = useState(false);
   const reduced = !!useReducedMotion();
@@ -399,7 +401,7 @@ export function Studio() {
                 <div className="craft-options" role="radiogroup" aria-label={t("craft.aria")}>
                   {(["clean", "crafted"] as const).map((c) => (
                     <label key={c} className={`craft-option${options.craftLevel === c ? " is-on" : ""}`} data-testid={`craft-${c}`}>
-                      <input type="radio" name="craft" value={c} checked={options.craftLevel === c} onChange={() => setOptions({ ...options, craftLevel: c })} />
+                      <input type="radio" name="craft" value={c} checked={options.craftLevel === c} onChange={() => setOptions({ ...craftOptions, craftLevel: c })} />
                       <span className="craft-name">{t(`craft.${c}`)}</span>
                       <span className="craft-body">{t(`craft.${c}Body`)}</span>
                     </label>

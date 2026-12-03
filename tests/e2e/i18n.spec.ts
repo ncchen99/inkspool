@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { wavFile } from "./helpers";
 
 test.describe("bilingual UI", () => {
   test.use({ locale: "en-US" });
@@ -9,7 +10,10 @@ test.describe("bilingual UI", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Inkspool/);
     await expect(page.getByRole("button", { name: "Drop audio or slides to start" })).toBeVisible();
 
-    await page.getByTestId("lang-switch").getByRole("radio", { name: "繁中" }).click();
+    await page.getByTestId("lang-switch").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.getByRole("menuitemradio", { name: "繁體中文" }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hant-TW");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inkspool 墨軸");
 
@@ -18,7 +22,8 @@ test.describe("bilingual UI", () => {
     await page.goto("/library");
     await expect(page.getByRole("link", { name: "紀錄庫" })).toBeVisible();
 
-    await page.getByTestId("lang-switch").getByRole("radio", { name: "EN" }).click();
+    await page.getByTestId("lang-switch").click();
+    await page.getByRole("menuitemradio", { name: "English" }).click();
     await expect(page.getByRole("link", { name: "Library" })).toBeVisible();
   });
 
@@ -32,5 +37,50 @@ test.describe("bilingual UI", () => {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, path).toBeLessThanOrEqual(0);
     }
+  });
+});
+
+test.describe("header controls (Phase 21)", () => {
+  test.use({ locale: "zh-TW" });
+
+  test("globe menu: ARIA menu, arrow keys, Escape and outside click close it; the job's language follows the UI", async ({ page }) => {
+    await page.goto("/");
+    const globe = page.getByTestId("lang-switch");
+    await expect(globe).toHaveAttribute("aria-haspopup", "menu");
+    await globe.click();
+    await expect(globe).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("menuitemradio", { name: "繁體中文" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("menuitemradio", { name: "繁體中文" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio", { name: "English" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(globe).toBeFocused();
+    await globe.click();
+    await page.mouse.click(10, 400);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    // drop a file in 繁中, switch to English before starting: the draft job follows
+    const patches: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PATCH" && /\/api\/jobs\//.test(r.url())) patches.push(JSON.parse(r.postData() ?? "{}").options?.language);
+    });
+    await page.setInputFiles('[data-testid="file-input"]', wavFile(2));
+    await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
+    await expect.poll(() => patches.at(-1)).toBe("zh-TW");
+    await globe.click();
+    await page.getByRole("menuitemradio", { name: "English" }).click();
+    await expect.poll(() => patches.at(-1)).toBe("en");
+  });
+
+  test("the sun/moon follows an OS colour-scheme switch while the page is open", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    const toggle = page.locator(".topbar-end > button.icon-btn");
+    await expect(toggle).toHaveAttribute("aria-label", "切換成深色");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(toggle).toHaveAttribute("aria-label", "切換成淺色");
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(toggle).toHaveAttribute("aria-label", "切換成深色");
   });
 });

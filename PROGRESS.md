@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 20 complete
-- **Overall Status**: Phase 1–20 complete; live at https://inkspool.app
+- **Current Phase**: Phase 21 complete
+- **Overall Status**: Phase 1–21 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -113,6 +113,11 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 21 deliverables
+- Output language follows the UI language (繁中 → 台灣繁體中文, EN → English), kept in sync until the job starts; every prompt's language line says a language named in the note line (「輸出英文」「照原語言」) wins (`outputLanguage()` in `prompt.ts`)
+- The sun/moon follows an OS colour-scheme switch live while the theme is on "system"
+- 繁中 | EN segmented control replaced by a globe button and a small ARIA menu (menuitemradio, arrow keys, Escape, outside click, focus returns to the globe)
 
 ## Phase 20 deliverables
 - Home: slogan removed (the h1 stays for screen readers); the upload pill leads, then the wall
@@ -274,6 +279,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 21 — output language follows the UI, live OS dark mode, globe language menu.
 - `2026-12-03`: Phase 20 — no minimum charge, whole-document wall, calmer home.
 - `2026-12-03`: Phase 19 — live NewebPay methods, vertical showcase wall, borderless pass.
 - `2026-12-02 08:00`: Phase 18 complete — 15-minute Gemini STT windows, grounded name check, Claude via Amazon Bedrock.

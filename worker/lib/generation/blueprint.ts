@@ -11,6 +11,7 @@ import { formatMinutes } from "../../../shared/pricing";
 import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
 import { GENRE_GUIDE, genreHintLine, guessGenre } from "./genre";
+import { outputLanguage } from "./prompt";
 import { PHOTO_CAPTION_RULES, SPEAKER_MAP_RULES, rosterLines } from "./roster";
 import type { GenerationInput } from "./types";
 
@@ -64,7 +65,7 @@ ${PHOTO_CAPTION_RULES}
 export function buildBlueprintUserText(input: GenerationInput): string {
   const c = input.context;
   const minutes = input.primary.durationMs / 60_000;
-  const lang = input.options.language === "en" ? "English" : input.options.language === "zh-TW" ? "台灣繁體中文" : "跟錄音的主要語言一致（中文就用台灣繁體中文）";
+  const lang = outputLanguage(input.options.language);
   const parts: string[] = [
     "# 這次的工作",
     `- 版型：${input.mode === "minutes" ? "詳細會議紀錄（完整、可查，每段標講者與時間）" : "圖文紀錄（閱讀體驗優先）"}`,

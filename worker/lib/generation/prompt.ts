@@ -168,6 +168,15 @@ export const DESIGN_SYSTEM_PROMPT = (() => {
   return out.join("\n").replace(/\n{3,}/g, "\n\n").replace(/(HTML 記錄。)/, `$1\n${intro}`);
 })();
 
+/**
+ * Phase 21: the Studio sends the UI language ("zh-TW" / "en"); a language named in the optional note
+ * line (「輸出英文」「照原語言」「in Japanese」) wins over it. "auto" follows the recording.
+ */
+export function outputLanguage(language: OutputLanguage): string {
+  const base = language === "en" ? "English" : language === "zh-TW" ? "台灣繁體中文" : "跟錄音的主要語言一致（中文就用台灣繁體中文）";
+  return `${base}（使用者提醒裡如果指定了別的輸出語言，例如「輸出英文」「照原語言」，以提醒為準）`;
+}
+
 export function modeInstruction(o: PromptOptions): string {
   const lines: string[] = [];
   if (o.mode === "editorial") {
@@ -179,7 +188,7 @@ export function modeInstruction(o: PromptOptions): string {
     );
   }
   lines.push(`- 篇幅：${DEPTH_TEXT[o.depth]}`, `- ${CHART_TEXT[o.chartDensity]}`);
-  lines.push(`- 輸出語言：${o.language === "en" ? "English" : o.language === "zh-TW" ? "台灣繁體中文" : "跟錄音的主要語言一致（中文就用台灣繁體中文）"}`);
+  lines.push(`- 輸出語言：${outputLanguage(o.language)}`);
   if (o.useSlides) lines.push("- 有簡報：把簡報內容和討論對照，講到某頁時引用那頁（可以放頁面圖片）。簡報寫了但現場沒講的不要當成討論內容。");
   if (o.hasPhotos) lines.push("- 有活動照片：挑和內容相關的放進對應段落。");
   if (!o.hasSecondary) lines.push("- 這次只有一份逐字稿（沒有對照引擎）。在「關於這份記錄」說明，並對人名、數字特別保守。");

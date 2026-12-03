@@ -10,13 +10,16 @@
   --depth-2: 0 2px 4px rgb(23 22 20 / 0.06), 0 40px 80px -36px rgb(23 22 20 / 0.42);
   --spring-out: cubic-bezier(0.22, 1.2, 0.36, 1);
   --hairline: color-mix(in srgb, var(--rule) 75%, transparent);
+  --pop-bg: var(--paper);
 }
 :root[data-theme="dark"] {
+  --pop-bg: var(--surface);
   --depth-1: 0 1px 1px rgb(0 0 0 / 0.3), 0 18px 40px -24px rgb(0 0 0 / 0.7);
   --depth-2: 0 2px 4px rgb(0 0 0 / 0.35), 0 40px 80px -36px rgb(0 0 0 / 0.85);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --pop-bg: var(--surface);
     --depth-1: 0 1px 1px rgb(0 0 0 / 0.3), 0 18px 40px -24px rgb(0 0 0 / 0.7);
     --depth-2: 0 2px 4px rgb(0 0 0 / 0.35), 0 40px 80px -36px rgb(0 0 0 / 0.85);
   }
@@ -365,13 +368,64 @@
 .how-details {
   border: 0;
 }
-.lang-switch {
-  border-color: transparent;
-  background: none;
+.lang-menu {
+  position: relative;
 }
-.lang-switch button.is-on {
-  box-shadow: none;
+.lang-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  min-width: 148px;
+  display: grid;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--pop-bg);
+  box-shadow: var(--depth-2);
+  animation: lang-pop-in var(--dur-2) var(--ease-out);
+}
+@keyframes lang-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.lang-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-muted);
+  font: 500 0.9rem var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.lang-item::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: transparent;
+}
+.lang-item.is-on {
+  color: var(--ink);
+}
+.lang-item.is-on::before {
+  background: var(--vermilion);
+}
+.lang-item:hover,
+.lang-item:focus-visible {
   background: var(--surface);
+  color: var(--ink);
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lang-pop {
+    animation: none;
+  }
 }
 .home + .how {
   width: 100%;

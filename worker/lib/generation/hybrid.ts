@@ -1,4 +1,5 @@
 import { reportToMarkdown } from "../crossref/reconcile";
+import { outputLanguage } from "./prompt";
 import { compactLines, formatTimestamp, speakerName } from "../stt/segments";
 import type { GenerationInput } from "./types";
 import { GENRE_GUIDE, genreHintLine, guessGenre } from "./genre";
@@ -172,7 +173,7 @@ export function stripInventory(text: string): string {
 /** Stage-1 user turn: transcript + report + slides + photo captions + context. */
 export function buildWriterUserText(input: GenerationInput): string {
   const c = input.context;
-  const lang = input.options.language === "en" ? "English" : input.options.language === "zh-TW" ? "台灣繁體中文" : "跟錄音的主要語言一致（中文就用台灣繁體中文）";
+  const lang = outputLanguage(input.options.language);
   const parts: string[] = [
     `- 版型：${input.mode === "minutes" ? "詳細會議紀錄（完整、可查，每段標講者與時間）" : "圖文紀錄（閱讀體驗優先）"}`,
     `- 篇幅：${input.options.depth === "brief" ? "簡要（約 3 分鐘讀完）" : input.options.depth === "detailed" ? "詳盡（寧可長，保留幾乎所有有內容的討論）" : "標準（約 8 分鐘讀完）"}`,

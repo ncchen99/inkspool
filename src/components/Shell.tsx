@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n, type Locale } from "../lib/i18n";
 import { formatUsd } from "../../shared/pricing";
-import { IconMoon, IconSun, IconWallet } from "./icons";
+import { IconGlobe, IconMoon, IconSun, IconWallet } from "./icons";
 
 type Theme = "light" | "dark" | "system";
 
@@ -46,19 +46,102 @@ export function Wordmark() {
   );
 }
 
-function LangSwitch() {
+const darkQuery = () => window.matchMedia?.("(prefers-color-scheme: dark)");
+/** the OS colour scheme, live: the sun/moon follows a system switch while the page is open */
+function useSystemDark(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const q = darkQuery();
+      q?.addEventListener("change", cb);
+      return () => q?.removeEventListener("change", cb);
+    },
+    () => !!darkQuery()?.matches,
+  );
+}
+
+/** One globe button; a small menu of the two languages (menuitemradio), arrows / Escape / outside click. */
+function LangMenu() {
   const { locale, setLocale, t } = useI18n();
-  const opts: { value: Locale; label: string }[] = [
-    { value: "zh-TW", label: t("lang.zh") },
-    { value: "en", label: t("lang.en") },
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const opts: { value: Locale; label: string; lang: string }[] = [
+    { value: "zh-TW", label: t("lang.zh"), lang: "zh-Hant" },
+    { value: "en", label: t("lang.en"), lang: "en" },
   ];
+  const items = () => [...(root.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? [])];
+  useEffect(() => {
+    if (!open) return;
+    (items().find((el) => el.getAttribute("aria-checked") === "true") ?? items()[0])?.focus();
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  const close = (focusButton: boolean) => {
+    setOpen(false);
+    if (focusButton) button.current?.focus();
+  };
+  const onMenuKey = (e: KeyboardEvent) => {
+    const list = items();
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close(true);
+    } else if (e.key === "Tab") setOpen(false);
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      list[e.key === "Home" ? 0 : list.length - 1]?.focus();
+    }
+  };
+  const current = opts.find((o) => o.value === locale)!;
   return (
-    <div className="lang-switch" role="radiogroup" aria-label={t("lang.label")} data-testid="lang-switch">
-      {opts.map((o) => (
-        <button key={o.value} role="radio" aria-checked={locale === o.value} className={locale === o.value ? "is-on" : ""} onClick={() => setLocale(o.value)} lang={o.value === "zh-TW" ? "zh-Hant" : "en"}>
-          {o.label}
-        </button>
-      ))}
+    <div className="lang-menu" ref={root}>
+      <button
+        ref={button}
+        type="button"
+        className="icon-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="lang-menu-list"
+        aria-label={`${t("lang.label")}: ${current.label}`}
+        title={t("lang.label")}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && !open) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        data-testid="lang-switch"
+      >
+        <IconGlobe />
+      </button>
+      {open && (
+        <div id="lang-menu-list" className="lang-pop" role="menu" aria-label={t("lang.label")} onKeyDown={onMenuKey}>
+          {opts.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={locale === o.value}
+              tabIndex={-1}
+              lang={o.lang}
+              className={`lang-item${locale === o.value ? " is-on" : ""}`}
+              onClick={() => {
+                setLocale(o.value);
+                close(true);
+              }}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -68,7 +151,8 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
   const { path } = useRouter();
   const { t } = useI18n();
   const [theme, setTheme] = useTheme();
-  const dark = theme === "dark" || (theme === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  const systemDark = useSystemDark();
+  const dark = theme === "dark" || (theme === "system" && systemDark);
   const nav = [
     { to: "/", label: t("nav.new") },
     { to: "/library", label: t("nav.library") },
@@ -106,7 +190,7 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
               {t("nav.login")}
             </Link>
           )}
-          <LangSwitch />
+          <LangMenu />
           <button className="icon-btn" onClick={() => setTheme(dark ? "light" : "dark")} aria-label={dark ? t("theme.toLight") : t("theme.toDark")} title={dark ? t("theme.toLight") : t("theme.toDark")}>
             {dark ? <IconSun /> : <IconMoon />}
           </button>
