@@ -6,15 +6,15 @@ test.describe("bilingual UI", () => {
   test("defaults to English from the browser, switches to 繁中, and remembers the choice", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Recordings in, records out");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Inkspool/);
     await expect(page.getByRole("button", { name: "Drop audio or slides to start" })).toBeVisible();
 
     await page.getByTestId("lang-switch").getByRole("radio", { name: "繁中" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hant-TW");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inkspool 墨軸");
 
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inkspool 墨軸");
     await page.goto("/library");
     await expect(page.getByRole("link", { name: "紀錄庫" })).toBeVisible();
 

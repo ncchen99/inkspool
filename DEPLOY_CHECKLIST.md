@@ -43,7 +43,7 @@ never point a binding at the Htmldrop bucket or the Zipl KV namespace.
 3. Set the matching `NEWEBPAY_ENABLE_*` flags in `wrangler.jsonc` and change `NEWEBPAY_ENV` to `"production"`.
 4. `SKIP_CHECK=1 ./scripts/deploy.sh` (pipes the three secrets to `wrangler secret put` over stdin), then check `/healthz` and that a checkout page posts to `https://core.newebpay.com/MPG/mpg_gateway` (open the form, do not pay).
 - URLs Inkspool sends with every order (no console setup needed): NotifyURL `https://inkspool.app/api/webhooks/newebpay`, ReturnURL `https://inkspool.app/api/billing/newebpay/return`.
-- Pricing: one-off payments are the quote cap in TWD rounded up, NT$30 minimum; wallet top-ups NT$100 / 300 / 500. MPG has no partial refund, so anything paid above the exact cost (and failed jobs) is credited to the wallet (guests: on sign-in). Card refunds on request go through the NewebPay console.
+- Pricing: one-off payments are the quote cap in TWD rounded up, no minimum (NewebPay charges a flat 2.8 %, no fixed fee); wallet top-ups NT$100 / 300 / 500. MPG has no partial refund, so anything paid above the exact cost (and failed jobs) is credited to the wallet (guests: on sign-in). Card refunds on request go through the NewebPay console.
 - Smoke test (sandbox): top up NT$100 with NewebPay's test card, check the wallet ledger shows 「儲值 NT$100」; run a short job with 單次付款 and check the receipt.
 
 ## You need to provide

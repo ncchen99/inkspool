@@ -544,8 +544,8 @@ export const TOPUP_OPTIONS_CENTS = [300, 500, 1000] as const;
 
 export type PaymentProvider = "newebpay" | "stripe";
 
-/** NewebPay（藍新金流）: whole-TWD charges, no fixed fee, so a small friendly minimum. */
-export const NEWEBPAY_PRICING = { minChargeTwd: 30, topupOptionsTwd: [100, 300, 500] as const };
+/** NewebPay（藍新金流）: flat 2.8 %, no fixed fee, so no minimum beyond the smallest whole amount (NT$1). */
+export const NEWEBPAY_PRICING = { minChargeTwd: 1, topupOptionsTwd: [100, 300, 500] as const };
 
 /** What a one-off checkout charges, in the provider's currency (TWD whole dollars or USD cents). */
 export interface PayAdvice {
@@ -562,7 +562,7 @@ export function payAdvice(capMicros: number, provider: PaymentProvider, usdTwdRa
   if (provider === "newebpay") {
     const twd = Math.ceil(Math.round((capMicros / MICROS_PER_USD) * usdTwdRate * 100) / 100);
     const floor = NEWEBPAY_PRICING.minChargeTwd;
-    return { provider, currency: "twd", amount: Math.max(twd, floor), floor, belowFloor: twd < floor, topupOptions: [...NEWEBPAY_PRICING.topupOptionsTwd] };
+    return { provider, currency: "twd", amount: Math.max(twd, floor), floor, belowFloor: false, topupOptions: [...NEWEBPAY_PRICING.topupOptionsTwd] };
   }
   const s = stripeAdvice(capMicros, rates);
   return { provider, currency: "usd", amount: s.checkoutCents, floor: s.floorCents, belowFloor: s.belowFloor, topupOptions: s.topupOptionsCents };

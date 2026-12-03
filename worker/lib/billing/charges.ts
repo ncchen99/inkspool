@@ -269,7 +269,7 @@ export function checkoutCentsForQuote(q: Quote): number {
 
 /**
  * Unlock a generate-then-pay preview after its exact cost was paid (checkout) — atomically flips the
- * record to 'paid' and settles the job. Anything paid above the exact cost (minimum charge) comes back
+ * record to 'paid' and settles the job. Anything paid above the exact cost (whole-dollar rounding, Stripe's floor) comes back
  * as wallet credit. Returns false if there was nothing to unlock.
  */
 export type UnlockResult = "unlocked" | "already_paid_credited" | "not_ready";

@@ -342,7 +342,7 @@ jobs.post("/api/jobs/:id/start", async (c) => {
 
   if (!paymentsAvailable(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
   const cfg = config(c.env);
-  // NewebPay: whole TWD, cap rounded up, NT$30 minimum. Stripe: USD cents, US$0.50 floor.
+  // NewebPay: whole TWD, cap rounded up, no minimum. Stripe: USD cents, US$0.50 floor.
   const amountCents = cfg.paymentProvider === "newebpay" ? payAdvice(q.capMicros, "newebpay", cfg.usdTwdRate, cfg.rates).amount : checkoutCentsForQuote(q);
   const checkout = await startCheckout(c.env, {
     owner,

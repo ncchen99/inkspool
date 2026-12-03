@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home-zh.webp" alt="Inkspool home page in Traditional Chinese: one quiet line, one upload pill, and a staggered wall of sections from four real records drifting upward" width="900">
+  <img src="docs/screenshots/home-zh.webp" alt="Inkspool home page in Traditional Chinese: one quiet line, one upload pill, and four real records drifting upward as whole documents" width="900">
 </p>
 
 Drop in a one-to-four-hour recording, with slides and photos if you have them. There is nothing to configure: genre, language, depth, diagrams and the speech-recognition glossary are inferred, and one optional line takes anything you want to point out.
@@ -58,7 +58,7 @@ is deleted right after transcription.
 | **Showcase**: a podcast with one static frame for the whole episode | **Showcase**: a two-person radio-studio interview |
 
 The four showcase records are real Inkspool output from public talks, served as static, sandboxed pages
-at `/showcase/<slug>/` (no API cost per visit) and shown on the home page as a slowly drifting wall of their sections.
+at `/showcase/<slug>/` (no API cost per visit) and shown on the home page as whole documents drifting in columns.
 
 <p align="center"><img src="docs/screenshots/mobile-home-zh.webp" width="280" alt="Home page on a 375 px phone"></p>
 
@@ -114,7 +114,7 @@ to Claude writing and designing on its own.
   whole document (exact micro-billing), version history, and republishing to the same short link.
 - **Library**: folders, CJK full-text search (FTS5 trigram), export everything as a ZIP.
 - **Payments in TWD**: NewebPay（藍新金流）MPG 2.0 with cards, Apple Pay, Google Pay and Samsung Pay.
-  Wallet top-ups of NT$100 / 300 / 500, one-off payments from NT$30. AES-256-CBC and TradeSha are
+  Wallet top-ups of NT$100 / 300 / 500, one-off payments with no minimum. AES-256-CBC and TradeSha are
   implemented with Web Crypto and tested byte-for-byte against OpenSSL. Stripe stays available behind
   `PAYMENT_PROVIDER=stripe`.
 - **Sign-in**: email code or magic link from major providers and school or government addresses.

@@ -13,7 +13,7 @@ function hidden(html: string): Record<string, string> {
 async function startJob(b: Browser) {
   const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "藍新測試" } } });
   await uploadFile(b, job.id, "audio", "a.wav", wavBytes(2));
-  const q = await b.json<{ quote: { pay: { provider: string; currency: string; amount: number; floor: number } } }>(`/api/jobs/${job.id}/quote`);
+  const q = await b.json<{ quote: { capMicros: number; pay: { provider: string; currency: string; amount: number; floor: number } } }>(`/api/jobs/${job.id}/quote`);
   const start = await b.json<{ status: string; checkoutUrl: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "checkout" } });
   return { jobId: job.id, quote: q.body.quote, start: start.body };
 }
@@ -34,12 +34,12 @@ async function throughGateway(b: Browser, checkoutUrl: string): Promise<{ paymen
 }
 
 describe("NewebPay MPG 2.0", () => {
-  it("guest pays a job in TWD (NT$30 minimum); the overpayment becomes credit that moves into the wallet on sign-in", async () => {
+  it("guest pays a job in TWD (no minimum); the overpayment becomes credit that moves into the wallet on sign-in", async () => {
     const b = new Browser();
     await b.me();
     const { jobId, quote, start } = await startJob(b);
-    expect(quote.pay).toMatchObject({ provider: "newebpay", currency: "twd", floor: 30 });
-    expect(quote.pay.amount).toBeGreaterThanOrEqual(30);
+    expect(quote.pay).toMatchObject({ provider: "newebpay", currency: "twd", floor: 1 });
+    expect(quote.pay.amount).toBe(Math.ceil(Math.round((quote.capMicros / 1e6) * 32 * 100) / 100)); // the cap itself, nothing added
     expect(start.status).toBe("awaiting_payment");
     expect(new URL(start.checkoutUrl).pathname).toMatch(/^\/api\/billing\/newebpay\/checkout\/pay_[a-z2-9]{20}$/);
 
@@ -140,7 +140,7 @@ describe("NewebPay MPG 2.0", () => {
     expect(j!.status).toBe("draft");
   });
 
-  it("unlocks a generate-then-pay preview through NewebPay; the NT$30 minimum's excess becomes credit", async () => {
+  it("unlocks a generate-then-pay preview through NewebPay at its exact cost; the whole-dollar rounding becomes credit", async () => {
     const b = new Browser("203.0.113.77");
     await b.me();
     const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "藍新解鎖" } } });
@@ -150,7 +150,7 @@ describe("NewebPay MPG 2.0", () => {
     const id = done.recordId!;
     const info = await b.json<{ unlock: { totalMicros: number; pay: { currency: string; amount: number } } }>(`/api/records/${id}`);
     expect(info.body.unlock.pay.currency).toBe("twd");
-    expect(info.body.unlock.pay.amount).toBeGreaterThanOrEqual(30);
+    expect(info.body.unlock.pay.amount).toBe(Math.max(1, Math.ceil(Math.round((info.body.unlock.totalMicros / 1e6) * 32 * 100) / 100)));
     const u = await b.json<{ checkoutUrl: string }>(`/api/records/${id}/unlock`, { json: { payment: "checkout" } });
     const { paymentId } = await throughGateway(b, u.body.checkoutUrl);
     await b.fetch(`/dev/newebpay/${paymentId}/pay`, { method: "POST" });

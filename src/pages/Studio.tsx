@@ -299,9 +299,9 @@ export function Studio() {
       </AnimatePresence>
       {!working ? (
         <section className="home" aria-labelledby="studio-title">
-          <m.h1 id="studio-title" className="home-line" {...enter}>
-            {t("home.line")}
-          </m.h1>
+          <h1 id="studio-title" className="sr-only">
+            Inkspool {t("meta.brandZh")}
+          </h1>
           <m.div className="home-drop" {...enter} transition={{ ...(enter.transition ?? {}), delay: reduced ? 0 : 0.12 }}>
             <button type="button" className="drop-pill" onClick={() => inputRef.current?.click()} data-testid="drop-pill">
               <IconUpload size={18} aria-hidden="true" />

@@ -143,7 +143,7 @@ itemised bill.
 
 ## 9. Components (inventory)
 Button (primary vermilion / secondary ink outline / quiet text / danger), Field (label above, hint
-below, error in `--danger` with icon), Segmented control, Craft choice (樸素／精緻), Wall card (record section), Drop pill + full-page drop veil, Note line,
+below, error in `--danger` with icon), Segmented control, Craft choice (樸素／精緻), Wall document (full record strip), Drop pill + full-page drop veil, Note line,
 Drop zone, File row (name, type chip, size mono, progress rule, remove), Cost ledger (two-column,
 mono numbers, totals rule), Stage track (5 stages with Moku), Drawer (discrepancy report), Toast
 (bottom-left, auto-dismiss 5 s, `role=status`), Folder tree (HackMD-style sidebar), Record row,
@@ -163,11 +163,12 @@ The printshop gains depth. One language on every page, defined in `src/styles/sp
 - **Space, not chrome.** Objects that are genuinely objects (a record, a cost card, the creation pill)
   float on `--depth-1` / `--depth-2` paper shadows; everything else is hairlines and air. No cards
   inside cards, no option walls.
-- **The wall is the hero.** The home page is one quiet line, one pill 「放進錄音或簡報，開始整理」, and a
-  staggered wall of real record sections (covers, diagrams, quotes, photos, a TL;DR): three columns
-  from 900px, two below, each starting at its own offset and drifting upward at its own calm speed
-  behind top and bottom fade masks. Hover, focus or touch eases a column to a stop; every card opens
-  its record. Reduced motion: one static staggered copy. Dropping a file anywhere opens the Studio.
+- **The wall is the hero.** The home page is one pill 「放進錄音或簡報，開始整理」 and the four showcase
+  records as whole, unbroken documents drifting upward behind top and bottom fade masks. Each record sits
+  in exactly one column, so nothing is ever on screen twice: three columns from 900px (Naval · 小Lin說 +
+  愛瑞克 · 楊士毅), two below (Naval + 愛瑞克 · 小Lin說 + 楊士毅), each loop 98–110 s from its own offset.
+  Hover, focus or touch eases a column to a stop; a click anywhere on a document opens it. Reduced
+  motion: the same columns, still. Pricing, how it works and the FAQ sit below in one 680px column.
 - **Lines are the last resort.** No hairline under the header, above the footer, around the cost column
   or between disclosures on the home page and in the Studio. Choices are surface tone plus a vermilion
   dot or radio; only the note line keeps its underline, because it is a field.
@@ -182,6 +183,6 @@ The printshop gains depth. One language on every page, defined in `src/styles/sp
   inferred.
 - **Showcase records** live at `/showcase/<slug>/` as static, sandboxed files with a floating pill
   (← 墨軸 · 原始影片 · 做一份自己的 →). Each keeps its own art direction; the wall's cards are
-  crops of their real sections (`scripts/showcase-slices.mjs`).
+  full-length strips of the records themselves (`scripts/showcase-strips.mjs`).
 - **Legal pages and footer** keep the Phase 16 calm two-column footer and the three NewebPay
   disclosures (TWD pricing, support contact and hours, refund policy) in plain sight.

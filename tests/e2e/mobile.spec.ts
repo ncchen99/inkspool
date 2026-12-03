@@ -3,7 +3,8 @@ import { createRecord, noHorizontalOverflow } from "./helpers";
 
 test("375 px: every screen fits without horizontal scrolling", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".wall-col:visible")).toHaveCount(page.viewportSize()!.width < 900 ? 2 : 3);
+  const cols = await page.locator(".wall-col").evaluateAll((els) => els.map((c) => [...new Set([...c.querySelectorAll<HTMLElement>(".wall-doc")].map((d) => d.dataset.slug))]));
+  expect(cols).toEqual(page.viewportSize()!.width < 900 ? [["naval", "inner-wealth"], ["ai-capital", "threshold-happiness"]] : [["naval"], ["ai-capital", "inner-wealth"], ["threshold-happiness"]]);
   await noHorizontalOverflow(page);
   for (const slug of ["naval", "threshold-happiness", "inner-wealth", "ai-capital"]) {
     await page.goto(`/showcase/${slug}/`);

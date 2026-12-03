@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 19 complete
-- **Overall Status**: Phase 1–19 complete; live at https://inkspool.app
+- **Current Phase**: Phase 20 complete
+- **Overall Status**: Phase 1–20 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -113,6 +113,12 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 20 deliverables
+- Home: slogan removed (the h1 stays for screen readers); the upload pill leads, then the wall
+- NewebPay has no minimum: one-off payments are the cap rounded up to whole TWD from NT$1 (NewebPay charges a flat 2.8 %, no fixed fee); `/pricing`, FAQ and the homepage line say 「新台幣計價，用多少付多少」 / 沒有最低消費; Stripe keeps its US$0.50 floor
+- 怎麼運作 / 常見問題 in one centred 680px column, triggers and content left-aligned
+- Wall: the four records as whole, unbroken document strips (`scripts/showcase-strips.mjs`, 50 WebP tiles, 2.9 MB total, loaded as they drift close); each record in exactly one column (desktop Naval · 小Lin說+愛瑞克 · 楊士毅, mobile Naval+愛瑞克 · 小Lin說+楊士毅); 98–110 s loops, eased pause on hover / focus, still under reduced motion
 
 ## Phase 19 deliverables — `docs/PHASE19_NEWEBPAY_LIVE_AND_VERTICAL_WALL_SPEC.md`
 - §1 NewebPay live methods: card, Apple Pay, Google Pay, Samsung Pay (`SAMSUNGPAY=1`); Taiwan Pay, LINE Pay and ATM off; flags in `wrangler.jsonc`, badges 「信用卡 · Apple Pay · Google Pay · Samsung Pay」; `scripts/deploy.sh` now defaults to the production gateway
@@ -268,6 +274,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 20 — no minimum charge, whole-document wall, calmer home.
 - `2026-12-03`: Phase 19 — live NewebPay methods, vertical showcase wall, borderless pass.
 - `2026-12-02 08:00`: Phase 18 complete — 15-minute Gemini STT windows, grounded name check, Claude via Amazon Bedrock.
 - `2026-12-02 06:00`: Phase 17 complete — Design Director records, 3D gallery home, four showcases, mind-reading Studio.

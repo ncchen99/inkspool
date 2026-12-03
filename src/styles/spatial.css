@@ -22,7 +22,7 @@
   }
 }
 
-/* ───────────── home: one line, one pill, the living wall ───────────── */
+/* ───────────── home: one pill, the living wall ───────────── */
 .home {
   display: grid;
   justify-items: center;
@@ -30,24 +30,22 @@
   padding: clamp(var(--s-5), 5vh, var(--s-8)) 0 var(--s-6);
   text-align: center;
 }
-.home-line {
-  font: 500 clamp(1.05rem, 0.95rem + 0.5vw, 1.3rem) / 1.5 var(--font-display);
-  letter-spacing: 0.02em;
-  color: var(--ink-muted);
-  max-width: 28em;
-}
-/* staggered columns drifting upward; the list is doubled, so -50% loops without a seam */
+/* whole documents drifting upward; every column is doubled, so -50% loops without a seam */
 .wall {
   --wall-gap: clamp(10px, 1.6vw, 22px);
   --wall-shadow: 0 1px 2px rgb(23 22 20 / 0.05), 0 10px 28px -18px rgb(23 22 20 / 0.3);
   width: 100%;
-  height: clamp(460px, calc(100svh - 330px), 820px);
+  height: clamp(400px, calc(100svh - 270px), 760px);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--wall-gap);
   overflow: clip;
   -webkit-mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
   mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+}
+.wall.is-wide {
+  height: clamp(460px, calc(100svh - 270px), 860px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .wall-col {
   position: relative;
@@ -56,24 +54,24 @@
 .wall-track {
   position: relative;
   display: grid;
-  animation: wall-up 84s linear infinite;
+  animation: wall-up 110s linear infinite;
   will-change: transform;
 }
-/* a negative delay is the starting offset: 0%, 35% and 68% of each column's own loop */
+/* a negative delay is the starting offset within each column's own loop */
 .wall-track-1 {
-  animation-duration: 104s;
-  animation-delay: -36.4s;
+  animation-duration: 106s;
+  animation-delay: -15s;
 }
 .wall-track-2 {
-  animation-duration: 92s;
-  animation-delay: -62.5s;
+  animation-duration: 98s;
+  animation-delay: -34s;
 }
 @keyframes wall-up {
   to {
     transform: translate3d(0, -50%, 0);
   }
 }
-.wall-card {
+.wall-doc {
   display: block;
   margin-bottom: var(--wall-gap);
   border-radius: 10px;
@@ -81,53 +79,29 @@
   box-shadow: var(--wall-shadow);
   -webkit-tap-highlight-color: transparent;
 }
-.wall-card img {
+.wall-doc img {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform var(--dur-3) var(--ease-out);
+  height: auto;
 }
-@media (hover: hover) {
-  .wall-card:hover img {
-    transform: scale(1.025);
-  }
+/* half a pixel of overlap hides rounding between consecutive tiles */
+.wall-doc img + img {
+  margin-top: -0.5px;
 }
-.wall-card:focus-visible {
+.wall-doc:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-@media (max-width: 899px) {
-  .wall {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    height: clamp(400px, calc(100svh - 300px), 720px);
-  }
-  .wall-col:nth-child(3) {
-    display: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .wall {
-    height: auto;
-    overflow: visible;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
   .wall-track {
     animation: none;
     will-change: auto;
   }
-  .wall-card.is-copy {
-    display: none;
+  .wall-track-1 {
+    margin-top: -260px;
   }
-  .wall-col:nth-child(2) {
-    margin-top: 72px;
-  }
-  .wall-col:nth-child(3) {
-    margin-top: 28px;
-  }
-  .wall-card:hover img {
-    transform: none;
+  .wall-track-2 {
+    margin-top: -520px;
   }
 }
 .home-drop {
@@ -400,23 +374,38 @@
   background: var(--surface);
 }
 .home + .how {
-  margin-top: var(--s-6);
-  justify-items: center;
+  width: 100%;
+  max-width: 680px;
+  margin: var(--s-6) auto 0;
+}
+.home + .how .pricing-strip {
+  justify-self: center;
 }
 .home + .how .how-details > summary {
-  justify-content: center;
-  padding: var(--s-2) 0;
+  padding: var(--s-3) 0;
   color: var(--ink-muted);
 }
 .home + .how .how-details > summary h2 {
-  font: 500 0.95rem var(--font-sans);
+  font: 500 1rem var(--font-sans);
 }
 .home + .how .how-details[open] > summary {
   color: var(--ink);
 }
-.home + .how .how-details > :not(summary) {
-  max-width: 900px;
-  padding-top: var(--s-3);
+.home + .how .how-list {
+  grid-template-columns: 1fr;
+  gap: var(--s-4);
+}
+.home + .how .how-list li {
+  grid-template-columns: 26px minmax(0, 1fr);
+}
+.home + .how .how-list li::before {
+  grid-row: span 2;
+  font-size: var(--step-1);
+  line-height: 1.3;
+}
+.home + .how .how-list,
+.home + .how .faq-list {
+  padding: var(--s-2) 0 var(--s-5) 26px;
 }
 .studio-work .file-list {
   background: none;

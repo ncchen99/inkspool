@@ -21,7 +21,6 @@ type Locale = "zh-TW" | "en";
 
 export const SUPPORT_EMAIL = "support@inkspool.app";
 export const BILLING_EMAIL = "billing@inkspool.app";
-export const MIN_CHARGE_TWD = 30;
 export const TOPUP_PACKS_TWD = [100, 300, 500] as const;
 // 1-hour examples below = quote-engine estimates (2026-12-02; Phase 17 routing: clean ≈ NT$71, crafted ≈ NT$85 incl. Phase 18's 15-minute Gemini STT windows and the grounded name check)
 
@@ -29,11 +28,11 @@ const PRICING: Record<Locale, LegalDoc> = {
   "zh-TW": {
     title: "收費標準（新台幣）",
     lede: "用多少付多少。每次開始前先列出預估和上限，收費不會超過上限。",
-    updated: "2026 年 12 月 2 日更新",
+    updated: "2026 年 12 月 3 日更新",
     sections: [
       {
         heading: "單次付款",
-        body: [`每次最低 NT$${MIN_CHARGE_TWD}。完成後依實際用量結算，沒用到的部分轉入錢包。工作失敗不收費，已付金額全數退回或轉入錢包。`],
+        body: ["沒有最低消費。開始時先付上限金額，完成後依實際用量結算，沒用到的部分轉入錢包。工作失敗不收費，已付金額全數退回或轉入錢包。"],
       },
       {
         heading: "一小時錄音的參考價",
@@ -41,7 +40,7 @@ const PRICING: Record<Locale, LegalDoc> = {
         table: {
           head: ["版型", "約略金額"],
           rows: [
-            ["完整逐字稿", "約 NT$15（單次付款以 NT$30 計，差額轉入錢包）"],
+            ["完整逐字稿", "約 NT$15"],
             ["圖文紀錄・樸素", "約 NT$60–75"],
             ["圖文紀錄・精緻", "約 NT$75–90"],
           ],
@@ -49,7 +48,7 @@ const PRICING: Record<Locale, LegalDoc> = {
       },
       {
         heading: "錢包儲值",
-        body: [`- ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join("、")} 三種方案`, "- 餘額沒有使用期限", "- 不會自動續扣或自動儲值", "用錢包付款沒有最低金額，只扣實際用量。"],
+        body: [`- ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join("、")} 三種方案`, "- 餘額沒有使用期限", "- 不會自動續扣或自動儲值", "用錢包付款只扣實際用量。"],
       },
       { heading: "付款方式", body: ["透過藍新金流（NewebPay）付款，可用方式以結帳頁為準。墨軸不經手、不保存卡號。"] },
     ],
@@ -57,11 +56,11 @@ const PRICING: Record<Locale, LegalDoc> = {
   en: {
     title: "Pricing (New Taiwan dollars)",
     lede: "Pay for what you use. Each run shows an estimate and a cap first; you are never charged above the cap.",
-    updated: "Updated 2 December 2026",
+    updated: "Updated 3 December 2026",
     sections: [
       {
         heading: "One-off payment",
-        body: [`NT$${MIN_CHARGE_TWD} minimum. After the run we settle the actual usage and add the rest to your wallet. Failed jobs are free: the full amount is refunded or credited to your wallet.`],
+        body: ["No minimum. You pay the cap up front; after the run we settle the actual usage and add the rest to your wallet. Failed jobs are free: the full amount is refunded or credited to your wallet."],
       },
       {
         heading: "Typical price for a one-hour recording",
@@ -69,7 +68,7 @@ const PRICING: Record<Locale, LegalDoc> = {
         table: {
           head: ["Edition", "Approximate price"],
           rows: [
-            ["Full transcript", "about NT$15 (a one-off payment is NT$30; the difference goes to your wallet)"],
+            ["Full transcript", "about NT$15"],
             ["Illustrated record, clean", "about NT$60–75"],
             ["Illustrated record, crafted", "about NT$75–90"],
           ],
@@ -77,7 +76,7 @@ const PRICING: Record<Locale, LegalDoc> = {
       },
       {
         heading: "Wallet top-ups",
-        body: [`- Packs of ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join(" / ")}`, "- The balance never expires", "- No automatic renewal or automatic top-up", "Wallet payments have no minimum; only actual usage is deducted."],
+        body: [`- Packs of ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join(" / ")}`, "- The balance never expires", "- No automatic renewal or automatic top-up", "Wallet payments deduct only the actual usage."],
       },
       { heading: "Payment methods", body: ["Processed by NewebPay (藍新金流); available methods are shown at checkout. Inkspool never handles or stores card numbers."] },
     ],

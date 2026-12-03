@@ -93,7 +93,7 @@ records.get("/api/records/:id", async (c) => {
   });
 });
 
-/** What unlocking costs: the exact final cost, in the provider's currency (NewebPay: whole TWD, NT$30 minimum). */
+/** What unlocking costs: the exact final cost, in the provider's currency (NewebPay: whole TWD, rounded up). */
 function unlockInfo(env: Env, totalMicros: number) {
   const cfg = config(env);
   return { totalMicros, pay: payAdvice(totalMicros, cfg.paymentProvider, cfg.usdTwdRate, cfg.rates) };

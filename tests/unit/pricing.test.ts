@@ -1,3 +1,4 @@
+import { payAdvice } from "../../shared/pricing";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_RATES,
@@ -85,6 +86,15 @@ describe("quote", () => {
   });
   it("transcript mode is cheap", () => {
     expect(quote({ ...base, mode: "transcript" }).capMicros).toBeLessThan(quote(base).capMicros);
+  });
+});
+
+describe("NewebPay has no minimum charge (Phase 20)", () => {
+  it("charges the cap rounded up to whole dollars, from NT$1", () => {
+    expect(payAdvice(1, "newebpay", 32)).toMatchObject({ currency: "twd", amount: 1, floor: 1, belowFloor: false });
+    expect(payAdvice(62_500, "newebpay", 32)).toMatchObject({ amount: 2 }); // exactly NT$2
+    expect(payAdvice(470_000, "newebpay", 32)).toMatchObject({ amount: 16, belowFloor: false }); // NT$15.04
+    expect(payAdvice(100_000, "stripe", 32)).toMatchObject({ amount: 50, belowFloor: true }); // Stripe keeps its floor
   });
 });
 

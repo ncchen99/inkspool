@@ -1,41 +1,59 @@
-import { useCallback, useEffect, useRef } from "react";
-import { SHOWCASES, showcaseHref, type Showcase } from "../content/showcase";
-import SLICES from "../content/showcaseSlices.json";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { SHOWCASES, showcaseHref } from "../content/showcase";
+import STRIPS from "../content/showcaseStrips.json";
 import { useI18n } from "../lib/i18n";
 
 /**
- * Phase 19 §2: the homepage centrepiece — a wall of columns drifting upward, each starting at a
- * different height and moving at its own calm speed, filled with real sections of the four showcase
- * records (covers, TL;DRs, diagrams, quotes, photos). Every card opens its full record. CSS drives the
- * loop (the list is rendered twice, so -50% is seamless); hover, focus or touch eases it to a stop.
- * Reduced motion: one static copy in a staggered grid. Three columns from 900px, two below.
+ * Phase 20 §4: the homepage centrepiece — the four showcase records as whole, unbroken documents drifting
+ * upward in staggered columns. Each record lives in exactly one column, so nothing on screen is ever
+ * shown twice. CSS drives the loop (every column is rendered twice, so -50% is seamless); hover, focus
+ * or touch eases a column to a stop, and a click anywhere on a document opens its record. Reduced
+ * motion: the same columns, still.
  */
-interface WallCard {
-  s: Showcase;
-  name: string;
-  w: number;
-  h: number;
+type Slug = keyof typeof STRIPS;
+const WIDE: Slug[][] = [["naval"], ["ai-capital", "inner-wealth"], ["threshold-happiness"]];
+const NARROW: Slug[][] = [
+  ["naval", "inner-wealth"],
+  ["ai-capital", "threshold-happiness"],
+];
+
+const wideQuery = () => window.matchMedia("(min-width: 900px)");
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const q = wideQuery();
+      q.addEventListener("change", cb);
+      return () => q.removeEventListener("change", cb);
+    },
+    () => wideQuery().matches,
+  );
 }
 
-const COLUMN_COUNT = 3;
+/** how far ahead of the visible window (px) tiles are requested, so a drifting column never shows a blank */
+const AHEAD = 1400;
 
-/** Deal slices round-robin by record, so neighbours differ and every column mixes all four. */
-const COLUMNS: WallCard[][] = (() => {
-  const cols: WallCard[][] = Array.from({ length: COLUMN_COUNT }, () => []);
-  const depth = Math.max(...SHOWCASES.map((s) => SLICES[s.slug as keyof typeof SLICES].length));
-  let n = 0;
-  for (let i = 0; i < depth; i++)
-    for (const s of SHOWCASES) {
-      const slice = SLICES[s.slug as keyof typeof SLICES][i];
-      if (slice) cols[n++ % COLUMN_COUNT]!.push({ s, ...slice });
-    }
-  return cols;
-})();
-
-function Column({ cards, index }: { cards: WallCard[]; index: number }) {
+function Column({ slugs, index }: { slugs: Slug[]; index: number }) {
   const { t, locale } = useI18n();
   const track = useRef<HTMLDivElement>(null);
   const raf = useRef(0);
+
+  // native lazy loading can't look past the wall's clipped edge, so load what is about to drift in
+  useEffect(() => {
+    const tr = track.current;
+    if (!tr) return;
+    const load = () => {
+      const wall = tr.closest(".wall")!.getBoundingClientRect();
+      for (const img of tr.querySelectorAll<HTMLImageElement>("img[data-src]")) {
+        const r = img.getBoundingClientRect();
+        if (r.top > wall.bottom + AHEAD || r.bottom < wall.top - 200) continue;
+        img.src = img.dataset.src!;
+        delete img.dataset.src;
+      }
+    };
+    load();
+    const id = setInterval(load, 1500);
+    return () => clearInterval(id);
+  }, []);
 
   /** ease the loop's playback rate instead of freezing it mid-frame */
   const glide = useCallback((to: 0 | 1) => {
@@ -53,15 +71,18 @@ function Column({ cards, index }: { cards: WallCard[]; index: number }) {
   }, []);
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
-  /** keyboard focus: bring the card into the visible part of the wall */
+  /** keyboard focus: stop at once and show the start of the document just below the top fade */
   const reveal = (el: HTMLElement) => {
     const tr = track.current;
     const a = tr?.getAnimations?.()[0];
     const dur = Number(a?.effect?.getComputedTiming().duration ?? 0);
     if (!tr || !a || !dur) return;
+    cancelAnimationFrame(raf.current);
+    a.updatePlaybackRate(0);
     const half = tr.scrollHeight / 2;
-    const centre = ((tr.closest<HTMLElement>(".wall")?.clientHeight ?? 0) - el.offsetHeight) / 2;
-    a.currentTime = (Math.min(half, Math.max(0, el.offsetTop - centre)) / half) * dur;
+    const clear = (tr.closest<HTMLElement>(".wall")?.clientHeight ?? 0) * 0.14;
+    // the column is doubled, so wrap into [0, half): the first document is shown via its second copy
+    a.currentTime = ((((el.offsetTop - clear) % half) + half) % half / half) * dur;
   };
 
   return (
@@ -71,27 +92,33 @@ function Column({ cards, index }: { cards: WallCard[]; index: number }) {
         className={`wall-track wall-track-${index}`}
         onFocus={(e) => {
           if (!e.target.matches(":focus-visible")) return;
-          glide(0);
           reveal(e.target);
         }}
         onBlur={() => glide(1)}
       >
         {[0, 1].map((copy) =>
-          cards.map((c, i) => (
-            <a
-              key={`${copy}-${c.s.slug}-${c.name}`}
-              href={showcaseHref(c.s.slug)}
-              className={`wall-card${copy ? " is-copy" : ""}`}
-              style={{ background: c.s.paper, aspectRatio: `${c.w} / ${c.h}` }}
-              aria-hidden={copy ? true : undefined}
-              tabIndex={copy ? -1 : undefined}
-              aria-label={copy ? undefined : t("gallery.open", { title: `${c.s.title[locale]} · ${t(`gallery.slice.${c.name.replace(/\d+$/, "")}`)}` })}
-              data-testid={copy ? undefined : "wall-card"}
-              draggable={false}
-            >
-              <img src={`/showcase/${c.s.slug}/${c.name}.webp`} alt="" width={c.w} height={c.h} loading={i < 3 ? "eager" : "lazy"} decoding="async" draggable={false} />
-            </a>
-          )),
+          slugs.map((slug) => {
+            const s = SHOWCASES.find((x) => x.slug === slug)!;
+            const { w, tiles } = STRIPS[slug];
+            return (
+              <a
+                key={`${copy}-${slug}`}
+                href={showcaseHref(slug)}
+                className="wall-doc"
+                style={{ background: s.paper }}
+                aria-hidden={copy ? true : undefined}
+                tabIndex={copy ? -1 : undefined}
+                aria-label={copy ? undefined : t("gallery.open", { title: s.title[locale] })}
+                data-slug={slug}
+                data-testid={copy ? undefined : "wall-doc"}
+                draggable={false}
+              >
+                {tiles.map((h, i) => (
+                  <img key={i} data-src={`/showcase/${slug}/strip-${String(i).padStart(2, "0")}.webp`} alt="" width={w} height={h} style={{ aspectRatio: `${w} / ${h}` }} decoding="async" draggable={false} />
+                ))}
+              </a>
+            );
+          }),
         )}
       </div>
     </div>
@@ -100,10 +127,11 @@ function Column({ cards, index }: { cards: WallCard[]; index: number }) {
 
 export function Gallery() {
   const { t } = useI18n();
+  const wide = useWide();
   return (
-    <section className="wall" aria-label={t("gallery.aria")} data-testid="wall">
-      {COLUMNS.map((cards, i) => (
-        <Column key={i} cards={cards} index={i} />
+    <section className={`wall${wide ? " is-wide" : ""}`} aria-label={t("gallery.aria")} data-testid="wall">
+      {(wide ? WIDE : NARROW).map((slugs, i) => (
+        <Column key={slugs.join()} slugs={slugs} index={i} />
       ))}
     </section>
   );

@@ -1,48 +1,48 @@
 import { expect, test } from "@playwright/test";
 import { choosePayNow, createRecord, wavFile } from "./helpers";
 
-test("home: staggered wall of real record sections drifts, pauses on hover, and any card opens /showcase/<slug>/", async ({ page }) => {
+test("home: four whole documents drift in columns, never the same record twice on screen; any document opens its record", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("錄音進來，紀錄出去");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inkspool 墨軸");
   await expect(page.getByTestId("drop-pill")).toBeVisible();
-  const cards = page.getByTestId("wall-card");
-  await expect(cards).toHaveCount(20);
-  const hrefs = await cards.evaluateAll((els) => els.map((e) => e.getAttribute("href")));
-  expect([...new Set(hrefs)].sort()).toEqual(["/showcase/ai-capital/", "/showcase/inner-wealth/", "/showcase/naval/", "/showcase/threshold-happiness/"]);
-  await expect(page.locator(".wall-col:visible")).toHaveCount(3);
+  const cols = await page.locator(".wall-col").evaluateAll((els) => els.map((c) => [...new Set([...c.querySelectorAll<HTMLElement>(".wall-doc")].map((d) => d.dataset.slug))]));
+  expect(cols).toEqual([["naval"], ["ai-capital", "inner-wealth"], ["threshold-happiness"]]);
+  await expect(page.getByTestId("wall-doc")).toHaveCount(4);
+  // the visible tiles of the first screen are loaded, the rest wait until they drift close
+  await expect.poll(() => page.locator(".wall-doc img[src]").count()).toBeGreaterThan(3);
+  expect(await page.locator(".wall-doc img:not([src])").count()).toBeGreaterThan(10);
 
   const rate = () => page.locator(".wall-track-1").evaluate((e) => e.getAnimations()[0]!.playbackRate);
   expect(await rate()).toBe(1);
-  // a click on whatever card is under the pointer in the middle of the wall (copies included)
   await page.locator(".wall-col").nth(1).hover();
   await expect.poll(rate).toBe(0);
   await page.locator(".wall-col").nth(1).click();
-  await page.waitForURL(/\/showcase\/[a-z-]+\/$/);
+  await page.waitForURL(/\/showcase\/(ai-capital|inner-wealth)\/$/);
   await expect(page.locator("article.ink-record h1")).toBeVisible();
   await expect(page.locator(".ink-showcase-bar")).toContainText("做一份自己的");
 });
 
-test("home wall: keyboard focus brings an off-screen card into view; each loop is taller than the wall", async ({ page }) => {
+test("home wall: keyboard focus shows the start of a document; each loop is taller than the wall", async ({ page }) => {
   await page.goto("/");
-  const loops = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".wall-track")].map((t) => t.scrollHeight / 2 - t.closest(".wall")!.clientHeight));
-  for (const spare of loops) expect(spare).toBeGreaterThan(0);
+  const spare = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".wall-track")].map((t) => t.scrollHeight / 2 - t.closest(".wall")!.clientHeight));
+  for (const px of spare) expect(px).toBeGreaterThan(0);
   await page.getByTestId("drop-pill").focus();
-  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   await page.waitForTimeout(500);
-  const [card, wall] = await page.evaluate(() => [document.activeElement!, document.querySelector(".wall")!].map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
-  expect(await page.evaluate(() => document.activeElement!.className)).toContain("wall-card");
-  const mid = card!.top + card!.height / 2;
-  expect(mid).toBeGreaterThan(wall!.top);
-  expect(mid).toBeLessThan(wall!.bottom);
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.slug)).toBe("naval");
+  const [doc, wall] = await page.evaluate(() => [document.activeElement!, document.querySelector(".wall")!].map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  // the focused document's own top edge sits just below the fade, wherever the loop was
+  const tops = await page.locator(".wall-doc[data-slug=naval]").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+  expect(tops.some((t) => t > wall!.top + wall!.height * 0.1 && t < wall!.top + wall!.height * 0.25)).toBe(true);
+  expect(doc!.height).toBeGreaterThan(wall!.height);
 });
 
-test("home with prefers-reduced-motion: a static wall, one copy of each card", async ({ page }) => {
+test("home with prefers-reduced-motion: the same documents, still, and still clickable", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await expect(page.locator(".wall-card:visible")).toHaveCount(20);
   expect(await page.locator(".wall-track-0").evaluate((e) => e.getAnimations().length)).toBe(0);
-  await page.getByTestId("wall-card").first().click();
-  await page.waitForURL(/\/showcase\/[a-z-]+\/$/);
+  await page.getByTestId("wall-doc").first().click();
+  await page.waitForURL(/\/showcase\/naval\/$/);
 });
 
 test("guest: upload → mode → mock pipeline → preview → download HTML → share link", async ({ page, context }) => {

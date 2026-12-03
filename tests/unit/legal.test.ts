@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BILLING_EMAIL, LEGAL, MIN_CHARGE_TWD, SUPPORT_EMAIL, TOPUP_PACKS_TWD } from "../../src/content/legal";
+import { BILLING_EMAIL, LEGAL, SUPPORT_EMAIL, TOPUP_PACKS_TWD } from "../../src/content/legal";
 import { quote } from "../../shared/pricing";
 
 const docs = Object.entries(LEGAL).flatMap(([kind, byLocale]) => Object.entries(byLocale).map(([loc, d]) => ({ id: `${kind}/${loc}`, d })));
@@ -10,13 +10,13 @@ describe("public pricing, refund and privacy pages (NewebPay store review)", () 
     for (const { id, d } of docs) for (const h of [d.title, ...d.sections.map((s) => s.heading)]) expect(h, `${id}: ${h}`).not.toMatch(/[。.]\s*$/);
   });
 
-  it("pricing discloses the NT$30 minimum, the three wallet packs, no expiry and no auto-renewal", () => {
+  it("pricing says there is no minimum (Phase 20), and discloses the three wallet packs, no expiry and no auto-renewal", () => {
     const zh = JSON.stringify(LEGAL.pricing["zh-TW"]);
     const en = JSON.stringify(LEGAL.pricing.en);
-    expect(MIN_CHARGE_TWD).toBe(30);
     expect(TOPUP_PACKS_TWD).toEqual([100, 300, 500]);
-    for (const s of ["NT$30", "NT$100", "NT$300", "NT$500", "沒有使用期限", "不會自動續扣"]) expect(zh).toContain(s);
-    for (const s of ["NT$30", "NT$100", "never expires", "No automatic renewal"]) expect(en).toContain(s);
+    for (const s of ["沒有最低消費", "NT$100", "NT$300", "NT$500", "沒有使用期限", "不會自動續扣"]) expect(zh).toContain(s);
+    for (const s of ["No minimum", "NT$100", "never expires", "No automatic renewal"]) expect(en).toContain(s);
+    expect(zh + en).not.toMatch(/NT\$30(?!0)|每次最低/);
   });
 
   it("the published 1-hour examples match the quote engine (within the stated ranges)", () => {
