@@ -7,6 +7,7 @@ import type { EditorialOutput, GenerationInput, HtmlGenerator, IndexOutput } fro
 import type { BlueprintOutput } from "./types";
 import { GenerationError } from "./types";
 import type { DesignSystemOutput, DesignSystemTask, SectionOutput, SectionTask } from "./sections";
+import type { WindowNotes } from "./blueprintMap";
 
 const DECIDED = /定了|就這樣|交給你|沒問題|我同意|這個好|可以，我/;
 const OPEN = /待確認|還沒解決|不確定|要先問|再決定|下次/;
@@ -126,6 +127,57 @@ export class MockGenerator implements HtmlGenerator {
     const text = lines.join("\n");
     const inputTokens = Math.round(segs.reduce((a2, x) => a2 + x.text.length, 0) * 2.2) + 3_500;
     return { text, usage: [{ model: input.model, usage: { input_tokens: inputTokens, output_tokens: Math.round(text.length / 2) + 800, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }] };
+  }
+
+  async blueprintWindow(input: GenerationInput, w: { index: number; total: number; startMs: number; endMs: number }): Promise<BlueprintOutput> {
+    countMockCall(input, `blueprint-w${w.index}`);
+    const notes = input.context.notes;
+    const key = `${input.context.title}|${notes}|w${w.index}`;
+    if (hookIndex(notes, "window-fail-once").includes(w.index) && !failedOnce.has(key)) {
+      failedOnce.add(key);
+      throw new GenerationError(`mock blueprint window ${w.index} 503`, "api", true);
+    }
+    const names = input.speakerNames;
+    const segs = input.primary.segments;
+    const lines = ["## 講者"];
+    for (const sp of [...new Set(segs.map((x) => x.speaker))]) lines.push(`- 講者${sp ?? "?"}｜${speakerName(sp, names)}｜錨點：（測試模式）`);
+    lines.push("## 章節");
+    // one chapter per 10-minute bucket of the recording (absolute times, so overlapping windows agree)
+    const buckets = new Map<number, typeof segs>();
+    for (const x of segs) {
+      const b = Math.floor(x.startMs / 600_000);
+      if (!buckets.has(b)) buckets.set(b, []);
+      buckets.get(b)!.push(x);
+    }
+    for (const [b, xs] of [...buckets].sort((p, q) => p[0] - q[0])) {
+      lines.push(`### 第 ${b + 1} 段｜${formatTimestamp(Math.max(b * 600_000, xs[0]!.startMs))}–${formatTimestamp(xs[xs.length - 1]!.endMs)}`);
+      for (const x of xs.slice(0, 4)) lines.push(`- 要點：${x.text.slice(0, 60)}（${speakerName(x.speaker, names)}，${formatTimestamp(x.startMs)}）`);
+    }
+    lines.push("## 沒把握", ...input.report.items.filter((d) => d.severity === "high").slice(0, 2).map((d) => `- ${formatTimestamp(d.startMs)} 「${d.primary}」還是「${d.secondary}」？`));
+    const text = lines.join("\n");
+    return { text, usage: [{ model: input.model, usage: { input_tokens: 3_500 + Math.round(segs.reduce((a, x) => a + x.text.length, 0) * 2.2), output_tokens: Math.round(text.length / 2) + 800, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }] };
+  }
+
+  async blueprintReduce(input: GenerationInput, windows: WindowNotes[]): Promise<BlueprintOutput> {
+    countMockCall(input, "blueprint-reduce");
+    if (input.context.notes.includes("[mock:reduce-fail]")) throw new GenerationError("mock reduce failure", "api", false);
+    const speakers = new Map<string, string>();
+    for (const w of windows) for (const m of w.text.matchAll(/^- (講者\S+)｜([^｜]+)｜/gm)) speakers.set(m[1]!, m[2]!);
+    const text = [
+      "## 類型與語氣",
+      "meeting；務實；broadsheet",
+      "## 講者對照表",
+      ...[...speakers].map(([label, name]) => `- ${label}：全程｜${name}｜錨點：（測試模式）`),
+      "## 標籤對照",
+      "無",
+      "## 標題與一句話摘要",
+      mockMeta(input).title,
+      "## 三十秒版本",
+      `- 全場 ${windows.length} 段都整理了`,
+      "## 視覺計畫",
+      "- 圖表：發言時間比例長條圖，放第 2 段。",
+    ].join("\n");
+    return { text, usage: [{ model: input.model, usage: { input_tokens: 3_500 + windows.reduce((a, w) => a + w.text.length, 0), output_tokens: 1_200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }] };
   }
 
   async designSystem(input: GenerationInput, task: DesignSystemTask): Promise<DesignSystemOutput> {

@@ -1,7 +1,8 @@
 # Phase 24 RFC — Durable generation harness
 
-> Status: **approved — Option A** (PM review 2026-12-03). **24A and 24B implemented and live**
-> (2026-12-03); 24C–24D pending. Decisions are recorded in §6; what shipped is in §6.1 and §6.3.
+> Status: **approved — Option A** (PM review 2026-12-03). **24A, 24B and 24C implemented and live**
+> (2026-12-03); 24D (tuning from real usage) pending. Decisions are in §6; what shipped is in §6.1
+> (24A), §6.3 (24B) and §6.4 (24C).
 > Author: Claude (architect pass over `worker/lib/jobs/pipeline.ts`, `worker/workflow.ts`,
 > `worker/lib/generation/*`, `shared/pricing.ts`, and the production timeline of `job_ugdcerdsegaf2dfmkg23`).
 > Decision: PM approved **Option A** and the 24A → 24D rollout below (see §6).
@@ -522,4 +523,73 @@ default. It gives the same "pay for each section once" property as the 24A stage
     - section 3 broken twice, so it falls back;
     - 3 broken sections, so 2 repairs and the third falls back.
   - E2E: the section sub-line on the job page.
+
+### 6.4 What 24C shipped
+
+- **Threshold.** `planGeneration()` returns `"sectioned-blueprint"` when visible blueprint notes are
+  estimated above 40k tokens: 350 tok/min standard, 500 detailed, 280 brief (RFC §3.1). That is about
+  > 114 min standard or > 80 min detailed. It also needs the sectioned conditions of 24B, including
+  `HARNESS_SECTIONED !== "0"`.
+  - *Deviation from the 24C brief:* the brief said `blueprintTokens().outEstimate > 40k`. That
+    estimate includes thinking (600/min, every depth), so it would trip at about 62 min instead of the
+    intended 110/80. The visible-notes measure keeps the intended thresholds.
+  - The design side of such a record is always sectioned as well (24B).
+- **Windows.** `blueprintWindows(durationMs)` returns 30-min windows. Each window after the first
+  starts 60 s before the previous one ends, so a turn or quote at a boundary is in both. Together they
+  cover `0..durationMs`, and a last window under 5 min merges into the previous one. 150 min gives
+  5 windows, 180 min gives 6.
+- **`blueprint-map`.** One Claude call per window, effort medium, at most 3 in flight. Each is
+  checkpointed to `blueprint/w<i>.json` as it lands, so a retry re-runs only the missing windows.
+  - It uses the single blueprint's reading rules, with a window-sized answer: speaker anchors,
+    chapters with facts and quotes in absolute time, genre extras, doubts and doubtful names.
+  - Each window gets its transcript slice, the secondary slice and the cross-check items inside it.
+  - Job events: 「整理藍圖第 i／N 段」.
+- **`blueprint-reduce`.** One Claude call, effort medium, 16k max, over every window's notes. It
+  returns:
+  - the unified speaker map, plus per-window label corrections (`w1｜講者2 → 講者1`);
+  - the title, 30-second version, genre and mood;
+  - the merged closing blocks, doubts, doubtful names and the visual plan.
+
+  It never re-emits the chapter notes, so its answer stays about 6k at any length.
+- **Assembly** (code, `worker/lib/generation/blueprintMap.ts`). The output is the exact
+  `blueprint.md.json` format that verify-entities, plan, write and design-system already read.
+  - Chapters are concatenated in time order, with each window's label corrections applied.
+  - A note inside a window's 60 s lead-in that the previous window already has (same time ± 5 s,
+    similar text) is dropped.
+  - A chapter cut by the boundary (similar title, starting in the overlap) is merged.
+  - The audit records `harness.blueprint`: windows, failed windows, chapters, uncovered windows,
+    whether the reduce ran, and the tail gap.
+- **Fallbacks:**
+  - **A window fails twice:** it becomes a placeholder chapter for its range, so its section writer
+    works from the transcript; logged as `harness.blueprint_window_failed`. Failed window calls are
+    not billed.
+  - **The reduce fails twice:** a deterministic merge (speakers from the windows, title from the job,
+    first points as the 30-second version); logged as `harness.blueprint_reduce_fallback`.
+  - **Every window fails:** the blueprint fails exactly like a single one would (the writer drafts
+    from scratch).
+- **Pricing.**
+  - The blueprint line is the sum of the window calls plus the reduce. A window uses the single
+    call's per-minute density, with a smaller fixed part (1k estimate, 8k max), since it writes no
+    title, 30-second version or visual plan.
+  - Window and reduce usage are merged into one architect receipt line.
+  - Quote (standard depth, 4 photos):
+
+    | Recording | Blueprint, one call | Blueprint, windows | Whole estimate, single pass | Whole estimate, sectioned |
+    | --- | --- | --- | --- | --- |
+    | 120 min | US$1.86 | US$2.29 (4 windows) | US$4.52 | US$5.84 |
+    | 150 min | US$2.31 | US$2.83 (5) | US$5.56 | US$7.30 |
+    | 180 min | US$2.75 | US$3.37 (6) | US$6.66 | US$8.83 |
+
+  - These are above the RFC's +12 % at 180 min. The single-pass column assumes a 90k+-token blueprint
+    call and a 70k+ design call that, in practice, truncate at these lengths (RFC §1), so it is not a
+    record that would actually be delivered. 24D recalibrates from real usage.
+- **Tests:**
+  - `tests/unit/blueprint-windows.test.ts`: window coverage and overlap, tail merge, thresholds, kill
+    switch, the quote, seam dedup and boundary merge, label corrections, failed-window placeholder,
+    output format, parsers.
+  - `tests/integration/sectioned.test.ts`, with a 150-min mock recording:
+    - 5 windows, then the reduce, then a sectioned record; a chapter starts inside every 30-min
+      window, no chapter is duplicated, and only roster names appear;
+    - window 2 fails once, and only window 2 re-runs before the reduce;
+    - the reduce fails, the deterministic merge is used, and the job completes.
 

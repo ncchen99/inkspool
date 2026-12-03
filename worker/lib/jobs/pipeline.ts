@@ -1,6 +1,6 @@
 import { blueprintTailGap } from "../generation/blueprint";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_RENDER_MAX_TOKENS, SECTION_REPAIR_MAX_TOKENS, SECTION_REPAIR_CAP } from "../../../shared/pricing";
+import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_RENDER_MAX_TOKENS, SECTION_REPAIR_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
@@ -20,6 +20,7 @@ import { GenerationError, type GenerationImage, type GenerationInput, type Model
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
+import { assembleBlueprint, type WindowNotes } from "../generation/blueprintMap";
 import { betterOf, insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaDefect, type QaResult } from "../generation/qa";
 import { designSystemBlueprint, planSections, sectionBlueprint, sectionWriterNote, sliceReport, sliceTranscript, type SectionPlan } from "../generation/plan";
 import { fallbackSectionHtml, sectionBrief, sectionRepairNotes, sharedSectionBlock, type DesignSystemOutput, type SectionTask } from "../generation/sections";
@@ -475,7 +476,11 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     if (prep.done) generated = prep.done;
     else {
       if (prep.route === "hybrid") {
-        await step.do("blueprint", () => stageBlueprint(g));
+        if (prep.windows > 1) {
+          // Phase 24C: 2–3 hour recordings: one blueprint call per 30-minute window, then one reduce
+          await step.do("blueprint-map", () => stageBlueprintMap(g));
+          await step.do("blueprint-reduce", () => stageBlueprintReduce(g));
+        } else await step.do("blueprint", () => stageBlueprint(g));
         await step.do("verify-entities", () => stageVerify(g));
         // Phase 24B: long records are written and designed in sections sharing one design system
         const plan = await step.do("plan", () => stagePlan(g));
@@ -528,7 +533,8 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         // a sectioned record has a design-system call + N section renders: one receipt line per model
         claude: (result.harness?.path === "sectioned" ? mergeUsageByModel(result.claude) : result.claude).map((u) => ({ model: u.model, usage: u.usage })),
         ...(result.writer ? { writer: result.writer } : {}),
-        ...(result.architect ? { architect: result.architect.map((u) => ({ model: u.model, usage: u.usage })) } : {}),
+        // 24C windows + reduce: one receipt line per model (a single blueprint call is unchanged)
+        ...(result.architect ? { architect: mergeUsageByModel(result.architect).map((u) => ({ model: u.model, usage: u.usage })) } : {}),
         ...(result.verify ? { verify: result.verify } : {}),
       };
       if (s?.usage.kind === "gemini") actual.gemini = { audioTokens: s.usage.audioTokens, textTokens: s.usage.textTokens, outputTokens: s.usage.outputTokens };
@@ -735,16 +741,16 @@ const audit = (env: Env, jobId: string, action: string, meta: Record<string, unk
   env.DB.batch([auditStmt(env.DB, { actorType: "system", action, targetType: "job", targetId: jobId, meta })]).catch((e) => log("warn", "audit.failed", { jobId, action, error: String(e) }));
 
 /** step: generating state, record-level transcript/report, and the BYOAI pack (which needs no model) */
-async function generatePrep(g: GenCtx): Promise<{ done: GenerationResult | null; route: Route }> {
+async function generatePrep(g: GenCtx): Promise<{ done: GenerationResult | null; route: Route; windows: number }> {
   const { env } = g;
   const j = await loadJob(env, g.jobId);
   if (j.status === "cross_checking") await transition(env.DB, g.jobId, "cross_checking", "generating", j.byoai ? "整理素材包" : undefined);
-  if (await getRecordRow(env, g.recordId)) return { done: normaliseResult(await getJson<GenerationResult | ModelUsage[]>(env, work(g.jobId, "usage.json"))), route: "claude" };
+  if (await getRecordRow(env, g.recordId)) return { done: normaliseResult(await getJson<GenerationResult | ModelUsage[]>(env, work(g.jobId, "usage.json"))), route: "claude", windows: 1 };
   const src = await genSources(g);
   await putJson(env, keys.transcript(g.recordId), { primary: src.primary, secondary: src.secondary, speakers: Object.fromEntries(g.speakerNames) });
   await putJson(env, keys.report(g.recordId), src.report);
   const route = routeOf(env, src.job, src.primary);
-  if (route !== "pack") return { done: null, route };
+  if (route !== "pack") return { done: null, route, windows: route === "hybrid" ? blueprintWindowCount(g, src.job, src.primary) : 1 };
 
   const lang = g.options.language === "en" ? "en" : "zh-Hant";
   const media = (kind: GenerationImage["kind"]) =>
@@ -773,7 +779,118 @@ async function generatePrep(g: GenCtx): Promise<{ done: GenerationResult | null;
   await insertRecord(env, { job: src.job, recordId: g.recordId, report: src.report }, { kind: "pack", title, summary: `雙引擎逐字稿、比對報告與提示詞（${src.report.counts.high} 處需要確認）`, tags: ["素材包"], size, lang });
   const result: GenerationResult = { claude: [] };
   await putJson(env, work(g.jobId, "usage.json"), result);
-  return { done: result, route };
+  return { done: result, route, windows: 1 };
+}
+
+/** Phase 24C: > 1 when the blueprint is mapped over 30-minute windows (same planGeneration as the quote) */
+function blueprintWindowCount(g: GenCtx, job: JobRow, primary: Transcript): number {
+  const cfg = config(g.env);
+  if (!cfg.architect) return 1;
+  const gen = generator(g.env);
+  if (!gen.blueprintWindow || !gen.blueprintReduce) return 1;
+  const minutes = primary.durationMs / 60_000;
+  const p = planGeneration({ mode: job.mode, depth: g.options.depth, chartDensity: g.options.chartDensity, craftLevel: g.options.craftLevel, minutes, writer: cfg.writer, byoai: false, architect: true, sectioned: cfg.sectioned });
+  return p.path === "sectioned-blueprint" ? blueprintWindows(recordingEndMs(primary)).length : 1;
+}
+
+const recordingEndMs = (t: Transcript) => Math.max(t.durationMs, ...t.segments.map((x) => x.endMs));
+
+/** the transcript between startMs and endMs (absolute timestamps kept) */
+function sliceWindow(t: Transcript, startMs: number, endMs: number): Transcript {
+  return { ...t, segments: t.segments.filter((x) => x.endMs > startMs && x.startMs < endMs), tokens: undefined, durationMs: Math.max(1_000, endMs - startMs) };
+}
+
+interface SavedWindow {
+  text: string;
+  usage: ModelUsage[];
+  failed?: boolean;
+}
+
+/** step 1a (24C): one blueprint call per window, ≤ 3 in flight, each checkpointed → blueprint/w<i>.json */
+async function stageBlueprintMap(g: GenCtx): Promise<number> {
+  const { env } = g;
+  if (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"))) return 0;
+  const src = await genSources(g);
+  const wins = blueprintWindows(recordingEndMs(src.primary));
+  const n = wins.length;
+  const pending: number[] = [];
+  for (let i = 0; i < n; i++) if (!(await getJson<SavedWindow>(env, work(g.jobId, `blueprint/w${i}.json`)))) pending.push(i);
+  if (!pending.length) return n;
+  const base = await genInput(g, src, false);
+  const gen = generator(env);
+  const q = quoteInputFor(g, src.job, src.primary);
+  const errors: unknown[] = [];
+  let done = n - pending.length;
+  if (done === 0) await jobEvent(env.DB, g.jobId, "generating", `錄音很長：編輯藍圖分成 ${n} 段（每段 30 分鐘、前後重疊 1 分鐘）同時整理，再合併成一份。`);
+  await boundedAll(pending, SECTION_CONCURRENCY, async (i) => {
+    const [a, b] = wins[i]!;
+    await jobEvent(env.DB, g.jobId, "generating", `整理藍圖第 ${i + 1}／${n} 段`);
+    const input: GenerationInput = { ...base, primary: sliceWindow(src.primary, a, b), secondary: src.secondary ? sliceWindow(src.secondary, a, b) : null, report: { ...src.report, items: src.report.items.filter((d) => d.startMs >= a && d.startMs < b) } };
+    try {
+      const out = await gen.blueprintWindow!(input, { index: i, total: n, startMs: a, endMs: b }, blueprintWindowTokens(q, (b - a) / 60_000).outMax);
+      await putJson(env, work(g.jobId, `blueprint/w${i}.json`), { text: out.text, usage: out.usage } satisfies SavedWindow);
+    } catch (err) {
+      const attempts = await bumpAttempts(env, work(g.jobId, `attempts/blueprint-w${i}.json`));
+      if (!isFinalFailure(err, attempts)) {
+        errors.push(err);
+        return;
+      }
+      log("warn", "architect.window_failed", { jobId: g.jobId, window: i, error: String(err) });
+      await audit(env, g.jobId, "harness.blueprint_window_failed", { ...providerDiagnostic("design", "claude", err), window: i });
+      await putJson(env, work(g.jobId, `blueprint/w${i}.json`), { text: "", usage: err instanceof GenerationError ? (err.usage ?? []) : [], failed: true } satisfies SavedWindow);
+    }
+    done++;
+    await progress(env.DB, g.jobId, 60 + (4 * done) / n, `整理藍圖第 ${done}／${n} 段`);
+  });
+  if (errors.length) throw errors[0] instanceof GenerationError ? errors[0] : new GenerationError(`藍圖有 ${errors.length} 段暫時失敗，重試中`, "api", true);
+  return n;
+}
+
+/**
+ * step 1b (24C): one reduce call (speaker map, title, 30-second version, closing blocks), then code
+ * assembles the chapters (seam dedup, boundary merges, label fixes) → blueprint.md.json, the same
+ * format the single call writes. A failed reduce falls back to a deterministic merge; if every
+ * window failed, the blueprint fails like a single one would (the writer drafts from scratch).
+ */
+async function stageBlueprintReduce(g: GenCtx): Promise<boolean> {
+  const { env } = g;
+  const saved = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
+  if (saved) return !!saved.text;
+  const src = await genSources(g);
+  const wins = blueprintWindows(recordingEndMs(src.primary));
+  const windows: WindowNotes[] = [];
+  const usage: ModelUsage[] = [];
+  for (let i = 0; i < wins.length; i++) {
+    const w = await getJson<SavedWindow>(env, work(g.jobId, `blueprint/w${i}.json`));
+    windows.push({ index: i, startMs: wins[i]![0], endMs: wins[i]![1], text: w?.text ?? "" });
+    // failed model calls are not billed (same rule as a failed single blueprint)
+    if (w?.text) usage.push(...w.usage);
+  }
+  if (!windows.some((w) => w.text)) {
+    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: "", usage, failed: true } satisfies SavedBlueprint);
+    await jobEvent(env.DB, g.jobId, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
+    return false;
+  }
+  let reduce: string | null = null;
+  await progress(env.DB, g.jobId, 64, "合併編輯藍圖");
+  await jobEvent(env.DB, g.jobId, "generating", "合併編輯藍圖：統一講者、寫標題和三十秒版本。");
+  try {
+    const input = await genInput(g, src, false);
+    const out = await generator(env).blueprintReduce!(input, windows, BLUEPRINT_REDUCE_BUDGET.max);
+    reduce = out.text;
+    usage.push(...out.usage);
+  } catch (err) {
+    const attempts = await bumpAttempts(env, work(g.jobId, "attempts/blueprint-reduce.json"));
+    if (!isFinalFailure(err, attempts)) throw err;
+    log("warn", "architect.reduce_failed", { jobId: g.jobId, error: String(err) });
+    await audit(env, g.jobId, "harness.blueprint_reduce_fallback", { ...providerDiagnostic("design", "claude", err) });
+  }
+  const bp = assembleBlueprint(windows, reduce, cleanText(g.context.title, 120));
+  const gap = blueprintTailGap(bp.text, src.primary.durationMs);
+  await audit(env, g.jobId, "harness.blueprint", { windows: windows.length, failedWindows: windows.filter((w) => !w.text).map((w) => w.index), chapters: bp.chapters.length, uncoveredWindows: bp.uncoveredWindows, reduced: !!reduce, tailGapSeconds: gap });
+  await putJson(env, work(g.jobId, "blueprint.md.json"), { text: bp.text, usage } satisfies SavedBlueprint);
+  await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
+  return true;
 }
 
 // Founder's routing:
@@ -1050,7 +1167,7 @@ async function stagePlan(g: GenCtx): Promise<{ path: "single" | "sectioned"; sec
   const gen = generator(env);
   const p = planGeneration({ mode: src.job.mode, depth: g.options.depth, chartDensity: g.options.chartDensity, craftLevel: g.options.craftLevel, minutes, writer: cfg.writer, byoai: false, architect: cfg.architect, sectioned: cfg.sectioned && !!gen.renderSection && !!gen.designSystem });
   const durationS = Math.max(src.primary.durationMs, ...src.primary.segments.map((x) => x.endMs)) / 1000;
-  const sections = p.path === "sectioned" && bp?.text ? planSections(bp.text, durationS) : [];
+  const sections = p.path !== "single" && bp?.text ? planSections(bp.text, durationS) : [];
   const plan: SavedPlan = { path: sections.length >= 2 ? "sectioned" : "single", sections, designOutputEstimate: p.designOutputEstimate };
   await putJson(env, work(g.jobId, "plan.json"), plan);
   await audit(env, g.jobId, "harness.plan", { path: plan.path, sections: sections.length, minutes: Math.round(minutes), designOutputEstimate: p.designOutputEstimate, killSwitch: !cfg.sectioned });

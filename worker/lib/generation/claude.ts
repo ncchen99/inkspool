@@ -17,6 +17,7 @@ import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUser
 import { buildDesignUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
 import type { BlueprintOutput } from "./types";
+import { BLUEPRINT_REDUCE_SYSTEM, BLUEPRINT_WINDOW_SYSTEM, WindowFormatError, buildReduceUserText, parseBlueprintReduce, parseBlueprintWindow, windowUserNote, type WindowNotes } from "./blueprintMap";
 import { buildDesignSystemContent, buildSectionContent, parseDesignSystem, parseSection, type DesignSystemOutput, type DesignSystemTask, type SectionOutput, type SectionTask } from "./sections";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -182,6 +183,33 @@ export class ClaudeGenerator implements HtmlGenerator {
       return { ...parsed, usage, stopReason: final.stop_reason ?? "end_turn" };
     } catch (err) {
       if (err instanceof GenerationFormatError) throw new GenerationError(`Claude 的輸出格式不正確：${err.message}`, "format", true, usage);
+      throw err;
+    }
+  }
+
+  /** Phase 24C: one 30-minute window of the blueprint (effort medium) */
+  async blueprintWindow(input: GenerationInput, w: { index: number; total: number; startMs: number; endMs: number }, maxTokens: number): Promise<BlueprintOutput> {
+    const text0 = `${buildBlueprintUserText(input)}\n\n${windowUserNote(w)}`;
+    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_WINDOW_SYSTEM, [{ type: "text", text: text0 }], "medium");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    if (final.stop_reason === "max_tokens") throw new GenerationError(`藍圖第 ${w.index + 1} 段超過長度上限`, "truncated", false, usage);
+    try {
+      return { text: parseBlueprintWindow(text), usage };
+    } catch (err) {
+      if (err instanceof WindowFormatError) throw new GenerationError(`藍圖第 ${w.index + 1} 段格式不正確：${err.message}`, "format", true, usage);
+      throw err;
+    }
+  }
+
+  /** Phase 24C: speaker map, title, 30-second version and closing blocks over every window (effort medium) */
+  async blueprintReduce(input: GenerationInput, windows: WindowNotes[], maxTokens: number): Promise<BlueprintOutput> {
+    const content = buildReduceUserText(windows, input.context, outputLanguage(input.options.language));
+    const { final, usage, text } = await this.run(input.model, maxTokens, BLUEPRINT_REDUCE_SYSTEM, [{ type: "text", text: content }], "medium");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    try {
+      return { text: parseBlueprintReduce(text), usage };
+    } catch (err) {
+      if (err instanceof WindowFormatError) throw new GenerationError(`合併藍圖格式不正確：${err.message}`, "format", true, usage);
       throw err;
     }
   }

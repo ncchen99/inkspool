@@ -369,12 +369,12 @@ export function writerTokens(input: QuoteInput, minutes: number, task: WriterTas
  * single design call starts to truncate or run past 10 minutes, so long records are written and
  * designed in sections of 8–15 minutes of audio, sharing one design system (cached prefix).
  */
-export type GenerationPath = "single" | "sectioned";
+export type GenerationPath = "single" | "sectioned" | "sectioned-blueprint";
 export interface GenerationPlan {
   path: GenerationPath;
   /** estimated number of sections (the pipeline groups the blueprint's chapters for the real count) */
   sections: number;
-  /** blueprint windows (24C); always 1 for now */
+  /** Phase 24C: 30-minute blueprint windows (map) before one reduce call; 1 = a single blueprint call */
   windows: number;
   designOutputEstimate: number;
 }
@@ -398,6 +398,46 @@ export const WRITER_SECTION_SUMMARY_TOKENS = 2_000;
  */
 export const SECTION_OUTPUT_FACTOR = 0.75;
 
+/**
+ * Phase 24C: visible blueprint notes per minute (observed ≈ 350/min standard, Phase 24 RFC §3.1). Above
+ * 40k a single blueprint call gets slow and truncation-prone (≈ > 110 min standard, > 80 min detailed),
+ * so the blueprint is mapped over 30-minute windows (60 s overlap) and reduced once. Not
+ * blueprintTokens().outEstimate: that includes thinking (600/min) and would trip at ~62 min.
+ */
+export const BLUEPRINT_VISIBLE_TOKENS_PER_MIN: Record<Depth, number> = { brief: 280, standard: 350, detailed: 500 };
+export const BLUEPRINT_WINDOW_THRESHOLD_TOKENS = 40_000;
+export const BLUEPRINT_WINDOW_MS = 30 * 60_000;
+export const BLUEPRINT_WINDOW_OVERLAP_MS = 60_000;
+/** a last window shorter than this merges into the previous one */
+export const BLUEPRINT_WINDOW_MIN_TAIL_MS = 5 * 60_000;
+export const BLUEPRINT_REDUCE_BUDGET = { estimate: 6_000, max: 16_000 };
+/** a window writes no title, 30-second version or visual plan: a smaller fixed part than a single call */
+export const BLUEPRINT_WINDOW_BUDGET = { estimate: 1_000, max: 8_000 };
+
+/** one window's blueprint call (same per-minute density as a single call; quote and pipeline share it) */
+export function blueprintWindowTokens(input: QuoteInput, windowMinutes: number): { input: number; outEstimate: number; outMax: number } {
+  const t = blueprintTokens(input, windowMinutes);
+  const b = BLUEPRINT_BUDGET;
+  return { input: t.input, outEstimate: Math.round(BLUEPRINT_WINDOW_BUDGET.estimate + windowMinutes * b.estimatePerMin), outMax: Math.min(MAX_OUTPUT_TOKENS, Math.round(BLUEPRINT_WINDOW_BUDGET.max + windowMinutes * b.maxPerMin)) };
+}
+
+export function blueprintVisibleEstimate(depth: Depth, minutes: number): number {
+  return Math.round(BLUEPRINT_VISIBLE_TOKENS_PER_MIN[depth] * minutes);
+}
+
+/** 30-minute windows with a 60 s lead-in overlap covering 0..durationMs: [startMs, endMs] pairs */
+export function blueprintWindows(durationMs: number): [number, number][] {
+  const d = Math.max(0, durationMs);
+  const n = Math.max(1, Math.ceil(d / BLUEPRINT_WINDOW_MS));
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) out.push([Math.max(0, i * BLUEPRINT_WINDOW_MS - (i ? BLUEPRINT_WINDOW_OVERLAP_MS : 0)), Math.min(d, (i + 1) * BLUEPRINT_WINDOW_MS)]);
+  if (out.length > 1 && out[out.length - 1]![1] - n * BLUEPRINT_WINDOW_MS + BLUEPRINT_WINDOW_MS < BLUEPRINT_WINDOW_MIN_TAIL_MS) {
+    out.pop();
+    out[out.length - 1]![1] = d;
+  }
+  return out;
+}
+
 export function designOutputEstimate(mode: Mode, depth: Depth, chart: ChartDensity, minutes: number, craft: CraftLevel = "crafted"): number {
   if (mode === "transcript") return 0;
   const chartFactor = chart === "rich" ? 1.15 : chart === "lean" ? 0.9 : 1;
@@ -408,7 +448,11 @@ export function planGeneration(i: { mode: Mode; depth: Depth; chartDensity: Char
   const est = designOutputEstimate(i.mode, i.depth, i.chartDensity, i.minutes, i.craftLevel ?? "crafted");
   const eligible = usesWriter({ writer: i.writer, mode: i.mode, byoai: i.byoai }) && i.architect !== false && i.sectioned !== false;
   if (!eligible || est <= SECTIONED_THRESHOLD_TOKENS) return { path: "single", sections: 1, windows: 1, designOutputEstimate: est };
-  return { path: "sectioned", sections: Math.max(2, Math.round(i.minutes / SECTION_MINUTES.target)), windows: 1, designOutputEstimate: est };
+  const sections = Math.max(2, Math.round(i.minutes / SECTION_MINUTES.target));
+  if (blueprintVisibleEstimate(i.depth, i.minutes) > BLUEPRINT_WINDOW_THRESHOLD_TOKENS) {
+    return { path: "sectioned-blueprint", sections, windows: blueprintWindows(i.minutes * 60_000).length, designOutputEstimate: est };
+  }
+  return { path: "sectioned", sections, windows: 1, designOutputEstimate: est };
 }
 
 /** per-section writer cap: an even share of the whole-manuscript cap with headroom, never below 6k */
@@ -515,7 +559,36 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   let architect: Quote["architect"];
   const withArchitect = input.architect !== false;
   const task: WriterTask = withArchitect ? "expand" : "scratch";
-  if (usesWriter(input) && withArchitect) {
+  const plan = planGeneration({ mode: input.mode, depth: input.depth, chartDensity: input.chartDensity, craftLevel: input.craftLevel, minutes, writer: input.writer, byoai: input.byoai, architect: withArchitect, sectioned: input.sectioned });
+  const sectioned = plan.path !== "single";
+  if (usesWriter(input) && withArchitect && plan.path === "sectioned-blueprint") {
+    // 24C: one blueprint call per 30-minute window (+60 s overlap) and one reduce call
+    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    const r = claudeRate(model, rates);
+    const wins = blueprintWindows(minutes * 60_000);
+    let inTok = 0;
+    let outEst = 0;
+    let outMax = 0;
+    for (const [a, b] of wins) {
+      const t = blueprintWindowTokens({ ...input, referencePages: 0 }, (b - a) / 60_000);
+      inTok += t.input;
+      outEst += t.outEstimate;
+      outMax += t.outMax;
+    }
+    inTok += (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS * wins.length;
+    const reduceIn = BLUEPRINT_SYSTEM_TOKENS + blueprintVisibleEstimate(input.depth, minutes);
+    inTok += reduceIn;
+    outEst += BLUEPRINT_REDUCE_BUDGET.estimate;
+    outMax += BLUEPRINT_REDUCE_BUDGET.max;
+    architect = { model, inputTokens: inTok, outputEstimate: outEst, maxTokens: outMax };
+    lines.push({
+      item: "architect",
+      label: `架構與查核（Claude，分 ${wins.length} 段）`,
+      detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(outEst)} 輸出 tokens`,
+      estimateMicros: Math.round(inTok * r.input + outEst * r.output),
+      capMicros: Math.round(inTok * INPUT_ESTIMATE.capFactor * r.input + outMax * r.output),
+    });
+  } else if (usesWriter(input) && withArchitect) {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
     const r = claudeRate(model, rates);
     const b = blueprintTokens(input, minutes);
@@ -528,8 +601,6 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       capMicros: Math.round(b.input * INPUT_ESTIMATE.capFactor * r.input + b.outMax * r.output),
     });
   }
-  const plan = planGeneration({ mode: input.mode, depth: input.depth, chartDensity: input.chartDensity, craftLevel: input.craftLevel, minutes, writer: input.writer, byoai: input.byoai, architect: withArchitect, sectioned: input.sectioned });
-  const sectioned = plan.path === "sectioned";
   if (usesWriter(input)) {
     const w = writerTokens(input, minutes, task);
     const chain = writerChain(input.writerModel, task, input.craftLevel ?? "crafted");

@@ -1,3 +1,4 @@
+import type { WindowNotes } from "./blueprintMap";
 import type { DesignSystemOutput, DesignSystemTask, SectionOutput, SectionTask } from "./sections";
 import type { ClaudeUsage, Mode } from "../../../shared/pricing";
 import type { JobContext, JobOptions } from "../../../shared/types";
@@ -73,6 +74,10 @@ export interface HtmlGenerator {
   designSystem?(input: GenerationInput, task: DesignSystemTask): Promise<DesignSystemOutput>;
   /** Phase 24B: one section's chapters, reading the cached design-system prefix (effort medium) */
   renderSection?(input: GenerationInput, task: SectionTask): Promise<SectionOutput>;
+  /** Phase 24C: blueprint notes for one 30-minute window (input.primary is the window's slice) */
+  blueprintWindow?(input: GenerationInput, w: { index: number; total: number; startMs: number; endMs: number }, maxTokens: number): Promise<BlueprintOutput>;
+  /** Phase 24C: the global blocks (speaker map, title, 30-second version, …) over every window's notes */
+  blueprintReduce?(input: GenerationInput, windows: WindowNotes[], maxTokens: number): Promise<BlueprintOutput>;
 }
 
 export class GenerationError extends Error {

@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 24B complete (24C–24D planned in `docs/PHASE24_HARNESS_SPEC.md`)
+- **Current Phase**: Phase 24C complete — durable harness 24A + 24B + 24C shipped (24D tuning planned in `docs/PHASE24_HARNESS_SPEC.md`)
 - **Overall Status**: Phase 1–23 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,14 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 24C deliverables — sectioned blueprint map-reduce for 2–3 hour recordings
+- `planGeneration()` → `"sectioned-blueprint"` above 40k estimated visible blueprint notes (≈ > 114 min standard, > 80 min detailed); `HARNESS_SECTIONED=0` still forces single
+- `blueprintWindows()`: 30-minute windows, 60 s overlap, covering 0..duration
+- `blueprint-map` (≤ 3 in flight, `blueprint/w<i>.json` checkpoints) → `blueprint-reduce` (speaker map + label fixes, title, 30-second version, closing blocks) → code assembly (seam dedup, boundary merges) in the existing blueprint format
+- Fallbacks: failed window → placeholder chapter; failed reduce → deterministic merge; all windows failed → same as a failed single blueprint
+- Quote: blueprint line = windows + reduce; one architect receipt line
+- Tests: `tests/unit/blueprint-windows.test.ts`, 150-minute cases in `tests/integration/sectioned.test.ts`
 
 ## Phase 24B deliverables — adaptive sectioned harness with shared design system and per-section repair
 - `planGeneration()` (quote + pipeline): > 24k estimated design output → sectioned; `HARNESS_SECTIONED=0` kill switch (default `1`)
@@ -305,6 +313,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 24C — sectioned blueprint map-reduce for 2–3 hour recordings.
 - `2026-12-03`: Phase 24B — adaptive sectioned harness, shared design system, per-section repair.
 - `2026-12-03`: Phase 24A — durable generation steps, deterministic QA gate, targeted repair.
 - `2026-12-03`: Phase 23 — settle CHECK fix, chunked Gemini upload, writer fetch binding, mobile wake recovery, background jobs.
