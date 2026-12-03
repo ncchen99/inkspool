@@ -6,12 +6,12 @@ import { QuoteLedger } from "../components/CostLedger";
 import { Button, useToast } from "../components/ui";
 import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage, IconPlus, IconShield, IconSlides, IconUpload } from "../components/icons";
 import { api, ApiError, errorText } from "../lib/api";
-import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob } from "../lib/upload";
+import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob, withExtension } from "../lib/upload";
 import { enhanceAudioFile, type HealthMsg } from "../lib/audioEnhance";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
-import { formatBytes, formatDuration, KIND_RULES } from "../../shared/files";
+import { formatBytes, formatDuration, PICKER_ACCEPT } from "../../shared/files";
 import { formatPayAmount, formatUsd, type Mode, type Quote } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type UploadKind } from "../../shared/types";
 
@@ -39,7 +39,8 @@ interface Item {
 /** Phase 17 §2.4: the illustrated record is the product; transcript-only and the BYOAI pack sit behind one quiet link. */
 type Output = "editorial" | "transcript" | "byoai";
 
-const ACCEPT = [...KIND_RULES.audio.extensions, ...KIND_RULES.slides.extensions, ...KIND_RULES.photo.extensions].map((e) => `.${e}`).join(",");
+// MIME families + extensions: a bare extension list greys out .m4a Voice Memos on iOS and Android (Phase 22)
+const ACCEPT = PICKER_ACCEPT;
 
 const KIND_ICON = { audio: IconAudio, slides: IconSlides, photo: IconImage, slide_image: IconSlides } as const;
 const KIND_LABEL = { audio: "studio.kindAudio", slides: "studio.kindSlides", photo: "studio.kindPhoto", slide_image: "studio.kindSlides" } as const;
@@ -127,21 +128,25 @@ export function Studio() {
           continue;
         }
         const kind = c.kind;
-        setItems((all) => [...all, { key, name: file.name, kind, size: file.size, state: "preparing", progress: 0, durationMs: null, detail: null, uploadId: null, file }]);
+        const name = withExtension(file.name, c.ext);
+        setItems((all) => [...all, { key, name, kind, size: file.size, state: "preparing", progress: 0, durationMs: null, detail: null, uploadId: null, file }]);
         if (kind === "audio") {
           const preview = await previewDuration(file);
           if (preview) patch(key, { durationMs: preview });
-          if (!enhanceRef.current) {
-            void uploadOne(key, kind, file.name, file);
+          if (!enhanceRef.current && !c.mustConvert) {
+            void uploadOne(key, kind, name, file);
           } else {
             patch(key, { detail: { key: "studio.analyzing" } });
             void enhanceAudioFile(file, preview).then((r) => {
               if (r.kind === "enhanced") {
                 patch(key, { name: r.filename, size: r.blob.size, durationMs: r.durationMs, detail: null, health: { tone: r.before.health === "ok" ? "sage" : "amber", msg: r.note } });
                 void uploadOne(key, kind, r.filename, r.blob);
+              } else if (c.mustConvert) {
+                // CAF: the speech engines can't read it, so without a browser conversion there is nothing to send
+                patch(key, { state: "error", detail: null, error: tRef.current("studio.needsConvert") });
               } else {
                 patch(key, { detail: null, health: { tone: "ink", msg: r.reason } });
-                void uploadOne(key, kind, file.name, file);
+                void uploadOne(key, kind, name, file);
               }
             });
           }
@@ -150,13 +155,14 @@ export function Studio() {
           try {
             const { blob, ext } = await resizeImage(file);
             patch(key, { size: blob.size, detail: { key: "studio.compressed", vars: { size: formatBytes(file.size) } } });
-            void uploadOne(key, kind, file.name.replace(/\.[^.]+$/, `.${ext}`), blob);
+            void uploadOne(key, kind, `${name.replace(/\.[^.]+$/, "")}.${ext}`, blob);
           } catch {
-            void uploadOne(key, kind, file.name, file);
+            if (c.mustConvert) patch(key, { state: "error", detail: null, error: tRef.current("studio.needsConvertPhoto") });
+            else void uploadOne(key, kind, name, file);
           }
         } else {
-          void uploadOne(key, kind, file.name, file).then(async (up) => {
-            if (!up || !/\.pdf$/i.test(file.name)) return;
+          void uploadOne(key, kind, name, file).then(async (up) => {
+            if (!up || !/\.pdf$/i.test(name)) return;
             try {
               patch(key, { detail: { key: "studio.pdfPagesStart" } });
               const pages = await renderPdfPages(file, 40, 1400, (n, total) => patch(key, { detail: { key: "studio.pdfPages", vars: { n, total } } }));

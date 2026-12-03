@@ -10,6 +10,7 @@ import { all, auditStmt, first, now, parseJson } from "../lib/db";
 import { HttpError, badRequest, conflict, forbidden, notFound, readJson, tooLarge, unavailable } from "../lib/http";
 import { ensureGuest, requireOwner, type Owner } from "../lib/auth/identity";
 import { validateKind, type DetectedType } from "../lib/assets/magic";
+import { MAX_IMAGES, extractUrls } from "../lib/assets/urlFetch";
 import { audioDurationMs, durationUpperBoundFromSize } from "../lib/assets/audioDuration";
 import { MAX_PDF_BYTES } from "../lib/assets/pdf";
 import { imageSize, MAX_IMAGE_EDGE } from "../lib/assets/images";
@@ -260,6 +261,7 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
   const audio = uploads.filter((u) => u.kind === "audio");
   const options = { ...DEFAULT_JOB_OPTIONS, ...parseJson<Partial<JobOptions>>(job.options_json, {}) };
   const durations = audio.map((u) => u.duration_ms ?? durationUpperBoundFromSize(u.size_bytes));
+  const context = { ...EMPTY_CONTEXT, ...parseJson<Partial<JobContext>>(job.context_json, {}) };
   const cfg = config(env);
   const q = quote(
     {
@@ -271,7 +273,9 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
       useSlides: options.useSlides,
       slidePages: uploads.filter((u) => u.kind === "slides").length * 20 + uploads.filter((u) => u.kind === "slide_image").length,
       slideImages: uploads.filter((u) => u.kind === "slide_image").length,
-      photoCount: uploads.filter((u) => u.kind === "photo").length,
+      // reference pages from the note line: their text goes to the blueprint + writer, up to 6 images to the designer
+      photoCount: uploads.filter((u) => u.kind === "photo").length + Math.min(MAX_IMAGES, extractUrls(context.notes ?? "").length * 2),
+      referencePages: extractUrls(context.notes ?? "").length,
       secondary: cfg.secondary,
       host: options.host,
       model: cfg.claudeModel,

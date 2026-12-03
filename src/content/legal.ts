@@ -134,7 +134,7 @@ const PRIVACY: Record<Locale, LegalDoc> = {
     lede: "只收集提供服務需要的資料，原始錄音轉錄完成後立即刪除。",
     updated: "2026 年 12 月 2 日生效",
     sections: [
-      { heading: "收集的資料", body: ["- 登入用的 Email", "- 你上傳的錄音、簡報、照片，以及產生的逐字稿與紀錄", "- 付款與錢包紀錄（金額、時間、訂單編號）；卡號由藍新金流處理，墨軸不會取得"] },
+      { heading: "收集的資料", body: ["- 登入用的 Email", "- 你上傳的錄音、簡報、照片，以及產生的逐字稿與紀錄", "- 付款與錢包紀錄（金額、時間、訂單編號）；卡號由藍新金流處理，墨軸不會取得", "- 你在備註貼上的網址：墨軸伺服器會讀取該公開網頁的文字與圖片，只用在這份紀錄"] },
       { heading: "使用方式", body: ["只用於轉錄、整理、排版、分享與客服，不用於廣告，也不出售。"] },
       {
         heading: "協助處理的服務商",
@@ -156,7 +156,7 @@ const PRIVACY: Record<Locale, LegalDoc> = {
     lede: "We collect only what the service needs; original audio is deleted as soon as transcription finishes.",
     updated: "Effective 2 December 2026",
     sections: [
-      { heading: "What we collect", body: ["- Your email address, for sign-in", "- Recordings, slides and photos you upload, and the transcripts and records produced", "- Payment and wallet records (amount, time, order ID); card numbers are handled by NewebPay and never reach Inkspool"] },
+      { heading: "What we collect", body: ["- Your email address, for sign-in", "- Recordings, slides and photos you upload, and the transcripts and records produced", "- Payment and wallet records (amount, time, order ID); card numbers are handled by NewebPay and never reach Inkspool", "- Links you paste into the note: Inkspool's server reads that public page's text and images, only for that record"] },
       { heading: "How we use it", body: ["Only for transcription, editing, layout, sharing and support. Never for advertising, never sold."] },
       {
         heading: "Service providers",

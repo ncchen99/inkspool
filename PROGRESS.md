@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 21 complete
-- **Overall Status**: Phase 1–21 complete; live at https://inkspool.app
+- **Current Phase**: Phase 22 complete
+- **Overall Status**: Phase 1–22 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -113,6 +113,10 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 22 deliverables
+- Phone audio: the picker `accept` lists MIME families (`audio/*`, `video/mp4`, `video/quicktime`, `video/3gpp`, `image/*`) plus every extension, so iOS / Android no longer grey out `.m4a` Voice Memos. New formats m4b, aac (ADTS), amr, 3gp/3gpp/3g2, aif/aiff/aifc, mp4, mov; CAF and HEIC accepted only for in-browser conversion. The sniffer moved to `shared/magic.ts` (browser and Worker agree); picks without an extension classify by OS MIME type or bytes and get the real extension. Durations for AAC (frame bitrate), AMR (20 ms frames), AIFF (COMM); phone videos priced by length (video-track ceiling 80 Mbps). Real files checked in Chromium (Pixel 7) and WebKit (iPhone 15): m4a, extensionless m4a, aac, aiff, 3gp, mov all upload; CAF converts in WebKit and is refused with a clear message in Chromium
+- Reference pages: up to 3 https URLs pasted in the note line are read server-side (`worker/lib/assets/urlFetch.ts`): https only, blocked internal names, private / loopback / link-local / CGNAT / metadata IPv4 and IPv6 (incl. mapped / NAT64), DNS-over-HTTPS answers checked, ≤ 3 hand-followed redirects re-checked, 10 s, 5 MB pages, 4 MB images with magic-byte and size checks. Main text (≤ 8,000 chars per page) goes to the blueprint and writer as `<reference_pages>`; up to 6 content images become job assets labelled with their source for the designer. Every failure is a soft job note. Quote counts the extra text and images; privacy page says pasted links are read; note hint mentions links
 
 ## Phase 21 deliverables
 - Output language follows the UI language (繁中 → 台灣繁體中文, EN → English), kept in sync until the job starts; every prompt's language line says a language named in the note line (「輸出英文」「照原語言」) wins (`outputLanguage()` in `prompt.ts`)
@@ -279,6 +283,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 22 — phone audio formats, reference web pages from the note line.
 - `2026-12-03`: Phase 21 — output language follows the UI, live OS dark mode, globe language menu.
 - `2026-12-03`: Phase 20 — no minimum charge, whole-document wall, calmer home.
 - `2026-12-03`: Phase 19 — live NewebPay methods, vertical showcase wall, borderless pass.

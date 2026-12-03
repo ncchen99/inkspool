@@ -191,6 +191,8 @@ export interface QuoteInput {
   slidePages: number;
   slideImages: number;
   photoCount: number;
+  /** Phase 22: reference web pages pasted in the note line (each ≤ 8,000 chars into blueprint + writer) */
+  referencePages?: number;
   secondary: SecondaryEngine;
   host: boolean;
   model?: string;
@@ -332,9 +334,12 @@ export function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity,
 export const BLUEPRINT_BUDGET = { estimate: 3_000, max: 16_000, estimatePerMin: 600, maxPerMin: 700 };
 export const BLUEPRINT_SYSTEM_TOKENS = 3_500;
 
+/** ≤ 8,000 characters of page text ≈ 8k tokens (CJK is about one token per character). */
+export const REFERENCE_PAGE_TOKENS = 8_000;
+
 export function blueprintTokens(input: QuoteInput, minutes: number): { input: number; outEstimate: number; outMax: number } {
   const e = INPUT_ESTIMATE;
-  let tokens = BLUEPRINT_SYSTEM_TOKENS + minutes * e.primaryPerMinute;
+  let tokens = BLUEPRINT_SYSTEM_TOKENS + minutes * e.primaryPerMinute + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS;
   if (input.secondary !== "none") tokens += minutes * e.secondaryPerMinute + e.reportBase + minutes * e.reportPerMinute;
   if (input.useSlides) tokens += input.slidePages * e.slideTextPerPage;
   const b = BLUEPRINT_BUDGET;
@@ -351,7 +356,7 @@ export const WRITER_SYSTEM_TOKENS = 4_500;
 
 export function writerTokens(input: QuoteInput, minutes: number, task: WriterTask = "expand"): { input: number; outEstimate: number; outMax: number } {
   const e = INPUT_ESTIMATE;
-  let tokens = WRITER_SYSTEM_TOKENS + minutes * e.primaryPerMinute;
+  let tokens = WRITER_SYSTEM_TOKENS + minutes * e.primaryPerMinute + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS;
   // expand: the verified blueprint + the primary transcript (for voice and verbatim quotes)
   if (task === "expand") tokens += blueprintTokens(input, minutes).outEstimate;
   // scratch: Pro plans the structure itself from the transcript and the cross-check report

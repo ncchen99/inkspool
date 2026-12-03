@@ -21,6 +21,7 @@ import { GenerationError, type GenerationImage, type GenerationInput, type Model
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
+import { extractUrls, fetchReferences, referenceBlock } from "../assets/urlFetch";
 import { parseUncertainEntities, spellingBlock, verifyEntities, type VerifiedSpelling, type VerifyUsage } from "../generation/verifyEntities";
 import { ensureInitialRevision } from "../editor/revisions";
 import { buildPackEntries, type PackMedia } from "../pack/byoai";
@@ -430,6 +431,30 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     });
     void manifest;
 
+    // Phase 22: reference pages pasted into the note line → text for the blueprint / writer, images for the designer
+    await step.do("references", async () => {
+      const urls = extractUrls(context.notes ?? "");
+      if (!urls.length) return 0;
+      if (config(env).mock) {
+        await putJson(env, work(jobId, "references.json"), { block: "" });
+        return 0;
+      }
+      const ref = await fetchReferences(context.notes);
+      const m = (await getJson<AssetManifest>(env, work(jobId, "assets.json")))!;
+      let n = 0;
+      for (const img of ref.images) {
+        const id = `w${++n}`;
+        const key = keys.asset(recordId, id, img.ext);
+        await env.STORAGE.put(key, img.bytes, { httpMetadata: { contentType: img.mime } });
+        m.assets[id] = { key, mime: img.mime, kind: "photo", label: `參考網頁圖片「${img.pageTitle.slice(0, 60)}」（不是活動照片；用的話圖說要註明來源 ${new URL(img.source).hostname}，連結 ${img.source}）` };
+      }
+      if (n) await putJson(env, work(jobId, "assets.json"), m);
+      await putJson(env, work(jobId, "references.json"), { block: referenceBlock(ref.pages) });
+      for (const note of ref.notes) await jobEvent(env.DB, jobId, "assets", note);
+      if (ref.pages.length) await jobEvent(env.DB, jobId, "assets", `已讀取 ${ref.pages.length} 個參考網頁${n ? `、${n} 張圖片` : ""}`);
+      return ref.pages.length;
+    });
+
     const generated = await step.do("generate", async (): Promise<GenerationResult> => {
       const j = await loadJob(env, jobId);
       if (j.status === "cross_checking") await transition(env.DB, jobId, "cross_checking", "generating", j.byoai ? "整理素材包" : undefined);
@@ -578,7 +603,9 @@ async function generateRecord(
 
   const gen = generator(env);
   const images = await imagesForClaude(env, a.assets, a.options.useSlides);
+  const references = (await getJson<{ block: string }>(env, work(a.job.id, "references.json")))?.block || null;
   const input: GenerationInput = {
+    references,
     mode: a.job.mode,
     options: a.options,
     context: a.context,

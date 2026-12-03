@@ -118,7 +118,9 @@
       "byoai": "AI pack",
       "byoaiBody": "Transcription and cross-check only; paste the pack into your own AI"
     },
-    "noteHint": "e.g. speakers are Fang and Nien, focus on the budget, write in English"
+    "noteHint": "e.g. speakers are Fang and Nien, focus on the budget, or paste a reference web page link",
+    "needsConvert": "This browser can't convert CAF recordings. Try Safari, or save it as m4a first",
+    "needsConvertPhoto": "This browser can't convert HEIC photos. Save it as JPEG first"
   },
   "modes": {
     "editorial": {

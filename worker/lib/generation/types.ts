@@ -26,6 +26,8 @@ export interface GenerationInput {
   maxTokens: number;
   /** stage-1 editorial blueprint from the Claude architect (verified facts, speaker map, plan) */
   blueprint?: string | null;
+  /** Phase 22: `<reference_pages>` block from URLs in the note line (blueprint + writer) */
+  references?: string | null;
   /** Phase 18: verified proper-noun spellings (spellingBlock) from the grounded check, for writer and designer */
   spellings?: string | null;
   /** stage-2 prose from the Gemini writer; when present Claude designs instead of writing */

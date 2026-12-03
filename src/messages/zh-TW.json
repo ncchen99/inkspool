@@ -118,7 +118,9 @@
       "byoai": "AI 素材包",
       "byoaiBody": "只轉錄比對，素材和提示詞自己貼給 AI"
     },
-    "noteHint": "例：講者是方方和念誠、重點放在預算、輸出英文"
+    "noteHint": "例：講者是方方和念誠、重點放在預算，也可以貼參考網頁網址",
+    "needsConvert": "這個瀏覽器無法轉換 CAF 錄音，請改用 Safari，或先存成 m4a",
+    "needsConvertPhoto": "這個瀏覽器無法轉換 HEIC 照片，請先存成 JPEG"
   },
   "modes": {
     "editorial": {

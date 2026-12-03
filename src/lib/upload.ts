@@ -1,5 +1,6 @@
 import type { UploadDTO, UploadKind } from "../../shared/types";
-import { KIND_RULES, extensionOf, kindForFilename } from "../../shared/files";
+import { CLIENT_CONVERT_EXTENSIONS, KIND_RULES, extensionOf, kindForFilename, kindForMime } from "../../shared/files";
+import { EXTENSION_OF_TYPE, KIND_OF_TYPE, sniff } from "../../shared/magic";
 import { api, ApiError } from "./api";
 
 function base64url(bytes: Uint8Array): string {
@@ -12,32 +13,41 @@ export async function readHead(blob: Blob, n = 4096): Promise<Uint8Array> {
   return new Uint8Array(await blob.slice(0, n).arrayBuffer());
 }
 
-/** Client-side first check (the server re-checks the stored bytes). */
-export function looksLike(kind: UploadKind, head: Uint8Array): boolean {
-  const s = (i: number, n: number) => String.fromCharCode(...head.subarray(i, i + n));
-  switch (kind) {
-    case "audio":
-      return s(0, 4) === "RIFF" || s(0, 4) === "OggS" || s(0, 4) === "fLaC" || s(0, 3) === "ID3" || s(4, 4) === "ftyp" || (head[0] === 0x1a && head[1] === 0x45) || (head[0] === 0xff && (head[1]! & 0xe0) === 0xe0);
-    case "slides":
-      return s(0, 4) === "%PDF" || s(0, 4) === "PK\u0003\u0004";
-    default:
-      return (head[0] === 0xff && head[1] === 0xd8) || s(1, 3) === "PNG" || (s(0, 4) === "RIFF" && s(8, 4) === "WEBP");
-  }
-}
-
 export interface Classified {
   file: File;
   kind: UploadKind | null;
   /** i18n key + vars describing why the file was rejected */
   problem: { key: string; vars?: Record<string, string | number> } | null;
+  /** extension of what the bytes really are (for picks named without one, e.g. "Recording") */
+  ext?: string;
+  /** must be converted in the browser before upload (CAF audio, HEIC photos) */
+  mustConvert?: boolean;
 }
 
+/**
+ * Client-side first check (the server re-checks the stored bytes). The kind comes from the extension,
+ * else from the MIME type the OS supplied, else from the bytes; phones often name a pick "Recording"
+ * or "audio" with no extension at all (Phase 22).
+ */
 export async function classify(file: File): Promise<Classified> {
-  const kind = kindForFilename(file.name);
-  if (!kind) return { file, kind: null, problem: { key: "studio.unsupported", vars: { ext: extensionOf(file.name) || "?" } } };
+  const ext = extensionOf(file.name);
+  const head = await readHead(file, 4096);
+  const type = sniff(head);
+  const convertAudio = CLIENT_CONVERT_EXTENSIONS.audio.includes(ext) || type === "audio/x-caf";
+  const convertPhoto = CLIENT_CONVERT_EXTENSIONS.photo.includes(ext) || /^image\/hei[cf]/i.test(file.type);
+  const sniffedKind: UploadKind | null = type ? (type === "audio/x-caf" ? "audio" : (KIND_OF_TYPE[type][0] ?? null)) : null;
+  const kind: UploadKind | null = kindForFilename(file.name) ?? (convertAudio ? "audio" : convertPhoto ? "photo" : null) ?? kindForMime(file.type) ?? sniffedKind;
+  if (!kind) return { file, kind: null, problem: { key: "studio.unsupported", vars: { ext: ext || file.type || "?" } } };
   if (file.size > KIND_RULES[kind].maxBytes) return { file, kind, problem: { key: "studio.tooLarge", vars: { kind, mb: Math.round(KIND_RULES[kind].maxBytes / 1024 / 1024) } } };
-  if (!looksLike(kind, await readHead(file, 64))) return { file, kind, problem: { key: "studio.mismatch" } };
-  return { file, kind, problem: null };
+  const sameFamily = kind === "photo" ? sniffedKind === "photo" || sniffedKind === "slide_image" || convertPhoto : sniffedKind === kind;
+  if (!sameFamily) return { file, kind, problem: { key: "studio.mismatch" } };
+  return { file, kind, problem: null, ext: type ? EXTENSION_OF_TYPE[type] : undefined, mustConvert: (kind === "audio" && convertAudio) || (kind === "photo" && convertPhoto) };
+}
+
+/** A pick named without an extension gets the real one, so the upload name passes the server's checks. */
+export function withExtension(name: string, ext: string | undefined): string {
+  if (!ext || extensionOf(name)) return name;
+  return `${name || "recording"}.${ext}`;
 }
 
 /** Quick duration preview from the browser's decoder (display only; billing uses the server value). */

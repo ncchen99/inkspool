@@ -1,4 +1,4 @@
-import type { DetectedType } from "./magic";
+import { isAdtsFrame, type DetectedType } from "./magic";
 
 /**
  * Server-side audio duration from container metadata, using ranged reads only (R2 `get` with
@@ -28,17 +28,27 @@ export const MAX_BITRATE: Partial<Record<DetectedType, number>> = {
   "audio/ogg": 640_000,
   "audio/webm": 640_000,
   "audio/mpeg": 640_000,
+  "audio/aac": 640_000,
+  // AMR-WB tops out at 23.85 kbps
+  "audio/amr": 32_000,
+  "audio/aiff": 4_700_000,
 };
+/** Phone videos (mp4 / mov with a video track): the size says little about the length of the talk. */
+export const VIDEO_MAX_BITRATE = 80_000_000;
 
 /** Never quote less than the file could physically hold at the format's maximum bitrate. */
-export function plausibleDurationMs(type: DetectedType, size: number, claimedMs: number | null): number | null {
+export function plausibleDurationMs(type: DetectedType, size: number, claimedMs: number | null, ceilingBps?: number): number | null {
   if (claimedMs == null) return null;
-  const ceiling = MAX_BITRATE[type] ?? 640_000;
+  const ceiling = ceilingBps ?? MAX_BITRATE[type] ?? 640_000;
   const floorMs = Math.ceil(((size * 8) / ceiling) * 1000);
   return Math.max(claimedMs, floorMs);
 }
 
 export async function audioDurationMs(type: DetectedType, size: number, read: RangeReader): Promise<number | null> {
+  if (type === "audio/mp4") {
+    const info = await mp4Info(size, read).catch(() => null);
+    return plausibleDurationMs(type, size, info?.ms ?? null, info?.video ? VIDEO_MAX_BITRATE : undefined);
+  }
   return plausibleDurationMs(type, size, await rawAudioDurationMs(type, size, read));
 }
 
@@ -61,6 +71,12 @@ async function rawAudioDurationMs(type: DetectedType, size: number, read: RangeR
         return webmDuration(await read(0, Math.min(size, 256 * 1024)));
       case "audio/mpeg":
         return await mp3Duration(size, read);
+      case "audio/aac":
+        return adtsDuration(await read(0, Math.min(size, 256 * 1024)), size);
+      case "audio/amr":
+        return amrDuration(await read(0, Math.min(size, 64 * 1024)), size);
+      case "audio/aiff":
+        return aiffDuration(await read(0, Math.min(size, 64 * 1024)));
       default:
         return null;
     }
@@ -105,6 +121,11 @@ export function flacDuration(b: Uint8Array): number | null {
 }
 
 async function mp4Duration(size: number, read: RangeReader): Promise<number | null> {
+  return (await mp4Info(size, read))?.ms ?? null;
+}
+
+/** mvhd duration plus whether the movie has a video track (hdlr "vide"). */
+async function mp4Info(size: number, read: RangeReader): Promise<{ ms: number | null; video: boolean } | null> {
   let offset = 0;
   for (let guard = 0; guard < 64 && offset + 8 <= size; guard++) {
     const h = await read(offset, 16);
@@ -118,9 +139,79 @@ async function mp4Duration(size: number, read: RangeReader): Promise<number | nu
     if (boxSize < header) return null;
     if (type === "moov") {
       const moov = await read(offset + header, Math.min(boxSize - header, 4 * 1024 * 1024));
-      return mvhdDuration(moov);
+      return { ms: mvhdDuration(moov), video: hasVideoTrack(moov) };
     }
     offset += boxSize;
+  }
+  return null;
+}
+
+export function hasVideoTrack(moov: Uint8Array): boolean {
+  for (let i = 0; i + 12 <= moov.length; i++) {
+    // hdlr box: size, "hdlr", version+flags (4), pre_defined (4), handler_type
+    if (moov[i] === 0x68 && ascii(moov, i, 4) === "hdlr" && ascii(moov, i + 12, 4) === "vide") return true;
+  }
+  return false;
+}
+
+const ADTS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000];
+
+/** ADTS AAC has no duration header: average the bitrate over the first frames (≈ exact for CBR, close for VBR). */
+export function adtsDuration(head: Uint8Array, size: number): number | null {
+  let i = 0;
+  if (ascii(head, 0, 3) === "ID3" && head.length >= 10) i = 10 + (((head[6]! & 0x7f) << 21) | ((head[7]! & 0x7f) << 14) | ((head[8]! & 0x7f) << 7) | (head[9]! & 0x7f));
+  const start = i;
+  let bytes = 0;
+  let seconds = 0;
+  for (let frames = 0; frames < 2000 && isAdtsFrame(head, i); frames++) {
+    const len = ((head[i + 3]! & 0x03) << 11) | (head[i + 4]! << 3) | (head[i + 5]! >> 5);
+    const rate = ADTS_RATES[(head[i + 2]! >> 2) & 0x0f]!;
+    const blocks = (head[i + 6]! & 0x03) + 1;
+    if (len < 7 || i + len > head.length) break;
+    bytes += len;
+    seconds += (blocks * 1024) / rate;
+    i += len;
+  }
+  if (!bytes || !seconds) return null;
+  return Math.round(((size - start) / (bytes / seconds)) * 1000);
+}
+
+// frame sizes incl. the 1-byte header, by frame type (AMR-NB modes 0–7 + SID; AMR-WB modes 0–8 + SID); 0 = no data
+const AMR_NB = [13, 14, 16, 18, 20, 21, 27, 32, 6, 0, 0, 0, 0, 0, 0, 1];
+const AMR_WB = [18, 24, 33, 37, 41, 47, 51, 59, 61, 6, 0, 0, 0, 0, 1, 1];
+
+/** AMR: 20 ms frames whose size depends on the mode byte; average over the first frames. */
+export function amrDuration(head: Uint8Array, size: number): number | null {
+  const wb = ascii(head, 0, 9) === "#!AMR-WB\n";
+  const sizes = wb ? AMR_WB : AMR_NB;
+  const start = wb ? 9 : 6;
+  let i = start;
+  let frames = 0;
+  while (frames < 3000 && i < head.length) {
+    const len = sizes[(head[i]! >> 3) & 0x0f]!;
+    if (!len) return null;
+    i += len;
+    frames++;
+  }
+  if (!frames) return null;
+  const avg = (i - start) / frames;
+  return Math.round(((size - start) / avg) * 20);
+}
+
+/** AIFF / AIFC: COMM chunk = channels (2), sample frames (4), bits (2), sample rate (80-bit extended float). */
+export function aiffDuration(b: Uint8Array): number | null {
+  let i = 12;
+  while (i + 8 <= b.length) {
+    const id = ascii(b, i, 4);
+    const len = u32be(b, i + 4);
+    if (id === "COMM" && i + 26 <= b.length) {
+      const frames = u32be(b, i + 10);
+      const exp = ((b[i + 16]! & 0x7f) << 8) | b[i + 17]!;
+      const mant = u32be(b, i + 18) * 2 ** 32 + u32be(b, i + 22);
+      const rate = mant * 2 ** (exp - 16383 - 63);
+      return rate > 0 ? Math.round((frames / rate) * 1000) : null;
+    }
+    i += 8 + len + (len & 1);
   }
   return null;
 }
