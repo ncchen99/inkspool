@@ -218,6 +218,8 @@ export class ClaudeGenerator implements HtmlGenerator {
   async designSystem(input: GenerationInput, task: DesignSystemTask): Promise<DesignSystemOutput> {
     const { final, usage, text } = await this.run(input.model, task.maxTokens, DESIGN_SYSTEM_PROMPT, buildDesignSystemContent(input, task), "high");
     if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    // Phase 24D: thinking can use the whole budget before any text; say so (and retry) instead of "format"
+    if (final.stop_reason === "max_tokens" && !/<\/inkspool-style>/i.test(text)) throw new GenerationError("版面系統超過長度上限", "truncated", true, usage);
     try {
       return { ...parseDesignSystem(text), usage, stopReason: final.stop_reason ?? "end_turn" };
     } catch (err) {

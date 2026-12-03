@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planGeneration, quote, SECTIONED_THRESHOLD_TOKENS, designOutputEstimate, type QuoteInput } from "../../shared/pricing";
+import { planGeneration, quote, SECTIONED_THRESHOLD_TOKENS, designOutputEstimate, DESIGN_SYSTEM_MAX_TOKENS, SECTION_RENDER_MAX_TOKENS, type QuoteInput } from "../../shared/pricing";
 import { groupBlueprintSections, sectionBlueprint, sliceTranscript, planSections } from "../../worker/lib/generation/plan";
 import { blueprintChapters, runQa } from "../../worker/lib/generation/qa";
 import { buildSectionContent, fallbackSectionHtml, parseDesignSystem, parseSection, sharedSectionBlock } from "../../worker/lib/generation/sections";
@@ -46,12 +46,11 @@ describe("Phase 24B planGeneration (one source of truth for quote and pipeline)"
     expect(single.plan?.path).toBe("single");
     const claude = (x: typeof long) => x.lines.find((l) => l.item === "claude")!;
     expect(claude(long).detail).toContain(`${long.plan!.sections} 段排版`);
-    // PM decision 1: +10–15 % model spend on long recordings (whole receipt; ≈ +15 % at 88 min)
-    expect(long.estimateMicros / single.estimateMicros).toBeLessThan(1.18);
-    expect(q(45).estimateMicros / q(45, false).estimateMicros).toBeLessThan(1.1);
+    // Phase 24D: priced from the real run (the single-pass estimate itself under-counts long designs)
+    expect(long.estimateMicros / single.estimateMicros).toBeLessThan(1.5);
     expect(long.estimateMicros).toBeLessThanOrEqual(long.capMicros);
     // the cap covers the design system + every section at its max + the 2-repair allowance
-    expect(long.claude!.maxTokens).toBe(12_000 + (long.plan!.sections + 2) * 10_000);
+    expect(long.claude!.maxTokens).toBe(DESIGN_SYSTEM_MAX_TOKENS + (long.plan!.sections + 2) * SECTION_RENDER_MAX_TOKENS);
     expect(long.lines.find((l) => l.item === "writer")!.label).toContain("分");
   });
 });
@@ -136,3 +135,19 @@ describe("Phase 24B prompt caching, parsing and fallback", () => {
     expect(q.hard).toEqual([]);
   });
 });
+
+describe("Phase 24D calibration against the real 68-minute Naval run (2026-12-04)", () => {
+  it("the sectioned quote's model lines land within ±10 % of the measured spend, under the cap", () => {
+    const q = quote({ audioDurationsMs: [67.9 * 60_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: false, slidePages: 0, slideImages: 0, photoCount: 8, secondary: "gemini", host: false, writer: "gemini", craftLevel: "crafted", architect: true, sectioned: true });
+    expect(q.plan?.path).toBe("sectioned");
+    // measured: blueprint US$1.3802, verify US$0.0092, 6 Gemini 4 Neon sections US$0.7168, design system + 6 renders US$1.6073
+    const measured = { architect: 1.3802, verify: 0.0092, writer: 0.7168, claude: 1.6073 };
+    const est = Object.keys(measured).reduce((a, k) => a + q.lines.find((l) => l.item === k)!.estimateMicros / 1e6, 0);
+    const cap = Object.keys(measured).reduce((a, k) => a + q.lines.find((l) => l.item === k)!.capMicros / 1e6, 0);
+    const actual = Object.values(measured).reduce((a, b) => a + b, 0);
+    expect(Math.abs(est - actual) / actual).toBeLessThan(0.1);
+    expect(cap).toBeGreaterThan(actual * 1.5);
+    for (const k of ["writer", "claude"] as const) expect(q.lines.find((l) => l.item === k)!.capMicros / 1e6).toBeGreaterThan(measured[k]);
+  });
+});
+

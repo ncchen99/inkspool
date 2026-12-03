@@ -1,8 +1,8 @@
 # Phase 24 RFC — Durable generation harness
 
-> Status: **approved — Option A** (PM review 2026-12-03). **24A, 24B and 24C implemented and live**
-> (2026-12-03); 24D (tuning from real usage) pending. Decisions are in §6; what shipped is in §6.1
-> (24A), §6.3 (24B) and §6.4 (24C).
+> Status: **approved — Option A** (PM review 2026-12-03). **24A–24D implemented and live**
+> (2026-12-03/04). Decisions are in §6; what shipped is in §6.1 (24A), §6.3 (24B), §6.4 (24C) and
+> §6.5 (24D, the real-provider benchmark and calibration).
 > Author: Claude (architect pass over `worker/lib/jobs/pipeline.ts`, `worker/workflow.ts`,
 > `worker/lib/generation/*`, `shared/pricing.ts`, and the production timeline of `job_ugdcerdsegaf2dfmkg23`).
 > Decision: PM approved **Option A** and the 24A → 24D rollout below (see §6).
@@ -592,4 +592,110 @@ default. It gives the same "pay for each section once" property as the 24A stage
       window, no chapter is duplicated, and only roster names appear;
     - window 2 fails once, and only window 2 re-runs before the reduce;
     - the reduce fails, the deterministic merge is used, and the job completes.
+
+### 6.5 What 24D measured and calibrated (real providers, 2026-12-04)
+
+**Run.**
+- Input: the 68-minute Naval podcast (67.9 min, 921 turns, Gemini cross-check, 8 photos), crafted,
+  standard depth, balanced charts.
+- Models: Claude Opus 5.5 and Gemini 4 Neon. Path: `sectioned`, 6 sections of 5–14 min.
+- Script: `scripts/bench-harness.ts`. It runs the same shared modules as the Workflow (`plan.ts`,
+  `sections.ts`, `harness.ts`, `qa.ts`) and checkpoints each step. Outputs are in
+  `benchmarks/2026-12-04-harness-24d/` (gitignored).
+- Gemini Files API chunked upload, live: 26.6 MB in 2 chunks, 26.3 s, file ACTIVE, then deleted.
+
+**Wall clock (the clean path)**
+
+| Step | Time | Tokens |
+|---|---|---|
+| blueprint (Claude, effort medium) | 523.0 s | 42.3k in, 59.7k out |
+| verify-entities | 9.0 s | 4 grounded queries |
+| plan | 0 s | 6 sections |
+| write-sections (6 × Gemini 4 Neon, ≤ 3 in flight) | 105.9 s (40.5–61.5 s each) | 77.2k in, 32.3k out |
+| design-system (effort high) | 149.0 s | 6.7k in + 5.2k cache read, 18.1k out |
+| render-sections (s0 alone 68.0 s, then s1–s5 at ≤ 3) | 165.3 s (37.9–80.8 s each) | 71k in + 78k cache read + 7.9k cache write, 44.0k out |
+| QA + assembly | < 1 s | — |
+| **Total** | **952 s (15.9 min)** | |
+
+- Projected after the 24D change below (design system runs alongside the writer): about 846 s.
+- Single-pass baseline on the same transcript (2026-12-01): 622 s. Its blueprint took 157 s and wrote
+  16k tokens; today's wrote 59.7k in 523 s.
+- Blueprint thinking varies widely on the same input. 16k vs 59.7k output, with 18.4k vs 29.2k
+  characters of notes, now dominates wall clock. The other stages took 429 s together.
+
+**Prompt cache**
+- Section 0 wrote 7,856 tokens (the shared design-system block). It read 5,212 (the system prompt,
+  already cached by the design-system call).
+- Sections 1–5 each read 13,068 and wrote 0: **5 / 5 hits (100 %)**, about 53 % of each section's input.
+
+**QA**
+- Pass 1: **0 hard defects, 0 repairs, 0 fallbacks.**
+- The only soft warning was `timestamp_tail_gap` on sections 0–3, a false positive (fixed below).
+
+**DOM and visual audit** (Playwright, 1440 light and dark, 375; seam screenshots):
+- One `data-mood="nocturne"`, one h1, 14 h2 (10 chapters plus the closing blocks), 10 kickers.
+- 4 SVGs, all with viewBox. Their `<title>` was stripped by the sanitizer (fixed below).
+- 7 of 8 photos placed. The fixed TOC has 14 links.
+- One type system: Fraunces, Inter, JetBrains Mono. No horizontal overflow at 375 px.
+- Seams: the same kicker, h2, blockquote and colour treatment across sections. The only seam artefact
+  was kicker times mixing `5:29` and `0:35:38` (fixed below).
+- Prose reads as one natural zh-TW piece; section starts carry no recap or "下一段" phrasing.
+
+**Cost: measured vs quote**
+
+| Line | Measured | Quote before 24D (est / cap) | Quote after 24D (est / cap) |
+|---|---|---|---|
+| Blueprint (Claude) | US$1.3802 | US$1.087 / 1.515 | US$1.156 / 1.923 |
+| Name check | US$0.0092 | US$0.063 / 0.126 | US$0.063 / 0.126 |
+| Writer (6 × Gemini 4 Neon) | US$0.7168 | US$0.479 / 1.457 | US$0.757 / 1.388 |
+| Design system + 6 sections (Claude) | US$1.6073 | US$1.172 / 4.113 | US$1.736 / 4.064 |
+| **Model total** | **US$3.7135** | US$2.80 (−25 %) / 7.21 | **US$3.71 (±0 %)** / 7.50 |
+
+- The design system cost about US$0.39 and the six renders about US$1.22.
+- Single pass on the same transcript (2026-12-01): US$1.88 model spend. That run's blueprint was
+  US$0.49, its writer was Gemini 4 Hydrogen at US$0.20 (the crafted tier has since moved to Neon), and
+  its design was US$1.18.
+- Comparing the design stage alone: sectioned US$1.61 vs single US$1.18 (+36 %). The single call used
+  49k of its 75k cap.
+- Absorbed by Inkspool during the run, before the fixes: three section-writer calls truncated at 6k
+  and one design-system call truncated at 12k (about US$0.27 for the design-system attempt).
+
+**Bugs found and fixed**
+1. **Section writer cap.** A 6k cap truncated every 14-min section on Gemini 4 Neon (thinking counts
+   against `maxOutputTokens`). `sectionWriterMaxTokens` now has a 12k floor, 2.5× the even share above
+   it. Measured per-section output was 4.5–6.8k.
+2. **Design-system budget.** At effort high, thinking used all 12k before any text, which surfaced as a
+   misleading "missing <inkspool-meta>" format error.
+   - `DESIGN_SYSTEM_MAX_TOKENS` is now 24k (measured 18.1k).
+   - A `max_tokens` stop without CSS is now a retryable `truncated` error.
+   - Section renders 10k → 16k (section 1 used 10.6k). Repairs 15k → 24k.
+3. **Per-section QA.** The tail gap was measured to the end of the recording, so every section but the
+   last warned. It is now measured to the section's own end (`tailEndMs`).
+4. **Sanitizer.** It dropped every `<title>`, including SVG accessible names (a bug from before
+   Phase 24). An SVG's `<title>` is now kept as escaped text only; a document `<title>` is still
+   dropped.
+5. **Kicker times.** `fmt()` is now always H:MM:SS, so every section's kickers match the
+   blueprint's.
+6. **Speed.** The design system needs only the blueprint, so it now runs alongside the section writers
+   in one `write-and-design-system` step. Each half keeps its R2 checkpoint.
+7. **Shared code.** QA, assembly, render task and repair targets moved to
+   `worker/lib/generation/harness.ts`. The Workflow and the benchmark run the same code.
+
+**Pricing calibration** (`shared/pricing.ts`)
+- Blueprint: 600 → 650 tok/min estimate (the mean of three real 68-min runs: 16k, 46.5k, 59.7k) and
+  700 → 1,000/min cap.
+- Design system: output estimate 7k → 18k.
+- Section renders: output factor 0.75 → 1.1 × nominal design output (measured 1.08×).
+- Sectioned writer: output 480 tok/min (measured 475). Input is sized from the visible blueprint notes
+  each section reads (measured 77k).
+- Published 1-hour examples were re-derived: clean NT$65–80, crafted NT$105–125. The measured
+  68-minute crafted run cost ≈ NT$126 (US$3.95 including STT and tip).
+
+**Follow-ups (not in 24D)**
+- Blueprint thinking variance (16k–60k output, 157–523 s). Consider a thinking cap or effort low
+  for the blueprint, judged on note quality.
+- The single-pass design estimate under-counts long records (estimated 32.7k vs 49k real at
+  68 min). Recalibrating it would move short-record prices, so it is a separate PM decision.
+- Section concurrency 3 → 5 would save about 15 s at 6 sections. Leave at 3 until rate limits are
+  known.
 

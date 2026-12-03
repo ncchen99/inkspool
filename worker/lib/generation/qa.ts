@@ -53,6 +53,8 @@ export interface QaInput {
   photoIds: string[];
   /** Phase 24B: check these chapters instead of the blueprint's whole plan (one section) */
   chapters?: BlueprintChapter[];
+  /** Phase 24D: the tail-gap check measures to here (a section's end), not the end of the recording */
+  tailEndMs?: number;
 }
 
 export interface QaResult {
@@ -236,7 +238,8 @@ export function runQa(i: QaInput): QaResult {
   const past = times.filter((t) => t > endS + 60);
   if (past.length) add({ code: "timestamp_past_end", severity: "hard", detail: `${past.length} timestamp(s) after the end of the recording (${fmt(endS)}), e.g. ${fmt(past[0]!)}` });
   const lastT = times.length ? Math.max(...times.filter((t) => t <= endS + 60), 0) : null;
-  if (lastT != null && endS - lastT > Math.max(180, endS / 10)) add({ code: "timestamp_tail_gap", severity: "soft", detail: `the last ${Math.round((endS - lastT) / 60)} min of the recording are not referenced` });
+  const tailS = i.tailEndMs != null ? i.tailEndMs / 1000 : endS;
+  if (lastT != null && tailS - lastT > Math.max(180, tailS / 10)) add({ code: "timestamp_tail_gap", severity: "soft", detail: `the last ${Math.round((tailS - lastT) / 60)} min of the recording are not referenced` });
 
   // markup
   const bal = tagBalance(article);
@@ -267,12 +270,12 @@ export function runQa(i: QaInput): QaResult {
   return { article, hard, soft, stats: { chapters: chapters.length, matched: matchedAt.length, proseCoverage: coverage, sizeRatio: ratio, svgs: bal.svgs.length, imbalance: bal.imbalance } };
 }
 
+/** H:MM:SS always (Phase 24D: matches the blueprint and the transcript, so section kickers look the same) */
 export function fmt(s: number): string {
   const t = Math.max(0, Math.round(s));
   const h = Math.floor(t / 3600);
   const m = Math.floor((t % 3600) / 60);
-  const sec = String(t % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  return `${h}:${String(m).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 }
 
 /** the defect list the single repair pass receives (appended to the design prompt) */

@@ -1,6 +1,6 @@
 import { blueprintTailGap } from "../generation/blueprint";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_RENDER_MAX_TOKENS, SECTION_REPAIR_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET } from "../../../shared/pricing";
+import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
@@ -21,10 +21,10 @@ import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
 import { assembleBlueprint, type WindowNotes } from "../generation/blueprintMap";
-import { betterOf, insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaDefect, type QaResult } from "../generation/qa";
+import { qaSections, repairTargets, sectionTask, type SectionRender, type SectionQaSummary } from "../generation/harness";
+import { insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaResult } from "../generation/qa";
 import { designSystemBlueprint, planSections, sectionBlueprint, sectionWriterNote, sliceReport, sliceTranscript, type SectionPlan } from "../generation/plan";
-import { fallbackSectionHtml, sectionBrief, sectionRepairNotes, sharedSectionBlock, type DesignSystemOutput, type SectionTask } from "../generation/sections";
-import { artDirectionWarnings } from "../generation/recordCss";
+import { sharedSectionBlock, type DesignSystemOutput } from "../generation/sections";
 import type { GenerationMeta } from "../generation/parse";
 import { providerDiagnostic } from "./diagnostics";
 import { extractUrls, fetchReferences, referenceBlock } from "../assets/urlFetch";
@@ -485,8 +485,15 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         // Phase 24B: long records are written and designed in sections sharing one design system
         const plan = await step.do("plan", () => stagePlan(g));
         if (plan.path === "sectioned") {
-          await step.do("write-sections", () => stageWriteSections(g));
-          sectioned = await step.do("design-system", () => stageDesignSystem(g));
+          // Phase 24D: the design system needs only the blueprint, so it runs while the sections are
+          // written (measured: writer 106 s, design system 149 s at 68 min). Each half keeps its own R2
+          // checkpoint, so a retry of this step re-runs only the half that failed.
+          sectioned = await step.do("write-and-design-system", async () => {
+            const [w, d] = await Promise.allSettled([stageWriteSections(g), stageDesignSystem(g)]);
+            if (w.status === "rejected") throw w.reason;
+            if (d.status === "rejected") throw d.reason;
+            return d.value;
+          });
         } else await step.do("write", () => stageWrite(g));
       }
     }
@@ -1112,22 +1119,10 @@ interface SavedPlan {
   sections: SectionPlan[];
   designOutputEstimate: number;
 }
-interface SavedSection {
-  html?: string;
-  usage: ModelUsage[];
-  stopReason?: string;
-  failed?: boolean;
-}
+type SavedSection = SectionRender;
 interface SavedDesignSystem extends Partial<Omit<DesignSystemOutput, "usage">> {
   usage: ModelUsage[];
   failed?: boolean;
-}
-interface SectionQaSummary {
-  index: number;
-  hard: QaDefect["code"][];
-  soft: QaDefect["code"][];
-  repaired: boolean;
-  fallback: boolean;
 }
 const secKey = (jobId: string, kind: "manuscript" | "render" | "repair" | "attempts-w" | "attempts-r", i: number) =>
   work(jobId, kind === "manuscript" ? `manuscript/s${i}.md.json` : kind === "render" ? `sections/s${i}.json` : kind === "repair" ? `sections/r${i}.json` : `attempts/${kind}-${i}.json`);
@@ -1286,13 +1281,8 @@ async function stageRenderSections(g: GenCtx, mode: "render" | "repair"): Promis
     for (const sec of plan.sections) if (!(await getJson<SavedSection>(env, secKey(g.jobId, "render", sec.index)))) targets.push({ index: sec.index, notes: null, truncated: false });
   } else {
     const qa1 = (await getJson<SavedQa & { sections?: SectionQaSummary[]; defects?: Record<number, QaResult> }>(env, work(g.jobId, QA_KEY.design)))!;
-    const bad = (qa1.sections ?? []).filter((x) => x.hard.length).sort((a, b) => b.hard.length - a.hard.length || a.index - b.index);
     targets = [];
-    for (const x of bad.slice(0, SECTION_REPAIR_CAP)) {
-      if (await getJson<SavedSection>(env, secKey(g.jobId, "repair", x.index))) continue;
-      const d = qa1.defects?.[x.index];
-      targets.push({ index: x.index, notes: sectionRepairNotes(x.index, d?.hard ?? x.hard.map((code) => ({ code, detail: code }))), truncated: x.hard.includes("truncated") });
-    }
+    for (const t of repairTargets(qa1.sections ?? [], qa1.defects ?? {}, SECTION_REPAIR_CAP)) if (!(await getJson<SavedSection>(env, secKey(g.jobId, "repair", t.index)))) targets.push(t);
     if (targets.length) await jobEvent(env.DB, g.jobId, "generating", `檢查與修補（${targets.length} 處）：只重排有缺漏的段落，其他段落不動（不另外收費）。`);
   }
   if (!targets.length) return 0;
@@ -1304,24 +1294,13 @@ async function stageRenderSections(g: GenCtx, mode: "render" | "repair"): Promis
   const bp = (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json")))?.text ?? "";
   const gen = generator(env);
   const layout = ds.layout ?? {};
-  const assigned = (i: number) => Object.entries(layout.photos ?? {}).filter(([, s]) => Number(s) === i).map(([id]) => id);
   const errors: unknown[] = [];
   let done = mode === "render" ? n - targets.length : 0;
 
   const renderOne = async (t: { index: number; notes: string | null; truncated: boolean }) => {
     const sec = plan.sections[t.index]!;
     const ms = await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", t.index));
-    const ids = new Set(assigned(t.index));
-    const brief = sectionBrief({
-      index: t.index,
-      sections: plan.sections,
-      manuscript: ms?.text || null,
-      blueprintExcerpt: sectionBlueprint(bp, plan.sections, t.index),
-      layout,
-      photos: photos.filter((p) => ids.has(p.id)),
-      transcriptExcerpt: ms?.text ? null : compactLines(sliceTranscript(src.primary, sec).segments, g.speakerNames),
-    });
-    const task: SectionTask = { index: t.index, total: n, shared, brief, images: images.filter((im) => ids.has(im.id)), repairNotes: t.notes, maxTokens: t.truncated ? SECTION_REPAIR_MAX_TOKENS : SECTION_RENDER_MAX_TOKENS };
+    const task = sectionTask({ index: t.index, sections: plan.sections, shared, layout, blueprint: bp, manuscript: ms?.text || null, transcriptExcerpt: ms?.text ? null : compactLines(sliceTranscript(src.primary, sec).segments, g.speakerNames), photos, images, repair: t.notes ? { notes: t.notes, truncated: t.truncated } : null });
     if (mode === "render") await jobEvent(env.DB, g.jobId, "generating", `排版第 ${t.index + 1}／${n} 章`);
     try {
       const out = await gen.renderSection!(base, task);
@@ -1373,42 +1352,16 @@ async function stageAssembleSections(g: GenCtx, pass: 1 | 2): Promise<{ hard: nu
   const endMs = Math.max(src.primary.durationMs, ...src.primary.segments.map((x) => x.endMs));
   const assetIds = Object.keys(src.assets.assets);
   const layout = ds.layout ?? {};
-  const htmls: string[] = [];
-  const summaries: SectionQaSummary[] = [];
-  const defects: Record<number, QaResult> = {};
-  const fallbacks: number[] = [];
+  const renders: (SectionRender | null)[] = [];
+  const repairs: (SectionRender | null)[] = [];
+  const manuscripts: (string | null)[] = [];
   for (const sec of plan.sections) {
-    const i = sec.index;
-    const ms = (await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", i)))?.text || null;
-    const photoIds = Object.entries(layout.photos ?? {}).filter(([, s]) => Number(s) === i).map(([id]) => id);
-    const check = (r: SavedSection | null): { qa: QaResult; html: string } | null => {
-      if (!r || r.failed || !r.html) return null;
-      const qa = runQa({ article: r.html, style: "", stopReason: r.stopReason, chapters: sec.chapters, manuscript: ms, durationMs: endMs, assetIds, photoIds });
-      // art direction is checked once for the whole record, not per fragment
-      qa.soft = qa.soft.filter((d) => d.code !== "art_direction");
-      return { qa, html: qa.article };
-    };
-    const first = check(await getJson<SavedSection>(env, secKey(g.jobId, "render", i)));
-    const repairRaw = pass === 2 ? await getJson<SavedSection>(env, secKey(g.jobId, "repair", i)) : null;
-    const second = check(repairRaw);
-    let pick = first && second ? betterOf(first, second) : (second ?? first);
-    const failedQa: QaResult = { article: "", hard: [{ code: "render_failed", severity: "hard", detail: `section ${i + 1} was not rendered` }], soft: [], stats: { chapters: sec.chapters.length, matched: 0, proseCoverage: null, sizeRatio: null, svgs: 0, imbalance: 0 } };
-    const qa = pick?.qa ?? failedQa;
-    let html = pick?.html ?? "";
-    let fallback = false;
-    if (pass === 2 && qa.hard.length) {
-      html = fallbackSectionHtml(sec.chapters, ms);
-      fallback = true;
-      fallbacks.push(i);
-      pick = null;
-    }
-    if (qa.hard.length) defects[i] = qa;
-    summaries.push({ index: i, hard: qa.hard.map((d) => d.code), soft: qa.soft.map((d) => d.code), repaired: !!second && pick === second, fallback });
-    htmls.push(html);
+    renders.push(await getJson<SectionRender>(env, secKey(g.jobId, "render", sec.index)));
+    repairs.push(pass === 2 ? await getJson<SectionRender>(env, secKey(g.jobId, "repair", sec.index)) : null);
+    manuscripts.push((await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", sec.index)))?.text || null);
   }
-  const soft = artDirectionWarnings(ds.style ?? "", `${ds.header ?? ""}${htmls.join("")}`);
-  let article = `${ds.header}\n${htmls.join("\n")}\n</article>`;
-  article = sanitizeHtml(article);
+  const { body, summaries, defects, fallbacks, artWarnings: soft } = qaSections({ sections: plan.sections, header: ds.header ?? "", style: ds.style ?? "", layout, renders, repairs, manuscripts, endMs, assetIds, pass });
+  let article = sanitizeHtml(body);
   if (g.options.attachTranscript) article = appendToArticle(article, transcriptDetails(src.primary.segments, g.speakerNames, src.report, lang));
   article = assignBlockIds(article);
   await audit(env, g.jobId, "harness.qa", {

@@ -84,3 +84,26 @@ describe("Phase 24A deterministic QA gate", () => {
     expect(betterOf(b, a).n).toBe(2);
   });
 });
+
+describe("Phase 24D fixes from the real 68-minute run", () => {
+  it("the sanitizer keeps an SVG's <title> (text only, escaped) and still drops the document <title>", async () => {
+    const { sanitizeHtml } = await import("../../worker/lib/generation/sanitize");
+    const out = sanitizeHtml('<title>doc</title><svg viewBox="0 0 10 10"><title>發言 <b>比例</b> &amp; <img src=x onerror=alert(1)></title><rect width="4" height="4"/></svg><p>a</p>');
+    expect(out).toContain("<title>發言 比例 &amp; </title>");
+    expect(out).not.toContain("doc");
+    expect(out).not.toMatch(/onerror|<img|<b>/);
+    expect(out.match(/<title>/g)).toHaveLength(1);
+  });
+
+  it("a section's tail gap is measured to the section's end, not the end of the recording", () => {
+    const art = `<article class="ink-record">${section("0:00:00–0:04:00", "網站要不要搬家", PROSE[0]!)}${section("0:04:00–0:08:00", "三月和四月要聊什麼", PROSE[1]!)}</article>`;
+    const chapters = blueprintChapters(BLUEPRINT).slice(0, 2);
+    expect(runQa({ ...base({ article: art, manuscript: null }), chapters, durationMs: 60 * 60_000 }).soft.map((d) => d.code)).toContain("timestamp_tail_gap");
+    expect(runQa({ ...base({ article: art, manuscript: null }), chapters, durationMs: 60 * 60_000, tailEndMs: 8 * 60_000 }).soft.map((d) => d.code)).not.toContain("timestamp_tail_gap");
+  });
+
+  it("kicker times are always H:MM:SS so every section's kickers look the same", () => {
+    const html = insertFallbacks(CLEAN.replace(/<p class="ink-kicker"><span class="ts">4:00–8:00[\s\S]*?<\/h2><p>[\s\S]*?<\/p>/, ""), [blueprintChapters(BLUEPRINT)[1]!], null);
+    expect(html).toContain('<span class="ts">0:04:00–0:08:00</span>');
+  });
+});

@@ -103,6 +103,9 @@ export function sanitizeHtml(html: string): string {
   let out = "";
   let i = 0;
   const n = html.length;
+  // Phase 24D: an SVG's <title> is its accessible name (the design prompt and QA require it); a
+  // document <title> is still dropped. Inside <svg> the title keeps its text only, escaped.
+  let svgDepth = 0;
   while (i < n) {
     const lt = html.indexOf("<", i);
     if (lt < 0) {
@@ -123,6 +126,7 @@ export function sanitizeHtml(html: string): string {
     const close = /^<\/([A-Za-z][A-Za-z0-9:-]*)\s*>/.exec(html.slice(lt, lt + 80));
     if (close) {
       const name = close[1]!.toLowerCase();
+      if (name === "svg") svgDepth = Math.max(0, svgDepth - 1);
       if (!DROP_WITH_CONTENT.has(name) && !UNWRAP.has(name)) out += `</${name}>`;
       i = lt + close[0].length;
       continue;
@@ -157,6 +161,11 @@ export function sanitizeHtml(html: string): string {
       const m = endRe.exec(rest);
       const content = m ? rest.slice(0, m.index) : rest;
       i = m ? tagEnd + m.index + m[0].length : n;
+      if (name === "title" && svgDepth > 0) {
+        const text = content.replace(/<[^>]*>/g, "").replace(/&(?!#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        out += `<title>${text}</title>`;
+        continue;
+      }
       if (name === "script") {
         if (/\bsrc\s*=/i.test(rawAttrs)) continue;
         const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(rawAttrs)?.[1]?.toLowerCase();
@@ -181,6 +190,7 @@ export function sanitizeHtml(html: string): string {
       continue;
     }
     if (UNWRAP.has(name)) continue;
+    if (name === "svg" && !selfClosing) svgDepth++;
     out += `<${name}${cleanAttrs(name, rawAttrs)}${selfClosing && !VOID.has(name) ? " /" : ""}>`;
   }
   return out;

@@ -328,7 +328,9 @@ export function outputEstimateFor(mode: Mode, depth: Depth, chart: ChartDensity,
  */
 // measured: a dense 68-minute, 4-speaker podcast produced a 46.5k-token blueprint at effort medium
 // (≈ 685 tokens/min incl. thinking); a 12k + 220/min cap truncated it. Estimate from data, generous cap.
-export const BLUEPRINT_BUDGET = { estimate: 3_000, max: 16_000, estimatePerMin: 600, maxPerMin: 700 };
+// Phase 24D: three real 68-minute blueprints used 16k, 46.5k and 59.7k output tokens (adaptive thinking
+// varies run to run on the same transcript); estimate at the mean (≈ 650/min), cap above the largest
+export const BLUEPRINT_BUDGET = { estimate: 3_000, max: 16_000, estimatePerMin: 650, maxPerMin: 1_000 };
 export const BLUEPRINT_SYSTEM_TOKENS = 3_500;
 
 /** ≤ 8,000 characters of page text ≈ 8k tokens (CJK is about one token per character). */
@@ -382,11 +384,14 @@ export interface GenerationPlan {
 export const DESIGN_VISIBLE_TOKENS_PER_MIN: Record<Depth, number> = { brief: 400, standard: 600, detailed: 960 };
 export const SECTIONED_THRESHOLD_TOKENS = 24_000;
 export const SECTION_MINUTES = { min: 8, target: 11.5, max: 15 };
-export const DESIGN_SYSTEM_MAX_TOKENS = 12_000;
-export const DESIGN_SYSTEM_OUTPUT_ESTIMATE = 7_000;
-export const SECTION_RENDER_MAX_TOKENS = 10_000;
+// Phase 24D (real run): at effort high, adaptive thinking spent all of a 12k budget before writing a
+// character; max_tokens is a ceiling (billed only when used), so give thinking room
+export const DESIGN_SYSTEM_MAX_TOKENS = 24_000;
+// measured 18.1k (thinking at effort high + ≈ 9.5k chars of CSS, layout contract, header and .tldr)
+export const DESIGN_SYSTEM_OUTPUT_ESTIMATE = 18_000;
+export const SECTION_RENDER_MAX_TOKENS = 16_000;
 /** a repair of a truncated section gets 1.5× the room */
-export const SECTION_REPAIR_MAX_TOKENS = 15_000;
+export const SECTION_REPAIR_MAX_TOKENS = 24_000;
 export const SECTION_REPAIR_CAP = 2;
 export const SECTION_CONCURRENCY = 3;
 /** shared prefix every section render reads from the cache: system + design system + layout contract + outline */
@@ -396,7 +401,10 @@ export const WRITER_SECTION_SUMMARY_TOKENS = 2_000;
  * Section render output (visible + thinking at effort medium) relative to the nominal design estimate:
  * observed ≈ 280 visible tok/min × 1.6 ≈ 450/min, against the 600/min the threshold is expressed in.
  */
-export const SECTION_OUTPUT_FACTOR = 0.75;
+// Phase 24D: measured 44.0k output over 6 sections against a nominal 40.7k (1.08×; the RFC's 0.75 was low)
+export const SECTION_OUTPUT_FACTOR = 1.1;
+/** Phase 24D: sectioned Gemini writer output incl. thinking (measured 32.3k at 68 min on Gemini 4 Neon) */
+export const SECTION_WRITER_OUTPUT_PER_MIN = 480;
 
 /**
  * Phase 24C: visible blueprint notes per minute (observed ≈ 350/min standard, Phase 24 RFC §3.1). Above
@@ -455,9 +463,13 @@ export function planGeneration(i: { mode: Mode; depth: Depth; chartDensity: Char
   return { path: "sectioned", sections, windows: 1, designOutputEstimate: est };
 }
 
-/** per-section writer cap: an even share of the whole-manuscript cap with headroom, never below 6k */
+/**
+ * Per-section writer cap. Phase 24D (real 68-min run): a 6k cap truncated every 14-minute section on
+ * Gemini 4 Neon (thinking counts against maxOutputTokens, and a section is written more densely than its
+ * share of one long draft). Floor 12k, 2.5× the even share above that.
+ */
 export function sectionWriterMaxTokens(wholeMax: number, sections: number): number {
-  return Math.max(6_000, Math.ceil((wholeMax / Math.max(1, sections)) * 1.6));
+  return Math.max(12_000, Math.ceil((wholeMax / Math.max(1, sections)) * 2.5));
 }
 
 /**
@@ -608,15 +620,16 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     if (sectioned) {
       // each section: system + global summary + its chapters' notes + its transcript slice (±30 s)
       const n = plan.sections;
-      const bp = blueprintTokens(input, minutes).outEstimate;
-      const inTok = Math.round(n * (WRITER_SYSTEM_TOKENS + WRITER_SECTION_SUMMARY_TOKENS + INPUT_ESTIMATE.primaryPerMinute) + bp + minutes * INPUT_ESTIMATE.primaryPerMinute + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS);
+      // each section reads its chapters' visible notes (not the blueprint's thinking): measured 77k input at 68 min
+      const inTok = Math.round(n * (WRITER_SYSTEM_TOKENS + WRITER_SECTION_SUMMARY_TOKENS + INPUT_ESTIMATE.primaryPerMinute) + blueprintVisibleEstimate(input.depth, minutes) + minutes * INPUT_ESTIMATE.primaryPerMinute + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS);
       const secMax = sectionWriterMaxTokens(w.outMax, n);
-      writer = { inputTokens: inTok, outputEstimate: w.outEstimate, maxTokens: secMax * n };
+      const outEst = Math.round(minutes * SECTION_WRITER_OUTPUT_PER_MIN);
+      writer = { inputTokens: inTok, outputEstimate: outEst, maxTokens: secMax * n };
       lines.push({
         item: "writer",
         label: `文字撰寫（${writerLabel(chain[0]!)}，分 ${n} 段）`,
-        detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
-        estimateMicros: Math.round(inTok * wr.input + w.outEstimate * wr.output),
+        detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(outEst)} 輸出 tokens`,
+        estimateMicros: Math.round(inTok * wr.input + outEst * wr.output),
         capMicros: Math.round(inTok * INPUT_ESTIMATE.capFactor * wr.input + secMax * n * wr.output),
       });
     } else {
@@ -646,13 +659,14 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
     const r = claudeRate(model, rates);
     const n = plan.sections;
-    const bp = architect?.outputEstimate ?? blueprintTokens(input, minutes).outEstimate;
     const images = Math.min(INPUT_ESTIMATE.maxImages, (input.useSlides ? input.slideImages : 0) + input.photoCount);
     // the design system sees the blueprint without per-chapter notes (≈ 4k) + photo labels + the outline
     const dsIn = INPUT_ESTIMATE.systemPrompt + 4_000 + images * 60 + 1_000;
-    const perSectionIn = Math.round((writer?.outputEstimate ?? 0) / n + bp / n + (images / n) * INPUT_ESTIMATE.imageTokens + 800);
-    // each photo goes to one section (layout contract); +1 image of slack per section
-    const perSectionCapIn = Math.round((writer?.maxTokens ?? 0) / n + bp / n + (Math.ceil(images / n) + 1) * INPUT_ESTIMATE.imageTokens + 800);
+    // a section reads its manuscript share + its chapters' visible notes + the global summary (measured ≈ 11.8k
+    // uncached per section at 68 min); each photo goes to one section, +1 image of slack in the cap
+    const bpVisible = blueprintVisibleEstimate(input.depth, minutes);
+    const perSectionIn = Math.round((writer?.outputEstimate ?? 0) / n + bpVisible / n + WRITER_SECTION_SUMMARY_TOKENS + (images / n) * INPUT_ESTIMATE.imageTokens + 800);
+    const perSectionCapIn = Math.round((writer?.maxTokens ?? 0) / n + bpVisible / n + WRITER_SECTION_SUMMARY_TOKENS + (Math.ceil(images / n) + 1) * INPUT_ESTIMATE.imageTokens + 800);
     const perSectionOut = Math.min(SECTION_RENDER_MAX_TOKENS, Math.round((plan.designOutputEstimate * SECTION_OUTPUT_FACTOR) / n));
     const prefix = SECTION_PREFIX_TOKENS;
     const est = Math.round(

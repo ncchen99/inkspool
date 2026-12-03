@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 24C complete — durable harness 24A + 24B + 24C shipped (24D tuning planned in `docs/PHASE24_HARNESS_SPEC.md`)
+- **Current Phase**: Phase 24D complete — durable harness 24A–24D shipped and calibrated on a real 68-minute run
 - **Overall Status**: Phase 1–23 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,13 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 24D deliverables — real 68-minute sectioned benchmark and calibration
+- Real providers (Claude Opus 5.5, Gemini 4 Neon) on the 68-min Naval transcript, sectioned into 6: 952 s total (blueprint 523 s, writer 106 s, design system 149 s, sections 165 s); prompt cache 5/5 hits (13,068 tokens read per section); QA 0 hard, 0 repairs, 0 fallbacks; model spend US$3.71 vs quote US$2.80 before → US$3.71 after calibration (cap US$7.50)
+- Live Gemini Files API chunked upload: 26.6 MB in 2 chunks, ACTIVE, deleted
+- Fixed: section writer cap (6k truncated every section → 12k floor), design-system budget (12k all thinking → 24k + truncation error), section render 10k → 16k, per-section tail-gap false positive, sanitizer stripping SVG `<title>`, kicker time format; design system now runs alongside the section writers
+- Pricing recalibrated (blueprint 650/min, design system 18k, section factor 1.1, sectioned writer 480/min); published 1-hour examples clean NT$65–80, crafted NT$105–125
+- `scripts/bench-harness.ts` (real-provider benchmark on the shared harness modules); measured table in `docs/PHASE24_HARNESS_SPEC.md` §6.5
 
 ## Phase 24C deliverables — sectioned blueprint map-reduce for 2–3 hour recordings
 - `planGeneration()` → `"sectioned-blueprint"` above 40k estimated visible blueprint notes (≈ > 114 min standard, > 80 min detailed); `HARNESS_SECTIONED=0` still forces single
@@ -313,6 +320,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-04`: Phase 24D — real 68-minute sectioned harness benchmark and calibration.
 - `2026-12-03`: Phase 24C — sectioned blueprint map-reduce for 2–3 hour recordings.
 - `2026-12-03`: Phase 24B — adaptive sectioned harness, shared design system, per-section repair.
 - `2026-12-03`: Phase 24A — durable generation steps, deterministic QA gate, targeted repair.
