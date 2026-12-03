@@ -1,3 +1,4 @@
+import type { JobStatus } from "../../shared/types";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Shell } from "../components/Shell";
 import { Moku } from "../components/mascot/Moku";
@@ -10,6 +11,8 @@ import { dateFormatter, useI18n } from "../lib/i18n";
 import type { FolderColor, FolderDTO, RecordDTO } from "../../shared/types";
 
 const COLORS: FolderColor[] = ["ink", "vermilion", "cobalt", "sage", "amber", "brass"];
+
+const STAGE_KEY: Partial<Record<JobStatus, string>> = { queued: "upload", transcribing: "stt", deleting_audio: "delete", cross_checking: "cross", generating: "gen" };
 
 export function Library() {
   const { me } = useSession();
@@ -163,6 +166,24 @@ export function Library() {
               <span>{t("library.exportAll")}</span>
             </a>
           </div>
+          {(me?.activeJobs?.length ?? 0) > 0 && (
+            <section className="lib-running" aria-labelledby="lib-running-title" data-testid="library-running">
+              <h2 id="lib-running-title" className="lib-running-title">
+                {t("library.running")}
+              </h2>
+              <ul>
+                {me!.activeJobs!.map((j) => (
+                  <li key={j.id}>
+                    <Link to={`/jobs/${j.id}`} className="lib-running-row" data-testid="running-row">
+                      <span className="job-pill-dot" aria-hidden="true" />
+                      <span className="lib-running-name">{j.title || t("library.untitledJob")}</span>
+                      <span className="lib-running-stage">{t(`stages.${STAGE_KEY[j.status] ?? "gen"}`)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <label className="search">
             <IconSearch size={18} />
             <input type="search" placeholder={t("library.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("library.searchAria")} data-testid="library-search" />

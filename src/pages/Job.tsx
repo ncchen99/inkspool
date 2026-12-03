@@ -3,13 +3,13 @@ import { Shell } from "../components/Shell";
 import { Moku, type MokuState } from "../components/mascot/Moku";
 import { ReceiptLedger } from "../components/CostLedger";
 import { Badge, Button, Empty, Spinner, useToast } from "../components/ui";
-import { IconAlert, IconArrowRight, IconCheck, IconShield } from "../components/icons";
+import { IconAlert, IconArrowRight, IconCheck } from "../components/icons";
 import { api, ApiError, errorText } from "../lib/api";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
-import { dateFormatter, hasKey, useI18n } from "../lib/i18n";
+import { hasKey, useI18n } from "../lib/i18n";
 import { formatDuration } from "../../shared/files";
-import type { JobDTO, JobStatus } from "../../shared/types";
+import { ACTIVE_JOB_STATUSES, type JobDTO, type JobStatus } from "../../shared/types";
 
 const STAGES: { key: string; status: JobStatus }[] = [
   { key: "upload", status: "queued" },
@@ -20,6 +20,7 @@ const STAGES: { key: string; status: JobStatus }[] = [
   { key: "done", status: "completed" },
 ];
 const ORDER: JobStatus[] = STAGES.map((s) => s.status);
+const TERMINAL: JobStatus[] = ["completed", "failed", "cancelled"];
 
 function mokuFor(s: JobStatus): MokuState {
   if (s === "failed") return "error";
@@ -30,37 +31,119 @@ function mokuFor(s: JobStatus): MokuState {
 }
 
 export function JobPage({ id }: { id: string }) {
-  const { search } = useRouter();
+  const { search, navigate } = useRouter();
   const { me, refresh } = useSession();
   const { t, locale } = useI18n();
   const toast = useToast();
   const [job, setJob] = useState<JobDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const timeFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "medium" });
+  const [conn, setConn] = useState<"ok" | "retrying" | "offline">("ok");
 
+  // Phase 23: phones drop the event stream when locked or backgrounded. Reconnect with backoff
+  // (1 → 2 → 4 → 8 s), and on wake / pageshow / online snap to the latest state first. A job that
+  // finished while the page was away opens its record; a calm note appears only after 3 s of trouble.
   useEffect(() => {
     let closed = false;
     let es: EventSource | null = null;
     let poll: ReturnType<typeof setInterval> | null = null;
-    const load = () =>
-      api<JobDTO>(`/api/jobs/${id}`)
-        .then((j) => !closed && setJob(j))
-        .catch((e) => !closed && setError(e instanceof ApiError && e.status === 404 ? "notFound" : String(e?.message ?? e)));
-    void load();
-    if ("EventSource" in window) {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let slowTimer: ReturnType<typeof setTimeout> | null = null;
+    let retry = 0;
+    let current: JobDTO | null = null;
+    let away = false;
+    const done = (j: JobDTO | null) => !!j && TERMINAL.includes(j.status);
+    const healthy = () => {
+      retry = 0;
+      if (slowTimer) clearTimeout(slowTimer);
+      slowTimer = null;
+      setConn("ok");
+    };
+    const trouble = () => {
+      if (!slowTimer) slowTimer = setTimeout(() => !closed && setConn(navigator.onLine === false ? "offline" : "retrying"), 3000);
+    };
+    const apply = (j: JobDTO) => {
+      const wasRunning = !!current && !done(current);
+      current = j;
+      setJob(j);
+      if (done(j)) {
+        es?.close();
+        es = null;
+        // finished while the phone was locked or the stream was down: go straight to the record
+        if (j.status === "completed" && j.recordId && wasRunning && away) navigate(`/records/${j.recordId}`);
+      }
+    };
+    const schedule = (fn: () => void) => {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = setTimeout(fn, Math.min(8000, 1000 * 2 ** retry++));
+    };
+    const load = async (): Promise<boolean> => {
+      try {
+        const j = await api<JobDTO>(`/api/jobs/${id}`);
+        if (closed) return false;
+        apply(j);
+        healthy();
+        return true;
+      } catch (e) {
+        if (closed) return false;
+        if (e instanceof ApiError && e.status === 404) {
+          setError("notFound");
+          return false;
+        }
+        trouble();
+        return false;
+      }
+    };
+    const open = () => {
+      if (closed || es || done(current)) return;
+      if (!("EventSource" in window)) {
+        poll ??= setInterval(() => void load(), 2500);
+        return;
+      }
       es = new EventSource(`/api/jobs/${id}/events`);
-      es.addEventListener("job", (e) => !closed && setJob(JSON.parse((e as MessageEvent).data) as JobDTO));
+      es.onopen = healthy;
+      es.addEventListener("job", (e) => {
+        if (closed) return;
+        apply(JSON.parse((e as MessageEvent).data) as JobDTO);
+        away = false;
+        healthy();
+      });
       es.onerror = () => {
         es?.close();
-        if (!poll) poll = setInterval(load, 2500);
+        es = null;
+        if (closed || done(current)) return;
+        away = true;
+        trouble();
+        schedule(() => void load().then((ok) => (ok ? open() : es || schedule(reconnect))));
       };
-    } else poll = setInterval(load, 2500);
+    };
+    const reconnect = () => void load().then((ok) => (ok ? open() : schedule(reconnect)));
+    const wake = () => {
+      if (closed || document.visibilityState === "hidden") return;
+      retry = 0;
+      es?.close();
+      es = null;
+      void load().then((ok) => (ok ? open() : schedule(reconnect)));
+    };
+    const hide = () => {
+      if (document.visibilityState === "hidden") away = true;
+    };
+    void load().then((ok) => (ok ? open() : schedule(reconnect)));
+    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", wake);
+    window.addEventListener("online", wake);
     return () => {
       closed = true;
       es?.close();
       if (poll) clearInterval(poll);
+      if (retryTimer) clearTimeout(retryTimer);
+      if (slowTimer) clearTimeout(slowTimer);
+      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", wake);
+      window.removeEventListener("online", wake);
     };
-  }, [id]);
+  }, [id, navigate]);
 
   useEffect(() => {
     if (job?.status === "completed" || job?.status === "failed") void refresh();
@@ -83,6 +166,11 @@ export function JobPage({ id }: { id: string }) {
       <Shell>
         <div className="center-pad">
           <Spinner />
+          {conn !== "ok" && (
+            <p className="conn-note" role="status" data-testid="reconnecting">
+              {t(conn === "offline" ? "job.offline" : "job.reconnecting")}
+            </p>
+          )}
         </div>
       </Shell>
     );
@@ -106,6 +194,17 @@ export function JobPage({ id }: { id: string }) {
               <IconArrowRight size={18} />
             </Link>
           )}
+          {conn !== "ok" && !TERMINAL.includes(job.status) && (
+            <p className="conn-note" role="status" data-testid="reconnecting">
+              {t(conn === "offline" ? "job.offline" : "job.reconnecting")}
+            </p>
+          )}
+          {ACTIVE_JOB_STATUSES.includes(job.status) && (
+            <p className="job-background" data-testid="job-background">
+              <span>{t("job.background")}</span>
+              <Link to="/">{t("job.startAnother")}</Link>
+            </p>
+          )}
           {failed && (
             <div className="row">
               <Link to="/" className="btn btn-primary btn-md">
@@ -123,26 +222,15 @@ export function JobPage({ id }: { id: string }) {
             const sIdx = ORDER.indexOf(s.status);
             const state = failed ? (sIdx < idx || idx < 0 ? "done" : "todo") : sIdx < idx ? "done" : sIdx === idx ? (s.key === "done" ? "done" : "now") : "todo";
             return (
-              <li key={s.key} className={`stage is-${state}`} aria-current={state === "now" ? "step" : undefined}>
+              <li key={s.key} className={`stage is-${state}`} aria-current={state === "now" ? "step" : undefined} data-testid={`stage-${s.key}`}>
                 <span className="stage-dot">{state === "done" ? <IconCheck size={14} /> : null}</span>
                 <span className="stage-label">{t(`stages.${s.key}`)}</span>
-                {s.key === "delete" && job.audioDeletedAt && <span className="stage-meta mono">{timeFmt.format(job.audioDeletedAt)}</span>}
               </li>
             );
           })}
         </ol>
 
         <div className="job-side">
-          {job.audioDeletedAt && (
-            <div className="deleted-badge" data-testid="audio-deleted">
-              <IconShield size={22} />
-              <div>
-                <strong>{t("job.deletedTitle")}</strong>
-                <span className="mono">{timeFmt.format(job.audioDeletedAt)}</span>
-                <span className="muted">{t("job.deletedNote")}</span>
-              </div>
-            </div>
-          )}
           {job.receipt && (
             <section aria-labelledby="receipt-title">
               <h2 id="receipt-title" className="section-title">

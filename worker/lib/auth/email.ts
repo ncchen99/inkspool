@@ -30,7 +30,7 @@ export class CloudflareEmailSender implements EmailSender {
 
 export class ResendEmailSender implements EmailSender {
   readonly name = "resend";
-  constructor(private readonly apiKey: string, private readonly from: string, private readonly fetchImpl: typeof fetch = fetch) {}
+  constructor(private readonly apiKey: string, private readonly from: string, private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init)) {}
   async send(msg: OutgoingEmail) {
     const res = await this.fetchImpl("https://api.resend.com/emails", {
       method: "POST",

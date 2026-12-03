@@ -64,7 +64,9 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
   await page.getByTestId("mock-pay").click();
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId("audio-deleted")).toContainText("原始音檔已刪除");
+  // Phase 23: no separate banner; the deletion step checks off in the progress list
+  await expect(page.getByTestId("stage-delete")).toHaveClass(/is-done/);
+  await expect(page.getByTestId("audio-deleted")).toHaveCount(0);
   await expect(page.locator(".receipt")).toContainText("實際費用");
   await page.getByTestId("open-record").click();
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { quote, finalize, outputEstimateFor, maxTokensFor, usesWriter, type QuoteInput } from "../../shared/pricing";
 import { GeminiManuscriptWriter, MockManuscriptWriter, WriterError, WRITER_SYSTEM, buildDesignUserText, buildWriterUserText, craftInstruction, stripInventory, targetChars } from "../../worker/lib/generation/hybrid";
 import { buildEditorialContent } from "../../worker/lib/generation/claude";
@@ -188,3 +188,35 @@ describe("Claude-only fallback configuration", () => {
     expect(config({ ...(env as object), GEMINI_API_KEY: "k", HYBRID_WRITER: "0" } as never).writer).toBe("none");
   });
 });
+
+/** Workers' fetch: calling it with any `this` other than the global throws "Illegal invocation". */
+function workersLikeFetch(handler: () => Response) {
+  return function (this: unknown) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation: function called with incorrect `this` reference");
+    return Promise.resolve(handler());
+  } as unknown as typeof fetch;
+}
+
+
+describe("Phase 23 root cause: the writer called the global fetch with the wrong `this`", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("the default fetch is now called unbound, so a Workers-style fetch works", async () => {
+    vi.stubGlobal("fetch", workersLikeFetch(() => Response.json({ candidates: [{ content: { parts: [{ text: "# Title\n\n## 30 seconds\n- a\n" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } })));
+    const input = { ...(await genInput()), options: { ...(await genInput()).options, language: "en" as const } };
+    const m = await new GeminiManuscriptWriter("k", ["gemini-4-hydrogen"]).write(input, 1000);
+    expect(m.text).toContain("# Title");
+    expect(m.usage).toMatchObject({ model: "gemini-4-hydrogen", inputTokens: 10 });
+  });
+
+  it("a network-level failure is reported with its real name, not as a timeout", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Network connection lost")));
+    const err = (await new GeminiManuscriptWriter("k", ["gemini-4-hydrogen"]).write(await genInput(), 1000).catch((e: unknown) => e)) as WriterError;
+    expect(err).toBeInstanceOf(WriterError);
+    expect(err.message).toContain("TypeError");
+    expect(err.message).not.toContain("逾時");
+    expect(err).toMatchObject({ model: "gemini-4-hydrogen", causeName: "TypeError" });
+  });
+
+});
+

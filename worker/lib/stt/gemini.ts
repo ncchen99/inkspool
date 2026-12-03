@@ -17,6 +17,38 @@ import {
 
 const BASE = "https://generativelanguage.googleapis.com";
 export const GEMINI_WINDOW_MS = GEMINI_WINDOW_MINUTES * 60 * 1000;
+/** Resumable-upload chunk: 16 MiB (a multiple of 256 KiB). Files up to this size go in one request. */
+export const GEMINI_UPLOAD_CHUNK = 16 * 1024 * 1024;
+
+/**
+ * Chunks of an AudioSource in order: R2 ranged reads when available, else one stream sliced as it
+ * arrives (tests, local sources). Only ever holds one chunk in memory.
+ */
+export function chunkReader(src: AudioSource): (offset: number, length: number) => Promise<Uint8Array> {
+  if (src.readRange) return (o, l) => src.readRange!(o, l);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let carry: Uint8Array = new Uint8Array(0);
+  let at = 0;
+  return async (offset, length) => {
+    if (offset !== at) throw new Error("chunks must be read in order");
+    reader ??= (await src.open()).getReader();
+    const out = new Uint8Array(length);
+    let filled = 0;
+    while (filled < length) {
+      if (!carry.length) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("audio ended early");
+        carry = value;
+      }
+      const take = Math.min(carry.length, length - filled);
+      out.set(carry.subarray(0, take), filled);
+      carry = carry.subarray(take);
+      filled += take;
+    }
+    at += length;
+    return out;
+  };
+}
 /** Windows transcribed at once: fast enough for a 4-hour file, gentle on per-key rate limits. */
 export const GEMINI_WINDOW_CONCURRENCY = 3;
 
@@ -149,15 +181,26 @@ export class GeminiProvider implements STTProvider {
     if (!start.ok) throw await providerFailure("gemini", "upload start", start);
     const uploadUrl = start.headers.get("x-goog-upload-url");
     if (!uploadUrl || !uploadUrl.startsWith(`${BASE}/`)) throw new ProviderError("gemini", "Gemini 沒有回傳有效的上傳網址", null, true);
-    const res = await this.fetch(uploadUrl, {
-      method: "POST",
-      headers: { "Content-Length": String(src.sizeBytes), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
-      body: fixedLength(await src.open(), src.sizeBytes),
-      // @ts-expect-error — Node/undici needs duplex for streaming bodies; workerd ignores it
-      duplex: "half",
-    });
-    if (!res.ok) throw await providerFailure("gemini", "upload", res);
-    const file = ((await res.json()) as { file: { name: string; uri: string; mimeType?: string } }).file;
+    // Phase 23: resumable upload in chunks. One request with the whole body hit HTTP 413 at 169 MB
+    // (an 88-minute recording); every chunk but the last is a multiple of 256 KiB, the last finalizes.
+    let res: Response | null = null;
+    const chunks = src.sizeBytes <= GEMINI_UPLOAD_CHUNK ? null : chunkReader(src);
+    for (let offset = 0; offset < src.sizeBytes || offset === 0; ) {
+      const len = Math.min(GEMINI_UPLOAD_CHUNK, src.sizeBytes - offset);
+      const last = offset + len >= src.sizeBytes;
+      const body = chunks ? await chunks(offset, len) : null;
+      res = await this.fetch(uploadUrl, {
+        method: "POST",
+        headers: { "Content-Length": String(len), "X-Goog-Upload-Offset": String(offset), "X-Goog-Upload-Command": last ? "upload, finalize" : "upload" },
+        body: body ?? fixedLength(await src.open(), src.sizeBytes),
+        ...(body ? {} : { duplex: "half" }),
+      } as RequestInit);
+      if (!res.ok) throw await providerFailure("gemini", last ? "upload" : `upload chunk at ${offset}`, res);
+      if (last) break;
+      await res.body?.cancel();
+      offset += len;
+    }
+    const file = ((await res!.json()) as { file: { name: string; uri: string; mimeType?: string } }).file;
     if (!/^files\/[A-Za-z0-9_-]+$/.test(file.name)) throw new ProviderError("gemini", "Gemini 檔案名稱格式不正確", null, false);
     return { engine: "gemini", id: file.name, data: { uri: file.uri, mimeType: file.mimeType ?? src.mimeType } };
   }

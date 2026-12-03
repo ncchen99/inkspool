@@ -35,7 +35,7 @@ test("real m4a: audio conditioning → upload → full flow", async ({ page }) =
   await page.getByTestId("mock-pay").click();
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 120_000 });
-  await expect(page.getByTestId("audio-deleted")).toBeVisible();
+  await expect(page.getByTestId("stage-delete")).toHaveClass(/is-done/);
   await page.getByTestId("open-record").click();
   await expect(page.frameLocator('[data-testid="record-frame"]').locator("article.ink-record h1")).toBeVisible();
 });

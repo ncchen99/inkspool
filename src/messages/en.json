@@ -260,15 +260,17 @@
     "refunded": "Fully refunded",
     "notCharged": "No charge",
     "trackAria": "Progress",
-    "deletedTitle": "Original audio deleted",
-    "deletedNote": "Storage was re-checked after deletion and the event was written to the audit log.",
     "receiptTitle": "Receipt",
     "payClosed": "Closed the payment window? Start again from New; you won’t be charged for this one.",
     "logTitle": "Activity ({n})",
     "cancel": "Cancel this job",
     "cancelled": "Cancelled and uploaded files deleted",
     "payCancelled": "Payment wasn’t completed; you can choose again",
-    "failedGeneric": "Processing failed, nothing was charged"
+    "failedGeneric": "Processing failed, nothing was charged",
+    "reconnecting": "Reconnecting…",
+    "offline": "You're offline. Progress picks up again once you reconnect",
+    "background": "Runs in the background, you can leave this page",
+    "startAnother": "Start another →"
   },
   "stages": {
     "upload": "Uploaded",
@@ -503,7 +505,9 @@
       "editorial": "Illustrated",
       "minutes": "Minutes",
       "transcript": "Transcript"
-    }
+    },
+    "running": "In progress",
+    "untitledJob": "Untitled record"
   },
   "wallet": {
     "title": "Wallet",
@@ -670,5 +674,9 @@
   "gallery": {
     "aria": "Records made with Inkspool",
     "open": "Open record: {title}"
+  },
+  "jobPill": {
+    "label": "{n} in progress",
+    "go": "View →"
   }
 }

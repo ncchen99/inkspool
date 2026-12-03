@@ -50,7 +50,7 @@ export async function createRecord(page: Page, opts: { title?: string; file?: st
   await page.getByTestId("mock-pay").click();
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId("audio-deleted")).toBeVisible();
+  await expect(page.getByTestId("stage-delete")).toHaveClass(/is-done/);
   await page.getByTestId("open-record").click();
   await page.waitForURL(/\/records\//);
   return new URL(page.url()).pathname;

@@ -509,3 +509,120 @@
   margin-top: 0;
   padding-top: 0;
 }
+
+/* ───────────── Phase 23: reconnect note, background jobs, record header ───────────── */
+.conn-note {
+  margin-top: var(--s-3);
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+.job-background {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  margin-top: var(--s-4);
+  font-size: 0.9rem;
+  color: var(--ink-muted);
+}
+.job-pill {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 55;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--pop-bg);
+  box-shadow: var(--depth-2);
+  color: var(--ink);
+  font: 500 0.9rem var(--font-sans);
+  text-decoration: none;
+}
+.job-pill-go {
+  color: var(--ink-muted);
+}
+.job-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--vermilion);
+  animation: job-pulse 1.6s ease-in-out infinite;
+}
+@keyframes job-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.lib-running {
+  margin: var(--s-2) 0 var(--s-5);
+}
+.lib-running-title {
+  font: 500 0.9rem var(--font-sans);
+  color: var(--ink-muted);
+  margin-bottom: var(--s-2);
+}
+.lib-running ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.lib-running-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+.lib-running-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-running-stage {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+.doc-bar-start,
+.doc-title {
+  min-width: 0;
+}
+.doc-title {
+  display: block;
+  max-width: 100%;
+  /* headings get text-wrap: balance elsewhere, which resets text-wrap-mode and silently undid nowrap */
+  text-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  .doc-bar {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    gap: 4px var(--s-3);
+  }
+  .doc-title {
+    font-size: var(--step-0);
+  }
+  .job-pill {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .job-pill-dot {
+    animation: none;
+  }
+}

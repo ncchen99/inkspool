@@ -260,15 +260,17 @@
     "refunded": "已全額退款",
     "notCharged": "這次不收費",
     "trackAria": "處理進度",
-    "deletedTitle": "原始音檔已刪除",
-    "deletedNote": "刪除後已再次確認沒有留下副本，並寫入稽核紀錄。",
     "receiptTitle": "收據",
     "payClosed": "付款視窗關掉了？回到新紀錄重新開始就好，這筆不會收費。",
     "logTitle": "處理紀錄（{n}）",
     "cancel": "取消這個工作",
     "cancelled": "已取消，上傳的檔案也刪了",
     "payCancelled": "付款沒有完成，可以重新選擇付款方式",
-    "failedGeneric": "處理失敗，沒有扣款"
+    "failedGeneric": "處理失敗，沒有扣款",
+    "reconnecting": "重新連線中…",
+    "offline": "目前離線，連上網路後會自動接回進度",
+    "background": "背景處理中，可以先離開這頁",
+    "startAnother": "去整理另一份 →"
   },
   "stages": {
     "upload": "上傳完成",
@@ -503,7 +505,9 @@
       "editorial": "圖文紀錄",
       "minutes": "會議紀錄",
       "transcript": "逐字稿"
-    }
+    },
+    "running": "整理中",
+    "untitledJob": "未命名的紀錄"
   },
   "wallet": {
     "title": "錢包",
@@ -670,5 +674,9 @@
   "gallery": {
     "aria": "墨軸做的紀錄",
     "open": "打開紀錄：{title}"
+  },
+  "jobPill": {
+    "label": "{n} 份整理中",
+    "go": "查看 →"
   }
 }

@@ -135,7 +135,19 @@ export interface MeDTO {
   /** `stripe` = payments available with the active provider (name kept for compatibility) */
   features: { google: boolean; stripe: boolean; secondary: SecondaryEngine; paymentProvider?: PaymentProvider; /** enabled NewebPay methods, e.g. ["Apple Pay","card"] */ payMethods?: string[] };
   usdTwdRate: number;
+  /** Phase 23: this session's jobs still running in the background (newest first, at most 5) */
+  activeJobs?: ActiveJobDTO[];
 }
+
+export interface ActiveJobDTO {
+  id: string;
+  title: string | null;
+  status: JobStatus;
+  createdAt: number;
+}
+
+/** Statuses that are still working after payment (the background-job pill and the library show these). */
+export const ACTIVE_JOB_STATUSES: JobStatus[] = ["queued", "transcribing", "deleting_audio", "cross_checking", "generating"];
 
 export interface LedgerEntryDTO {
   id: string;

@@ -112,7 +112,7 @@ describe("reference URLs in the note line (Phase 22)", () => {
     expect(r.pages[0]).toMatchObject({ url: "https://news.example/a", title: "報導" });
     expect(r.images).toHaveLength(1); // the tiny one and the HTML-pretending-to-be-PNG are dropped
     expect(r.images[0]).toMatchObject({ mime: "image/png", ext: "png", source: "https://news.example/a" });
-    expect(r.notes.join("\n")).toMatch(/blocked\.example 無法讀取（403），略過/);
+    expect(r.notes.join("\n")).toMatch(/blocked\.example 擋住了自動讀取（403）/);
     expect(r.notes.join("\n")).toMatch(/127\.0\.0\.1：內部網路位址，不讀取，略過/);
     const block = referenceBlock(r.pages);
     expect(block).toContain("<reference_pages>");
@@ -141,5 +141,35 @@ describe("reference URLs in the note line (Phase 22)", () => {
   it("the quote counts reference pages (text into blueprint + writer, images into the design stage)", () => {
     const base: QuoteInput = { audioDurationsMs: [1_800_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: false, slidePages: 0, slideImages: 0, photoCount: 0, secondary: "gemini", host: false, writer: "gemini" };
     expect(quote({ ...base, referencePages: 2, photoCount: 4 }).estimateMicros).toBeGreaterThan(quote(base).estimateMicros);
+  });
+});
+
+describe("401 / 403 pages fall back to a grounded public summary (Phase 23)", () => {
+  const gemini = (text: string) => () => Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  const page403 = { "https://www.inside.com.tw/article/1": () => new Response("Just a moment… (Turnstile)", { status: 403 }) };
+
+  it("with a Gemini key: one grounded call (google_search), summary labelled as not the original, note says so", async () => {
+    const summary = "標題：AI 巨頭的投資關係。媒體：INSIDE。重點：一、微軟持股約 27%；二、亞馬遜投資 80 億美元；三、雙方簽下長期算力合約。".repeat(2);
+    const calls: { url: string; body: unknown }[] = [];
+    const { f } = net({ ...page403, "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent": gemini(summary) });
+    const r = await fetchReferences("https://www.inside.com.tw/article/1", async (u, i) => {
+      if (u.includes("generativelanguage")) calls.push({ url: u, body: JSON.parse(String(i?.body)) });
+      return f(u, i);
+    }, { geminiKey: "test-key" });
+    expect(calls).toHaveLength(1);
+    expect((calls[0]!.body as { tools: unknown }).tools).toEqual([{ google_search: {} }]);
+    expect(JSON.stringify(calls[0]!.body)).toContain("https://www.inside.com.tw/article/1");
+    expect(r.pages[0]).toMatchObject({ title: "www.inside.com.tw（Google 搜尋取得的公開摘要，不是原文）" });
+    expect(r.notes[0]).toContain("改用 Google 搜尋取得公開摘要");
+  });
+
+  it("no summary (or no key): a clear note suggesting pasting the text or uploading a PDF / screenshot; never a bypass", async () => {
+    const { f, calls } = net({ ...page403, "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent": gemini("找不到") });
+    const r = await fetchReferences("https://www.inside.com.tw/article/1", f, { geminiKey: "test-key" });
+    expect(r.pages).toEqual([]);
+    expect(r.notes[0]).toMatch(/擋住了自動讀取（403），也找不到公開摘要.*貼進備註.*PDF／截圖/);
+    expect(calls.filter((c) => c.includes("inside.com.tw/article/1"))).toHaveLength(1); // fetched once, no retries or tricks
+    const noKey = await fetchReferences("https://www.inside.com.tw/article/1", net(page403).f);
+    expect(noKey.notes[0]).toContain("也找不到公開摘要");
   });
 });

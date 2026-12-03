@@ -39,6 +39,8 @@ export interface AudioSource {
   sizeBytes: number;
   durationMs: number | null;
   open(): Promise<ReadableStream<Uint8Array>>;
+  /** a byte range (R2 ranged get); providers that upload in chunks use it instead of one long stream */
+  readRange?(offset: number, length: number): Promise<Uint8Array>;
   /** short-lived signed URL providers can fetch directly, when the app is publicly reachable */
   signedUrl?: string;
 }

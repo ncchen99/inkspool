@@ -206,16 +206,9 @@ export interface QuoteInput {
   architect?: boolean;
 }
 
-export type LineItem =
-  | "soniox"
-  | "gemini"
-  | "deepgram"
-  | "architect"
-  | "writer"
-  | "verify"
-  | "claude"
-  | "hosting"
-  | "tip";
+/** Every receipt line item (a test maps each one through costEventItem into the real D1 schema). */
+export const LINE_ITEMS = ["soniox", "gemini", "deepgram", "architect", "writer", "verify", "claude", "hosting", "tip"] as const;
+export type LineItem = (typeof LINE_ITEMS)[number];
 
 export interface QuoteLine {
   item: LineItem;

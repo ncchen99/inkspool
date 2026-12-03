@@ -146,6 +146,37 @@ function LangMenu() {
   );
 }
 
+/**
+ * Phase 23: a quiet pill while this session has jobs running and you're not on that job's page.
+ * One job opens it; several open the library, where running jobs sit on top.
+ */
+function ActiveJobPill() {
+  const { me, refresh } = useSession();
+  const { path } = useRouter();
+  const { t } = useI18n();
+  const here = /^\/jobs\/([^/]+)/.exec(path)?.[1];
+  const jobs = (me?.activeJobs ?? []).filter((j) => j.id !== here);
+  const running = (me?.activeJobs?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!running) return;
+    const tick = () => document.visibilityState === "visible" && void refresh();
+    const id = setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [running, refresh]);
+  if (!jobs.length) return null;
+  return (
+    <Link to={jobs.length === 1 ? `/jobs/${jobs[0]!.id}` : "/library"} className="job-pill" data-testid="job-pill">
+      <span className="job-pill-dot" aria-hidden="true" />
+      <span>{t("jobPill.label", { n: jobs.length })}</span>
+      <span className="job-pill-go">{t("jobPill.go")}</span>
+    </Link>
+  );
+}
+
 export function Shell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   const { me } = useSession();
   const { path } = useRouter();
@@ -199,6 +230,7 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
       <main id="main" className="main" tabIndex={-1}>
         {children}
       </main>
+      <ActiveJobPill />
       <footer className="colophon" data-testid="site-footer">
         <div className="colophon-left">
           <p className="colophon-brand">

@@ -4,8 +4,9 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
 import { config } from "../env";
-import type { MeDTO } from "../../shared/types";
-import { auditStmt, first, now } from "../lib/db";
+import { ACTIVE_JOB_STATUSES, type ActiveJobDTO, type JobStatus, type MeDTO } from "../../shared/types";
+import type { Env } from "../env";
+import { all, auditStmt, first, now, parseJson } from "../lib/db";
 import { badRequest, readJson, tooMany, unavailable } from "../lib/http";
 import { claimGuest, createSession, csrfToken, destroySession, ensureGuest, findOrCreateUser } from "../lib/auth/identity";
 import { emailSender, magicLinkEmail } from "../lib/auth/email";
@@ -26,6 +27,20 @@ export function safeRedirect(input: unknown): string {
   return input.slice(0, 300);
 }
 
+/** Jobs still running for exactly this caller (their user, or their guest cookie), newest first. */
+async function activeJobsFor(env: Env, owner: { type: "user" | "guest"; id: string } | null): Promise<ActiveJobDTO[]> {
+  if (!owner) return [];
+  const marks = ACTIVE_JOB_STATUSES.map(() => "?").join(",");
+  const rows = await all<{ id: string; status: JobStatus; context_json: string; created_at: number }>(
+    env.DB,
+    `SELECT id, status, context_json, created_at FROM jobs WHERE owner_type = ? AND owner_id = ? AND status IN (${marks}) ORDER BY created_at DESC LIMIT 5`,
+    owner.type,
+    owner.id,
+    ...ACTIVE_JOB_STATUSES,
+  );
+  return rows.map((r) => ({ id: r.id, status: r.status, createdAt: r.created_at, title: parseJson<{ title?: string }>(r.context_json, {}).title?.trim() || null }));
+}
+
 auth.get("/api/me", async (c) => {
   // Establish the guest identity here so the CSRF token returned stays valid for later requests.
   const id = await ensureGuest(c);
@@ -37,6 +52,7 @@ auth.get("/api/me", async (c) => {
     mock: cfg.mock,
     features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary, paymentProvider: cfg.paymentProvider, payMethods: cfg.newebpay ? methodLabels(cfg.newebpay.methods) : [] },
     usdTwdRate: cfg.usdTwdRate,
+    activeJobs: await activeJobsFor(c.env, id.user ? { type: "user", id: id.user.id } : id.guestId ? { type: "guest", id: id.guestId } : null),
   };
   c.header("Cache-Control", "no-store");
   return c.json(body);

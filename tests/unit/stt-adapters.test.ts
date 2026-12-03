@@ -232,3 +232,44 @@ describe("Gemini thinking config", () => {
     expect(thinkingOff("gemini-3.8-flash")).toEqual({ thinkingLevel: "low" });
   });
 });
+
+describe("Gemini resumable upload in chunks (Phase 23: one 169 MB request got HTTP 413)", () => {
+  const chunk = 16 * 1024 * 1024;
+  const start = () => new Response("{}", { headers: { "x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=big" } });
+  const done = () => json({ file: { name: "files/big1", uri: "https://generativelanguage.googleapis.com/v1beta/files/big1", mimeType: "audio/mp4" } });
+
+  it("sends 16 MiB chunks with running offsets, 'upload' then 'upload, finalize', via R2 ranged reads", async () => {
+    const size = 2 * chunk + 1234;
+    const ranges: [number, number][] = [];
+    const stub = fetchStub([[/upload\/v1beta\/files$/, start], [/upload_id=big/, (r) => (r.headers["x-goog-upload-command"] === "upload, finalize" ? done() : new Response("", { headers: { "x-goog-upload-status": "active" } }))]]);
+    const h = await new GeminiProvider(KEY, undefined, stub.fetch).submit(src({ sizeBytes: size, mimeType: "audio/mp4", readRange: async (o, l) => (ranges.push([o, l]), new Uint8Array(l)) }));
+    const parts = stub.calls.filter((c) => c.url.includes("upload_id=big"));
+    expect(parts.map((c) => [c.headers["x-goog-upload-offset"], c.headers["x-goog-upload-command"], c.bodyBytes])).toEqual([
+      ["0", "upload", chunk],
+      [String(chunk), "upload", chunk],
+      [String(2 * chunk), "upload, finalize", 1234],
+    ]);
+    expect(parts.every((c) => c.headers["content-length"] === String(c.bodyBytes))).toBe(true);
+    expect(ranges).toEqual([[0, chunk], [chunk, chunk], [2 * chunk, 1234]]);
+    expect(chunk % (256 * 1024)).toBe(0);
+    expect(h.id).toBe("files/big1");
+  });
+
+  it("without ranged reads, slices one stream in order; small files still go in one 'upload, finalize'", async () => {
+    const size = chunk + 10;
+    const bytes = new Uint8Array(size).map((_, i) => i % 251);
+    const stub = fetchStub([[/upload\/v1beta\/files$/, start], [/upload_id=big/, (r) => (r.headers["x-goog-upload-command"] === "upload, finalize" ? done() : new Response(""))]]);
+    await new GeminiProvider(KEY, undefined, stub.fetch).submit(src({ sizeBytes: size, open: async () => streamOf(bytes, 1_000_003) }));
+    expect(stub.calls.filter((c) => c.url.includes("upload_id=big")).map((c) => c.bodyBytes)).toEqual([chunk, 10]);
+    const small = fetchStub([[/upload\/v1beta\/files$/, start], [/upload_id=big/, done]]);
+    await new GeminiProvider(KEY, undefined, small.fetch).submit(src());
+    const one = small.calls.filter((c) => c.url.includes("upload_id=big"));
+    expect(one.map((c) => [c.headers["x-goog-upload-offset"], c.headers["x-goog-upload-command"]])).toEqual([["0", "upload, finalize"]]);
+  });
+
+  it("a failed chunk stops the upload with the provider error", async () => {
+    const stub = fetchStub([[/upload\/v1beta\/files$/, start], [/upload_id=big/, () => new Response("too big", { status: 413 })]]);
+    await expect(new GeminiProvider(KEY, undefined, stub.fetch).submit(src({ sizeBytes: chunk * 3, readRange: async (_o, l) => new Uint8Array(l) }))).rejects.toThrow(/413/);
+    expect(stub.calls.filter((c) => c.url.includes("upload_id=big"))).toHaveLength(1);
+  });
+});

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Shell } from "../components/Shell";
 import { Moku } from "../components/mascot/Moku";
-import { Phrase } from "../components/Phrase";
 import { ReceiptLedger } from "../components/CostLedger";
 import { ShareDrawer } from "../components/ShareDrawer";
 import { ReportDrawer } from "../components/ReportDrawer";
@@ -272,8 +271,8 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
         <div className="doc doc-unpaid">
           <header className="doc-bar">
             <div className="doc-bar-start">
-              <h1 className="doc-title">
-                <Phrase>{r.title}</Phrase>
+              <h1 className="doc-title" title={r.title}>
+                {r.title}
               </h1>
               <div className="doc-meta">
                 <span className="quiet-chip is-static" data-testid="preview-chip">{t("unlock.chip")}</span>
@@ -289,8 +288,8 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
         <div className="doc">
           <header className="doc-bar">
             <div className="doc-bar-start">
-              <h1 className="doc-title">
-                <Phrase>{r.title}</Phrase>
+              <h1 className="doc-title" title={r.title}>
+                {r.title}
               </h1>
               {meta}
             </div>

@@ -3,8 +3,8 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 22 complete
-- **Overall Status**: Phase 1–22 complete; live at https://inkspool.app
+- **Current Phase**: Phase 23 complete
+- **Overall Status**: Phase 1–23 complete; live at https://inkspool.app
 
 ## Milestones
 - [x] **Phase 1**: Brand, Design System, Moku Mascot & Architecture Docs (`docs/BRAND_AND_DESIGN.md`, `docs/ARCHITECTURE.md`, `migrations/0001_init.sql`)
@@ -113,6 +113,15 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 23 deliverables — production hotfixes from the first live paid job (`job_ugdcerdsegaf2dfmkg23`, refunded)
+- P0 settle: `migrations/0007_entity_verification_cost_item.sql` adds `entity_verification` to the `cost_events` CHECK; `costEventItem()` is the one mapping, and `tests/integration/cost-items.test.ts` inserts every value it can produce into the migrated schema
+- P0 Gemini STT 413: resumable upload in 16 MiB chunks (`upload` … `upload, finalize`), read by R2 ranged gets (`AudioSource.readRange`), stream-slice fallback
+- P0 writer < 1 s: `GeminiManuscriptWriter`'s default was the bare global `fetch`, called as `this.fetchImpl(...)` → "Illegal invocation" in Workers, reported as a retryable timeout, so every job fell back to Claude-only (production had zero `gemini_writing` cost rows). Fixed (also in the Resend sender); request built outside the try; timeout 180 → 480 s (Neon needs it for long recordings); redacted `provider.failed` diagnostics in `audit_logs` for writer and secondary STT
+- Job page: SSE reconnect with 1→2→4→8 s backoff, state sync on visibilitychange / pageshow / online, auto-open the record if it finished while away, quiet 「重新連線中…」 after 3 s, 「背景處理中・去整理另一份 →」; separate audio-deleted banner removed (the step checks off)
+- Background jobs: `/api/me` → `activeJobs` (this user / guest only); floating pill when away from that job; 「整理中」 section on top of the library; paid jobs already run concurrently (only previews are one at a time)
+- Record header: single line with ellipsis + tooltip (a heading's `text-wrap: balance` had been resetting `nowrap`), slimmer on phones
+- 401 / 403 reference pages: never bypassed; with a Gemini key, one Gemini 4 Hydrogen + Google Search call for the public summary (labelled as not the original), else a note suggesting pasting the text or uploading a PDF / screenshot
 
 ## Phase 22 deliverables
 - Phone audio: the picker `accept` lists MIME families (`audio/*`, `video/mp4`, `video/quicktime`, `video/3gpp`, `image/*`) plus every extension, so iOS / Android no longer grey out `.m4a` Voice Memos. New formats m4b, aac (ADTS), amr, 3gp/3gpp/3g2, aif/aiff/aifc, mp4, mov; CAF and HEIC accepted only for in-browser conversion. The sniffer moved to `shared/magic.ts` (browser and Worker agree); picks without an extension classify by OS MIME type or bytes and get the real extension. Durations for AAC (frame bitrate), AMR (20 ms frames), AIFF (COMM); phone videos priced by length (video-track ceiling 80 Mbps). Real files checked in Chromium (Pixel 7) and WebKit (iPhone 15): m4a, extensionless m4a, aac, aiff, 3gp, mov all upload; CAF converts in WebKit and is refused with a clear message in Chromium
@@ -283,6 +292,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 23 — settle CHECK fix, chunked Gemini upload, writer fetch binding, mobile wake recovery, background jobs.
 - `2026-12-03`: Phase 22 — phone audio formats, reference web pages from the note line.
 - `2026-12-03`: Phase 21 — output language follows the UI, live OS dark mode, globe language menu.
 - `2026-12-03`: Phase 20 — no minimum charge, whole-document wall, calmer home.

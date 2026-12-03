@@ -1,7 +1,7 @@
 import { blueprintTailGap } from "../generation/blueprint";
 import { artDirectionWarnings } from "../generation/recordCss";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask } from "../../../shared/pricing";
+import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
@@ -16,11 +16,12 @@ import { cleanText } from "../security/escape";
 import { extractPdfText } from "../assets/pdf";
 import { extractPptx } from "../assets/pptx";
 import { bytesToBase64 } from "../assets/images";
-import { readAll, putStreamMultipart } from "../storage/r2stream";
+import { readAll, putStreamMultipart, readRange } from "../storage/r2stream";
 import { GenerationError, type GenerationImage, type GenerationInput, type ModelUsage } from "../generation/types";
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
+import { providerDiagnostic } from "./diagnostics";
 import { extractUrls, fetchReferences, referenceBlock } from "../assets/urlFetch";
 import { parseUncertainEntities, spellingBlock, verifyEntities, type VerifiedSpelling, type VerifyUsage } from "../generation/verifyEntities";
 import { ensureInitialRevision } from "../editor/revisions";
@@ -128,6 +129,7 @@ async function audioSource(env: Env, up: UploadRow): Promise<AudioSource> {
       if (!obj) throw new PipelineError("原始音檔已不存在", "audio_missing", false);
       return obj.body;
     },
+    readRange: (offset, length) => readRange(env.STORAGE, up.r2_key, offset, length),
   };
 }
 
@@ -401,7 +403,12 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         secondaryOk = true;
       } catch (err) {
         log("warn", "secondary.failed", { jobId, error: String(err) });
-        await step.do("secondary-failed-note", async () => (await jobEvent(env.DB, jobId, "transcribing", "對照轉錄引擎沒有完成，這份記錄只根據主逐字稿，不收對照引擎的費用。"), true));
+        const diag = providerDiagnostic("secondary_stt", secondary.engine, err, config(env).geminiModel);
+        await step.do("secondary-failed-note", async () => {
+          await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: jobId, meta: { ...diag } })]);
+          await jobEvent(env.DB, jobId, "transcribing", "對照轉錄引擎沒有完成，這份記錄只根據主逐字稿，不收對照引擎的費用。");
+          return true;
+        });
       }
     }
 
@@ -439,7 +446,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         await putJson(env, work(jobId, "references.json"), { block: "" });
         return 0;
       }
-      const ref = await fetchReferences(context.notes);
+      const ref = await fetchReferences(context.notes, undefined, { geminiKey: env.GEMINI_API_KEY });
       const m = (await getJson<AssetManifest>(env, work(jobId, "assets.json")))!;
       let n = 0;
       for (const img of ref.images) {
@@ -492,7 +499,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
         env.DB.prepare("INSERT INTO cost_events (id, job_id, item, quantity, unit, unit_cost_micros, amount_micros, meta_json, created_at) VALUES (?, ?, ?, 1, 'line', ?, ?, ?, ?)").bind(
           randomId("cost"),
           jobId,
-          l.item === "claude" ? (result.writer ? "claude_design" : "claude_output") : l.item === "writer" ? "gemini_writing" : l.item === "architect" ? "claude_blueprint" : l.item === "verify" ? "entity_verification" : l.item,
+          costEventItem(l.item, !!result.writer),
           l.amountMicros,
           l.amountMicros,
           JSON.stringify({ label: l.label, detail: l.detail }),
@@ -538,6 +545,25 @@ export async function failJob(env: Env, jobId: string, code: string, message: st
 }
 
 /** What the generate step returns (and caches in usage.json). Old runs stored a bare ModelUsage[]. */
+/**
+ * The cost_events.item a receipt line is stored as. Every value must be in the D1 CHECK constraint
+ * (migrations/0007): tests/integration/cost-items.test.ts inserts each one into the migrated schema.
+ */
+export function costEventItem(item: LineItem, threeStage: boolean): string {
+  switch (item) {
+    case "claude":
+      return threeStage ? "claude_design" : "claude_output";
+    case "writer":
+      return "gemini_writing";
+    case "architect":
+      return "claude_blueprint";
+    case "verify":
+      return "entity_verification";
+    default:
+      return item;
+  }
+}
+
 export interface GenerationResult {
   claude: ModelUsage[];
   writer?: WriterUsage;
@@ -682,6 +708,7 @@ async function generateRecord(
         await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text, task, usage: m.usage });
       } catch (err) {
         log("warn", "writer.failed", { jobId: a.job.id, task, error: String(err) });
+        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: a.job.id, meta: { ...providerDiagnostic("writer", "gemini", err), task } })]);
         await jobEvent(env.DB, a.job.id, "generating", input.blueprint ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
       }
     }

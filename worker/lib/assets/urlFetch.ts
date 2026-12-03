@@ -296,7 +296,37 @@ const REASON_TEXT: Record<string, string> = {
   too_many_redirects: "轉址太多次",
 };
 
-export async function fetchReferences(notes: string, fetchImpl: FetchLike = (i, init) => fetch(i, init)): Promise<ReferenceResult> {
+/**
+ * Phase 23: a page that answers 401 / 403 (a paywall, or a bot check such as Cloudflare Turnstile) is
+ * never bypassed. With a Gemini key we instead ask Gemini 4 Hydrogen with Google Search grounding for
+ * the public, indexed facts about that URL: a short summary, clearly labelled as not the original text.
+ */
+export const GROUNDED_MODEL = "gemini-4-hydrogen";
+
+export async function groundedSummary(url: string, apiKey: string, fetchImpl: FetchLike): Promise<string | null> {
+  const prompt = [
+    `用 Google 搜尋找這個網址的公開資訊：${url}`,
+    "請用台灣繁體中文寫出這篇文章的標題、作者或媒體、發布日期（如果找得到）和 5–8 個重點（含文中的關鍵數字）。",
+    "只寫搜尋得到、確定是這篇文章的內容；找不到這篇文章就只回「找不到」三個字，不要猜，也不要寫其他文章。",
+  ].join("\n");
+  try {
+    const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${GROUNDED_MODEL}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0, maxOutputTokens: 1_200, thinkingConfig: { thinkingLevel: "low" } } }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    const text = (body.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
+    if (text.length < 80 || /^找不到/.test(text)) return null;
+    return text.slice(0, MAX_PAGE_CHARS);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchReferences(notes: string, fetchImpl: FetchLike = (i, init) => fetch(i, init), opts: { geminiKey?: string } = {}): Promise<ReferenceResult> {
   const result: ReferenceResult = { pages: [], images: [], notes: [] };
   const candidates: { url: string; pageTitle: string; source: string }[] = [];
   for (const raw of extractUrls(notes)) {
@@ -311,7 +341,19 @@ export async function fetchReferences(notes: string, fetchImpl: FetchLike = (i, 
       const { res, url } = await safeFetch(raw, fetchImpl, "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5");
       if (!res.ok) {
         await res.body?.cancel();
-        result.notes.push(`參考網頁 ${host} 無法讀取（${res.status}），略過`);
+        if ((res.status === 401 || res.status === 403) && opts.geminiKey) {
+          const summary = await groundedSummary(url.href, opts.geminiKey, fetchImpl);
+          if (summary) {
+            result.pages.push({ url: url.href, title: `${host}（Google 搜尋取得的公開摘要，不是原文）`, text: summary });
+            result.notes.push(`參考網頁 ${host} 擋住了自動讀取（${res.status}），改用 Google 搜尋取得公開摘要`);
+            continue;
+          }
+        }
+        result.notes.push(
+          res.status === 401 || res.status === 403
+            ? `參考網頁 ${host} 擋住了自動讀取（${res.status}），也找不到公開摘要，略過。受保護的頁面可以直接把文章貼進備註，或上傳 PDF／截圖`
+            : `參考網頁 ${host} 無法讀取（${res.status}），略過`,
+        );
         continue;
       }
       const type = (res.headers.get("content-type") ?? "").toLowerCase();

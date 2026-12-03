@@ -4,7 +4,6 @@ import type { RecordDTO } from "../../shared/types";
 import { formatTwd, formatUsd } from "../../shared/pricing";
 import { api, ApiError, errorText, getCsrf } from "../lib/api";
 import { dateFormatter, useI18n } from "../lib/i18n";
-import { Phrase } from "../components/Phrase";
 import { resizeImage } from "../lib/upload";
 import { useSession } from "../lib/session";
 import { Badge, Button, Drawer, Spinner, useToast } from "../components/ui";
@@ -256,8 +255,8 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           {mode === "edit" ? (
             <input className="doc-title-input" value={title} maxLength={120} aria-label={t("editor.titleAria")} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== record.title && send({ type: "flush" })} data-testid="title-input" />
           ) : (
-            <h1 className="doc-title">
-              <Phrase>{record.title}</Phrase>
+            <h1 className="doc-title" title={record.title}>
+              {record.title}
             </h1>
           )}
           <div className="doc-meta">

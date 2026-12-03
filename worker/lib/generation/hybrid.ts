@@ -49,6 +49,10 @@ export const SHORT_DRAFT_RATIO = 0.7;
 export class WriterError extends Error {
   /** 429/503: worth retrying the same model after a short wait */
   overloaded = false;
+  /** for redacted diagnostics (audit_logs): the model, HTTP status, and the underlying error's name */
+  model?: string;
+  status?: number;
+  causeName?: string;
   constructor(
     message: string,
     readonly usage: WriterUsage | null = null,
@@ -260,8 +264,13 @@ export class GeminiManuscriptWriter implements ManuscriptWriter {
   constructor(
     private readonly apiKey: string,
     model: string | string[],
-    private readonly fetchImpl: typeof fetch = fetch,
-    private readonly timeoutMs = 180_000,
+    // Phase 23 root cause: the default used to be the bare global `fetch`, later called as
+    // `this.fetchImpl(...)`. In Workers that throws "Illegal invocation" at once (fetch must not be
+    // called with another `this`), and the catch below reported it as a retryable timeout, so every
+    // production job fell back to Claude-only in < 1 s. Node allows it, so local renders never showed it.
+    private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+    // an 88-minute recording means ~21k output tokens on Gemini 4 Neon: 180 s was too short
+    private readonly timeoutMs = 480_000,
     /** waits before retrying the SAME model after 429/503 (overload is usually brief) */
     private readonly backoffMs: number[] = [4_000],
   ) {
@@ -303,24 +312,34 @@ export class GeminiManuscriptWriter implements ManuscriptWriter {
   }
 
   private async writeWith(model: string, input: GenerationInput, maxOutputTokens: number, feedback?: string): Promise<Manuscript> {
+    // build the request outside the try: a prompt-building bug must surface as itself, not as a network failure
+    const requestBody = JSON.stringify({
+      systemInstruction: { parts: [{ text: input.blueprint ? WRITER_SYSTEM : WRITER_SCRATCH_SYSTEM }] },
+      contents: [{ role: "user", parts: [{ text: buildWriterUserText(input) + (feedback ? `\n\n# 上一版太短\n${feedback}。請照逐字稿把漏掉的例子、數字、對話補回來，整份重交。` : "") }] }],
+      generationConfig: { temperature: 0.6, maxOutputTokens, thinkingConfig: writerThinking(model, input.blueprint ? "expand" : "scratch") },
+    });
     let res: Response;
     try {
       res = await this.fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: "POST",
         headers: { "x-goog-api-key": this.apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: input.blueprint ? WRITER_SYSTEM : WRITER_SCRATCH_SYSTEM }] },
-          contents: [{ role: "user", parts: [{ text: buildWriterUserText(input) + (feedback ? `\n\n# 上一版太短\n${feedback}。請照逐字稿把漏掉的例子、數字、對話補回來，整份重交。` : "") }] }],
-          generationConfig: { temperature: 0.6, maxOutputTokens, thinkingConfig: writerThinking(model, input.blueprint ? "expand" : "scratch") },
-        }),
+        body: requestBody,
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-    } catch {
-      throw new WriterError(`Gemini 撰稿逾時（${model}）`, null, true);
+    } catch (cause) {
+      const name = cause instanceof Error ? cause.name : "Error";
+      const timedOut = name === "TimeoutError" || name === "AbortError";
+      const err = new WriterError(timedOut ? `Gemini 撰稿逾時（${model}）` : `Gemini 撰稿請求失敗（${model}：${name}）`, null, true);
+      err.model = model;
+      err.causeName = name;
+      throw err;
     }
     if (!res.ok) {
       const err = new WriterError(`Gemini 撰稿失敗（${model} ${res.status}）`, null, res.status === 404 || res.status === 429 || res.status >= 500);
       err.overloaded = res.status === 429 || res.status === 503;
+      err.model = model;
+      err.status = res.status;
+      await res.body?.cancel();
       throw err;
     }
     const body = (await res.json()) as {
