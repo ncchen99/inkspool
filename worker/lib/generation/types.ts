@@ -26,6 +26,8 @@ export interface GenerationInput {
   maxTokens: number;
   /** stage-1 editorial blueprint from the Claude architect (verified facts, speaker map, plan) */
   blueprint?: string | null;
+  /** Phase 24A: the QA gate's defect list for the single repair pass (appended to the design prompt) */
+  repairNotes?: string | null;
   /** Phase 22: `<reference_pages>` block from URLs in the note line (blueprint + writer) */
   references?: string | null;
   /** Phase 18: verified proper-noun spellings (spellingBlock) from the grounded check, for writer and designer */
@@ -44,6 +46,8 @@ export interface EditorialOutput {
   style: string;
   article: string;
   usage: ModelUsage[];
+  /** Phase 24A: "max_tokens" when the answer was cut off (the article is closed by the lenient parser) */
+  stopReason?: string;
 }
 
 export interface IndexOutput {

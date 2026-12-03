@@ -1,5 +1,6 @@
 import { reportToMarkdown } from "../crossref/reconcile";
 import { outputLanguage } from "./prompt";
+import { countMockCall } from "./mock";
 import { compactLines, formatTimestamp, speakerName } from "../stt/segments";
 import type { GenerationInput } from "./types";
 import { GENRE_GUIDE, genreHintLine, guessGenre } from "./genre";
@@ -369,6 +370,7 @@ export class MockManuscriptWriter implements ManuscriptWriter {
     private readonly model: string = task === "scratch" ? PRO_WRITER_MODELS[0] : WRITER_MODELS[0],
   ) {}
   async write(input: GenerationInput): Promise<Manuscript> {
+    countMockCall(input, "writer");
     // test hook (mock mode only): exercise the "no prose → Claude-only with blueprint" fallback
     if (input.context.notes.includes("[mock:writer-fail]")) throw new WriterError("mock writer failure", null, true);
     const segs = input.primary.segments;

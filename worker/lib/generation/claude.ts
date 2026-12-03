@@ -8,7 +8,7 @@ export const loadAnthropic = (): Promise<AnthropicModule> => (sdk ??= import("@a
 import { formatMinutes } from "../../../shared/pricing";
 import { reportToMarkdown } from "../crossref/reconcile";
 import { compactLines } from "../stt/segments";
-import { GenerationFormatError, parseEditorialOutput, parseTranscriptIndex } from "./parse";
+import { GenerationFormatError, parseEditorialOutput, parseEditorialOutputLenient, parseTranscriptIndex } from "./parse";
 import { genreHintLine, guessGenre } from "./genre";
 import { outputLanguage } from "./prompt";
 import { anthropicClientOptions, type ClaudeClientOptions } from "./bedrock";
@@ -75,6 +75,7 @@ export function buildEditorialContent(input: GenerationInput): Anthropic.Beta.Me
 
 ${buildClaudeOnlyText(input)}${input.blueprint ? `\n\n${blueprintBlock(input.blueprint)}\n上面是總編輯查核過的藍圖：講者歸屬、章節和事實照藍圖寫，文字由你直接撰寫並排版。` : ""}`;
   const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = [{ type: "text", text }];
+  if (input.repairNotes) blocks.push({ type: "text", text: input.repairNotes });
   for (const img of input.images) {
     blocks.push({ type: "text", text: `asset id: ${img.id}` });
     blocks.push({ type: "image", source: { type: "base64", media_type: img.mime, data: img.base64 } });
@@ -166,10 +167,18 @@ export class ClaudeGenerator implements HtmlGenerator {
     // three-stage design gets the lean design prompt; Claude-only / fallback keeps the full one
     const { final, usage, text } = await this.run(input.model, input.maxTokens, input.manuscript && input.blueprint ? DESIGN_SYSTEM_PROMPT : SYSTEM_PROMPT, buildEditorialContent(input), "high");
     if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
-    if (final.stop_reason === "max_tokens") throw new GenerationError("輸出超過長度上限，記錄不完整", "truncated", false, usage);
+    if (final.stop_reason === "max_tokens") {
+      // Phase 24A: hand the partial answer to the QA gate (it repairs once) instead of failing the job
+      try {
+        const partial = parseEditorialOutputLenient(text);
+        return { meta: partial.meta, style: partial.style, article: partial.article, usage, stopReason: "max_tokens" };
+      } catch {
+        throw new GenerationError("輸出超過長度上限，記錄不完整", "truncated", false, usage);
+      }
+    }
     try {
       const parsed = parseEditorialOutput(text);
-      return { ...parsed, usage };
+      return { ...parsed, usage, stopReason: final.stop_reason ?? "end_turn" };
     } catch (err) {
       if (err instanceof GenerationFormatError) throw new GenerationError(`Claude 的輸出格式不正確：${err.message}`, "format", true, usage);
       throw err;

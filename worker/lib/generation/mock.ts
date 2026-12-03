@@ -86,11 +86,20 @@ export function mockMeta(input: GenerationInput): GenerationMeta {
  * (TL;DR, topic chapters, quotes, grounded chart, decisions, open questions, uncertainty) from the
  * actual transcript and discrepancy report, so E2E tests exercise the same storage/hosting paths.
  */
+/** Test-only call counts per job title (mock mode), so harness tests can prove a retry skips finished stages. */
+export const mockCalls = new Map<string, number>();
+export function countMockCall(input: { context: { title: string } }, stage: string): void {
+  const k = `${input.context.title}|${stage}`;
+  mockCalls.set(k, (mockCalls.get(k) ?? 0) + 1);
+}
+const failedOnce = new Set<string>();
+
 export class MockGenerator implements HtmlGenerator {
   readonly name = "mock";
 
   /** Deterministic stage-1 blueprint for INKSPOOL_MOCK_EXTERNAL=1 (same sections as the real one). */
   async blueprint(input: GenerationInput): Promise<BlueprintOutput> {
+    countMockCall(input, "blueprint");
     // test hook (mock mode only): exercise the "no blueprint → Claude-only" fallback
     if (input.context.notes.includes("[mock:architect-fail]")) throw new GenerationError("mock architect failure", "api", false);
     const segs = input.primary.segments;
@@ -112,6 +121,23 @@ export class MockGenerator implements HtmlGenerator {
   }
 
   async editorial(input: GenerationInput): Promise<EditorialOutput> {
+    countMockCall(input, "design");
+    const notes = input.context.notes;
+    const key = `${input.context.title}|${notes}`;
+    // test hooks (mock mode only) for the Phase 24A harness
+    if (notes.includes("[mock:design-fail-once]") && !failedOnce.has(key)) {
+      failedOnce.add(key);
+      throw new GenerationError("mock design 503", "api", true);
+    }
+    const full = this.fullEditorial(input);
+    const truncateNow = notes.includes("[mock:design-truncate-always]") || (notes.includes("[mock:design-truncate-once]") && !input.repairNotes);
+    if (!truncateNow) return { ...full, stopReason: "end_turn" };
+    // cut the article after its first chapter, as a stream stopped at max_tokens would be
+    const cut = full.article.indexOf("<h2", full.article.indexOf("<h2") + 3);
+    return { ...full, article: `${full.article.slice(0, cut > 0 ? cut : full.article.length)}\n<svg viewBox="0 0 10 10"><rect width="5" height="5"/>\n</article>`, stopReason: "max_tokens" };
+  }
+
+  private fullEditorial(input: GenerationInput): EditorialOutput {
     const names = input.speakerNames;
     const segs = input.primary.segments;
     const meta = mockMeta(input);

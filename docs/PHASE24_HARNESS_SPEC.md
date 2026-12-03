@@ -1,0 +1,441 @@
+# Phase 24 RFC — Durable generation harness
+
+> Status: **approved — Option A** (PM review 2026-12-03). **24A implemented and live** (2026-12-03);
+> 24B–24D pending. Decisions are recorded in §6.
+> Author: Claude (architect pass over `worker/lib/jobs/pipeline.ts`, `worker/workflow.ts`,
+> `worker/lib/generation/*`, `shared/pricing.ts`, and the production timeline of `job_ugdcerdsegaf2dfmkg23`).
+> Decision: PM approved **Option A** and the 24A → 24D rollout below (see §6).
+
+---
+
+## 0. TL;DR
+
+Today every record is made by **one Workflow step (`generate`) that holds three to four long model
+calls in a row**, and the design call asks Claude for the whole magazine (CSS + every chapter + every
+SVG) in **one streamed answer of 35–85k tokens**. That is fine at 20 minutes, fragile at 88, and very
+likely to fail at 180.
+
+Recommendation, **Option A**: split `generate` into durable steps with R2 checkpoints, and for medium and
+long recordings render the record **section by section** against a **shared design system** produced
+once up front, then **assemble deterministically, check it with code, and repair at most one or two
+sections**. Short recordings keep today's single pass (plus the new checks). Expected effect at 88 min:
+no single call over ~12k output tokens, wall clock ~15 → ~10 min, a failure costs one section instead
+of the whole design, model spend +5–15 %. At 180 min it turns a likely failure into a ~15-minute job.
+
+---
+
+## 1. Current bottlenecks and failure modes
+
+### 1.1 What the pipeline does today
+
+```
+start → auto-terms → transcribe (submit / poll / collect, per engine) → delete-audio → crossref
+      → assets → references
+      → generate  ← ONE step: blueprint (Claude) → verify-entities (Gemini) → writer (Gemini) → design (Claude) → sanitize → standalone HTML
+      → settle → auto-host → cleanup-work
+```
+
+`worker/workflow.ts` wraps every step in `step.do(name, { retries: { limit: 3, delay: "15 seconds",
+backoff: "exponential" }, timeout: "30 minutes" })`. Inside `generate`, Phase 16 added a partial resume
+(the blueprint and the manuscript are saved to `work/*.json` and reused on a retry), but the design call
+is all-or-nothing.
+
+### 1.2 What the 88-minute production job did (`job_ugdcerdsegaf2dfmkg23`, 2026-12-03)
+
+| t (s) | event |
+|---|---|
+| 0 → 248 | payment, Soniox; Gemini secondary failed (413, fixed in Phase 23) |
+| 250 | `generate` starts |
+| 251 → 540 | blueprint: **31k output tokens in 289 s** (~107 tok/s, effort medium) |
+| 540 | writer failed instantly (fetch binding, fixed in Phase 23) → Claude-only design |
+| 540 → ~840 | design: **~35k output tokens in one stream** |
+| ~840 → 950 | `settle` failed 4× on the cost_events CHECK (fixed in Phase 23) → refunded |
+
+With the writer working, the same job would have spent another ~3–4 min in the writer and then ~6–8
+min in design (design output incl. thinking was 48.8k tokens on the 68-min Naval v2 run).
+
+### 1.3 Limits that matter (Cloudflare Workflows, Workers Paid, docs dated 2026-11-10)
+
+| Limit | Value | Effect on us |
+|---|---|---|
+| Wall clock per step | unlimited (I/O wait) | not the bottleneck; our own `timeout: "30 minutes"` is |
+| CPU per step | 30 s default, 5 min max (`limits.cpu_ms` = 300 000 set) | sanitize + block ids + standalone build on a 300 KB article is ~10 ms after Phase 16; fine |
+| `step.do` return value | 1 MiB | section HTML must live in R2, steps return small metadata |
+| Persisted state per instance | 1 GB | fine |
+| Steps per instance | 10 000 (25 000 max) | a 180-min sectioned job uses < 80 |
+| Concurrent `step.do` (Promise.all) | **not documented** on the limits page | verify in the 24A spike; a safe fallback is in §4.3 |
+
+### 1.4 Failure modes, ranked
+
+1. **Single-shot output size.** The design call's `max_tokens` grows with length
+   (`maxTokensFor`: 48k standard + 400/min beyond 20 min, capped at 128k). At 180 min the blueprint alone
+   is ~63k output tokens (350/min observed) and design ~85k. Long streams (a) take 10–15 min each,
+   (b) drift in quality toward the tail (later chapters get thinner, charts disappear, CSS rules from
+   the top are forgotten), (c) end in `max_tokens` truncation, which today means the whole record fails or
+   falls back.
+2. **All-or-nothing retries.** A transient 5xx or stream reset at minute 7 of design re-runs the whole
+   design call (US$0.7–1.7 of Inkspool's money per retry at 88–180 min).
+3. **Opaque progress.** The user sees 「Claude 排版繪圖」 for 6–15 minutes with no movement; on a
+   phone this is exactly when they lock the screen and lose trust.
+4. **No verification.** Nothing checks the HTML Claude returns beyond sanitizing: a missing chapter,
+   an unclosed `<svg>`, a hallucinated `{{asset:p9}}`, or timestamps past the end of the recording ship
+   as-is (only `artDirectionWarnings` and `blueprintTailGap` log soft warnings).
+5. **Input bloat on long jobs.** The writer and the designer each receive the full blueprint (31k at 88
+   min, ~63k at 180) plus the full manuscript; cost and latency grow with length on every call.
+
+---
+
+## 2. Design goals and hard constraints
+
+**Must**
+- Run on Cloudflare Workers + Workflows + R2 + D1 only (no new infrastructure, no long-lived servers).
+- Keep the record one coherent magazine: one palette, one set of CSS tokens and components, one
+  typography system, consistent SVG conventions, the sticky TOC (built deterministically from h2 +
+  kickers, `buildToc`), and editor block ids (`assignBlockIds` after assembly).
+- Keep cost bounded and quoted up front: every call has a hard `max_tokens`; the number of calls is
+  known from the plan; repairs are capped; the quote cap stays an honest upper bound.
+- Use prompt caching deliberately (shared prefixes, warm-then-fan-out), never by accident.
+- Short recordings (≤ 30 min) must not get slower or pricier: no fragmentation below the threshold.
+- Long recordings (60–180 min) must never ask any model for more than ~16k output tokens in one call.
+
+**Should**
+- Real progress: per-step and per-section events (「排版第 3／6 章」).
+- Every step idempotent: a retry reads its checkpoint from R2 and skips finished work.
+- Deterministic QA catches structural defects before the user sees them, and a repair touches one
+  section, not the record.
+
+**Won't (this phase)**
+- Change STT, cross-check, payments, or the editor.
+- Let a model drive the control flow (see Option B).
+
+---
+
+## 3. Options and tradeoffs
+
+### Option A — Durable step split + adaptive sectioned map-reduce + shared design system + deterministic QA with targeted repair
+
+Code owns the control flow. Each model call is a bounded, checkpointed step. For long inputs, work is
+split along the blueprint's own chapter plan; a single **design-system** call fixes the look once, and
+section renders share it through a cached prompt prefix. Assembly, TOC, block ids and QA are code.
+
+### Option B — Multi-turn tool-use agent loop inside the Workflow
+
+One Claude conversation with tools (`read_blueprint_chapter`, `write_section`, `validate_html`,
+`finish`), each turn persisted as a Workflow step. Flexible and self-correcting, but: the context grows
+every turn (cached, but output and thinking per turn add up), the number of turns isn't known in
+advance (hard to quote a cap), and the record's cohesion depends on the model remembering its own
+earlier CSS decisions across a long conversation.
+
+### Option C — Minimal step split + continuation on truncation
+
+Move blueprint, writer and design into their own steps (better retries), and when design stops at
+`max_tokens`, ask it to continue from where it stopped. Cheapest to build, but keeps the 35–85k
+single stream, the tail-quality drift and the opaque wait; stitching a continuation mid-tag is brittle.
+
+### 3.1 Estimates
+
+Assumptions: Claude Opus 5.5 $4 in / $20 out / $5 cache write / $0.20 cache read; Gemini 4 Neon $3 / $15.
+Observed densities: transcript ≈ 360 tok/min; blueprint ≈ 350 out/min (effort medium); manuscript ≈
+240 out/min; design visible HTML ≈ 280/min with thinking ≈ 1.4× visible at effort high (Naval v2), ≈
+0.6× at effort medium; ~107 output tok/s per stream; 8 photos. Gemini STT, Soniox, verify and tip are the
+same across options and excluded. Section renders at effort **medium** in A (A/B against high is a 24D
+item). Figures are estimates to ±25 %.
+
+**Model spend per record (blueprint + writer + design + repairs)**
+
+| Recording | Today (single pass) | **A** | B (agent loop) | C (split + continue) |
+|---|---|---|---|---|
+| 20 min | ≈ US$0.75 | ≈ US$0.75 (single-pass path) | ≈ US$1.00 | ≈ US$0.75 |
+| 88 min | ≈ US$2.45 | ≈ US$2.70 (+10 %) | ≈ US$3.30 | ≈ US$2.60 |
+| 180 min | ≈ US$4.90 *(likely truncates)* | ≈ US$5.50 (+12 %) | ≈ US$7.00 | ≈ US$5.30 *(likely truncates)* |
+
+**Wall clock of the generation part**
+
+| Recording | Today | **A** | B | C |
+|---|---|---|---|---|
+| 20 min | ≈ 4 min | ≈ 4 min | ≈ 6 min | ≈ 4 min |
+| 88 min | ≈ 15 min | ≈ 10 min | ≈ 16 min | ≈ 15 min |
+| 180 min | ≈ 30+ min, often fails | ≈ 15 min | ≈ 28 min | ≈ 30+ min, often fails |
+
+**Largest single model output**
+
+| Recording | Today | **A** | B | C |
+|---|---|---|---|---|
+| 88 min | ~48k (design) | ~31k (blueprint, still one call below the 40k threshold); design ~7k per section | ~8k per turn | ~48k |
+| 180 min | ~85k design, ~63k blueprint | ~11k (per blueprint window or section) | ~8k per turn | ~85k |
+
+**Qualitative**
+
+| | A | B | C |
+|---|---|---|---|
+| Cohesion | strong (one design system, enforced classes) | medium (memory across turns) | strong (one call) but tail drift |
+| Cost predictability | strong (calls known from plan, capped repairs) | weak (turn count varies) | strong |
+| Retry granularity | per section | per turn | per stage |
+| Progress UX | per section | per turn (noisy) | per stage |
+| Build effort | medium-high | high | low |
+| Risk | medium (assembly + QA code) | high | low code risk, high quality risk at length |
+
+**Why A:** it's the only option that removes the long single stream *and* keeps cost quotable. Its extra
+spend (+10–12 %) buys bounded calls, per-section retries, real progress and a QA gate; at 180 min it is
+the difference between a record and a refund. C is a good first slice (it is A's milestone 24A), and B's
+self-correction is captured more cheaply by A's targeted repair.
+
+---
+
+## 4. Recommended architecture (Option A in detail)
+
+### 4.1 Steps and checkpoints
+
+All checkpoints live under `work/<jobId>/` in R2 (deleted by `cleanup-work`); steps return only small
+JSON (ids, counts, usage) to stay far under the 1 MiB step-result limit.
+
+```
+references
+→ plan            code: decides single-pass vs sectioned, chapter batches, windows      → plan.json
+→ blueprint       single call (≤ 40k est. output)                                     → blueprint.md.json
+   │  or  blueprint-map-<w>  (one per 30-min window, parallel ≤ 3)                     → blueprint/w<w>.json
+   │      blueprint-reduce   (speaker map, title, 30-second version, chapter plan)     → blueprint.md.json
+→ verify-entities  (unchanged, Phase 18)                                               → entities.json
+→ write           single Gemini call (short)                                          → manuscript.md.json
+   │  or  write-<s>  one per section, parallel ≤ 3                                     → manuscript/s<s>.md
+→ design-system   one Claude call: meta + mood + CSS tokens/components + layout contract
+                  + header/hero + 30-second version HTML + section briefs              → design.json
+→ render-<s>      one Claude call per section, parallel ≤ 3, shared cached prefix      → sections/s<s>.html (+usage)
+→ assemble        code: header + sections + transcript details → sanitize → TOC → block ids → standalone
+→ qa              code: checks in §4.4; produces a defect list                         → qa.json
+→ repair-<s>      ≤ 2 targeted re-renders, only for sections with hard defects          → sections/s<s>.html
+→ assemble        (again, only if a repair ran)
+→ save-record     write record source + standalone HTML, insert record
+→ settle          (unchanged)
+```
+
+Every step first looks for its own checkpoint and returns it if present, so Workflow retries and
+operator re-runs never pay twice. The existing `generate` contract (`GenerationResult` with
+`claude[]`, `writer`, `architect`, `verify`) stays: the new steps append to it; `settle` keeps working.
+
+### 4.2 The adaptive threshold
+
+Decided in `plan` from **estimated output tokens**, not minutes, so depth and chart density count:
+
+| Estimated single-call output | Path |
+|---|---|
+| design ≤ 24k **and** blueprint ≤ 40k (≈ ≤ 40 min standard) | **single pass**: today's three stages as separate steps + `qa` + repair (repair re-renders the whole article once if it's truncated) |
+| design > 24k, blueprint ≤ 40k (≈ 40–110 min) | **sectioned writing + design**; blueprint stays one call |
+| blueprint > 40k (≈ > 110 min, or detailed depth > 80 min) | **sectioned blueprint too** (30-min windows → reduce) |
+
+Section sizing: group the blueprint's chapters into sections of **8–15 minutes of audio** (target ~4–6k
+visible HTML each), never splitting a chapter; first section also carries the opening. 88 min →
+~6 sections; 180 min → ~12. Windows for the blueprint map are 30 min with a 60 s overlap; the reduce
+step dedups notes at the seams.
+
+### 4.3 Cohesion and caching
+
+**Design system call** (effort high, `max_tokens` 12k) receives the blueprint, the photo list and the
+section briefs it must write. It returns:
+- `<inkspool-meta>` (title, summary, tags, OG, speakers, genre) and `data-mood`;
+- `<inkspool-style>`: token overrides + *all* component CSS the record may use;
+- a **layout contract** (JSON): allowed component classes (`pull`, `callout`, `chart`, `timeline`,
+  `wide`, `bleed`, …), SVG conventions (viewBox width ≤ 420, colours only via `var(--…)`, stroke via
+  `--chart-rule`, `<title>` + `aria-label`), chart budget per section, which photo (asset id) goes in
+  which section;
+- header/hero HTML and the 30-second version (`.tldr`).
+
+**Section render** (effort medium, `max_tokens` 10k) prompt order, chosen for cache hits:
+1. system prompt (shared across all jobs; already cached),
+2. design system + layout contract + global outline (shared across this job's sections) ← cache breakpoint,
+3. this section's manuscript, its blueprint excerpt, its photos, its brief (uncached).
+
+The first section runs alone and writes the job-level cache (~12k tokens at $5/M ≈ US$0.06); the rest fan
+out (≤ 3 at a time) and read it at $0.20/M. All calls of a job finish well inside the 5-minute TTL
+between consecutive uses, so the default TTL suffices.
+
+**Parallelism inside Workflows:** if the 24A spike shows `Promise.all` over `step.do` is safe, sections are
+separate steps. If not, a single `render-sections` step fans out internally with bounded concurrency and
+writes each section to R2 as it lands, so a retry of that step skips finished sections. Either way the
+unit of retry is effectively the section.
+
+**Writer sections (Gemini)** get the global summary (speaker map, chapter plan), only their chapters'
+blueprint notes, and only their transcript slice: input no longer grows with recording length per call.
+
+### 4.4 Deterministic QA and targeted repair
+
+Runs in `qa` on the assembled, sanitized article (pure code, < 50 ms CPU at 180 min).
+
+| Check | Hard defect → repair | Soft → log + job note only |
+|---|---|---|
+| Section returned `stop_reason: max_tokens` | ✓ repair that section | |
+| Every blueprint chapter has an `h2` with a kicker; order matches the plan | missing chapter → repair its section | order drift |
+| Kicker times parse, are monotonic, within the recording; last chapter reaches the end (existing `blueprintTailGap`) | time past the end → repair | gap > max(3 min, 10 %) |
+| Tag balance per section (stack check) and every `<svg>` closed with a `viewBox` | unbalanced / broken SVG → repair | missing `<title>` |
+| Every `{{asset:…}}` exists in the manifest; each photo used at most once | unknown asset → strip the figure (no repair) | unused photos |
+| Prose coverage: ≥ 85 % of the section manuscript's sentences (normalized n-grams) appear in its HTML (the designer must keep the writer's prose) | < 70 % → repair | 70–85 % |
+| Classes used ⊆ base classes + layout contract | | unknown classes (stripped of styling, kept as text) |
+| Size ratio HTML / manuscript within [0.8, 4] | < 0.5 → repair | outside range |
+| `artDirectionWarnings` (mood, direction comment, token overrides) | | as today |
+
+**Repair policy:** at most **2 repairs per job**, one per section, each a single re-render of that
+section with the cached prefix plus a short defect list ("chapter 「…」 missing", "svg #2 unclosed",
+"stopped at max_tokens: keep charts to one"). If a section still fails, it is rendered
+**deterministically** from its manuscript (Markdown → HTML with the record's base classes) so the record
+is never missing content. A repair never touches other sections.
+
+### 4.5 Pricing and receipts (`shared/pricing.ts`)
+
+- `quote()` gains a `plan` shape: `{ path: "single" | "sectioned" | "sectioned-blueprint", sections, windows }`
+  computed by the same function `plan` uses (one source of truth, like `usesWriter` today).
+- Claude design line = design-system call + N section renders (one cache write, N−1 cache reads) + a
+  repair allowance in the **cap only** (2 × one section's max). Estimate excludes repairs.
+- Blueprint line = single call, or map windows + reduce.
+- Writer line = sum of section calls (inputs: section slices + global summary each).
+- Caps become tighter than today: today's cap assumes one design call up to `maxTokensFor` (up to 128k
+  output); sectioned caps are N × 10k + 12k + 2 × 10k.
+- Receipts already sum arrays of usage (`claude[]`, `architect[]`); `finalize` needs no new line items.
+  `cost_events` keeps `claude_design`, `claude_blueprint`, `gemini_writing`; `meta_json` records counts
+  (`{ sections: 6, repairs: 1 }`). The settle-time schema test from Phase 23 covers any new item.
+- `/pricing` examples are re-derived from the new quote after 24B; the published ranges may move up
+  ~NT$3–8 at one hour.
+
+### 4.6 Progress UX
+
+- `job_events` gain per-step messages: 「整理編輯藍圖」 → 「查核名詞」 → 「撰寫第 2／6 段」 →
+  「建立版面系統」 → 「排版第 3／6 章」 → 「檢查與修補（1 處）」 → 「完成」.
+- `jobs.progress` moves with the plan (each section a known share), so the SSE stream (Phase 23 reconnect)
+  shows real movement; the Studio quote can show "約 10 分鐘" from the plan.
+- Stage track on the job page stays six stages; the generating stage gets a sub-line 「第 3／6 章」.
+
+### 4.7 What stays the same
+
+STT, cross-check, audio deletion, references, verify-entities, `sanitizeHtml`, `buildToc`,
+`assignBlockIds`, `buildStandaloneHtml`, record storage, the editor, payments, settle.
+
+---
+
+## 5. Rollout
+
+### 24A — Durable step split + deterministic QA (no sectioning yet)
+
+- Split `generate` into `blueprint`, `verify-entities`, `write`, `design`, `assemble`, `qa`, `repair`,
+  `save-record`, each with R2 checkpoints; `GenerationResult` contract unchanged.
+- Implement the QA checks in §4.4 and whole-article repair for the single-pass path (truncation, missing
+  chapter, broken SVG), max 1 repair.
+- Per-step progress events.
+- Spike: `Promise.all` over `step.do` in our Workflow (documented outcome in this doc).
+
+Acceptance: a fault-injection test (design 5xx on attempt 1) re-runs only `design`; QA catches a
+synthetic truncated article, a missing chapter, an unclosed SVG and an unknown asset; all existing tests
+pass; a real 20-min job's cost and wall clock are within ±5 % of today.
+
+### 24B — Sectioned writing + design with a shared design system
+
+- `plan` step and threshold (§4.2); design-system call; section renders with the cached prefix and
+  warm-then-fan-out; sectioned Gemini writer with transcript slices; assembly; section-level repair (≤ 2);
+  deterministic fallback renderer.
+- Quote / cap / receipt changes (§4.5); `/pricing` examples re-derived.
+
+Acceptance: an 88-min real job completes with no call over 12k output tokens, wall clock ≤ 11 min,
+cost within +15 % of the estimate; a fault in section 4 re-renders only section 4; cache-read tokens are
+> 0 on sections 2–N (verified from usage); visual review against the Naval showcase (palette, type,
+components consistent across sections).
+
+### 24C — Sectioned blueprint for very long recordings
+
+- 30-min window map + reduce, speaker-map reconciliation at the reduce step, seam dedup.
+
+Acceptance: a 150–180-min recording completes; coverage check finds every 30-min window represented;
+speaker attributions consistent across windows (spot-check 10 quotes).
+
+### 24D — Tuning
+
+- A/B section effort medium vs high and design-system effort; QA thresholds from real data; consider
+  1-hour cache TTL only if measured gaps exceed 5 minutes; update `PROGRESS.md`, `DEPLOY_CHECKLIST.md`.
+
+---
+
+## 6. PM decisions (2026-12-03)
+
+The questions this RFC asked, and the answers:
+
+1. **Cost: approved.** +10–15 % model spend on medium and long recordings is acceptable in exchange for
+   bounded calls, per-section retries and real progress. Short recordings stay unchanged. The 24A repair
+   pass is absorbed by Inkspool: `finalize` caps the receipt at the quote cap.
+2. **Threshold: estimated design output > 24k tokens** (about 40 min at standard depth) switches a job
+   to the sectioned path in 24B. Below that, the 24A single-pass path with the QA gate applies.
+3. **Effort:** section renders use `medium`; the `design-system` call uses `high`. The 24D A/B revisits
+   this with real data.
+4. **Deterministic fallback: approved.** If repair cannot recover a section or chapter, Inkspool renders
+   it plainly from the manuscript (or from the blueprint chapter notes when there is no manuscript) with
+   the base classes, and does not fail the job. Every use writes `harness.section_fallback` to
+   `audit_logs`. In 24A this happens after the single repair pass. 24B allows up to 2 repairs per section.
+5. **Rollout:** 24A ships live as the default immediately. 24B ships behind the env kill switch
+   `HARNESS_SECTIONED`. It defaults to `"1"` once 24B passes its acceptance criteria. Setting `"0"` is
+   an instant rollback to the 24A single-pass path, with no redeploy of code.
+
+### 6.1 What 24A shipped
+
+- **Steps**, in `worker/lib/jobs/pipeline.ts`, in this order:
+  1. `generate-prep`: state transition, record transcript and report, and the BYOAI pack.
+  2. `blueprint`, checkpointed to `blueprint.md.json`. A failure is checkpointed too (`failed: true`),
+     so a retry never calls Claude again for a blueprint that already failed.
+  3. `verify-entities`, checkpointed to `entities.json`.
+  4. `write`, checkpointed to `manuscript.md.json`.
+  5. `design`, checkpointed to `design.json` (meta, style, raw article, usage, `stopReason`).
+  6. `assemble-and-qa`, checkpointed to `qa.json`. Runs sanitize, the QA gate, the transcript appendix
+     and block IDs.
+  7. `repair`, only when there are hard defects. Checkpointed to `repair.json`.
+  8. `assemble-and-qa-repair`, checkpointed to `qa-repair.json`.
+  9. `save-record`: writes the standalone HTML, source, D1 row and `usage.json`.
+
+  Every step reads its checkpoint first. Each step returns only small values. Large text stays in R2,
+  well under the 1 MiB step-return limit.
+- **QA gate** (`worker/lib/generation/qa.ts`) is deterministic, with no model calls.
+  - Hard defects:
+    - `truncated`: `stop_reason: max_tokens`. Claude's `editorial()` now returns the partial answer
+      with the article closed, instead of failing the job.
+    - `chapter_missing`: matched by kicker time within ±90 s, or title bigram Jaccard ≥ 0.5.
+    - `timestamp_past_end`.
+    - `svg_unclosed`.
+    - More than 5 unbalanced tags.
+    - `prose_low`: less than 70 % of the manuscript prose (8-char shingles) appears in the page.
+  - Soft defects:
+    - Chapter order drift.
+    - Tail gap.
+    - SVG without `viewBox` or `<title>`.
+    - Minor tag imbalance.
+    - Prose coverage of 70–85 %.
+    - Size ratio below 0.6× or above 2.5×.
+    - Unused photos.
+    - `artDirectionWarnings`.
+  - Unknown `{{asset:…}}` references are stripped without a repair.
+  - Each pass writes a redacted `harness.qa` row to `audit_logs`: codes, counts and ratios only, never
+    content.
+- **Repair:** at most one pass.
+  - It receives the explicit defect list. On truncation, `max_tokens` is raised to 1.5× (capped at
+    128k) with an instruction to answer more tightly.
+  - Whichever render has fewer hard defects is kept; a tie goes to the repair.
+  - A failed repair keeps the first render and logs `harness.repair_failed`.
+  - Chapters that are still missing get the deterministic fallback section.
+  - The repair's usage is appended to `claude[]`.
+- **Tests:**
+  - `tests/unit/qa.test.ts`.
+  - `tests/integration/harness.test.ts`: fault injection where design fails once and blueprint, writer
+    and design are called 1/1/2 times; truncate-once leads to one repair that is kept; truncate-always
+    leads to no second repair and 2 fallback sections.
+  - Mock hooks: `[mock:design-fail-once]`, `[mock:design-truncate-once]`,
+    `[mock:design-truncate-always]`.
+
+### 6.2 Parallelism note for 24B (Cloudflare Workflows)
+
+Cloudflare documents `step.do` as durable and individually retried. It does not document a guarantee
+for running several `step.do` calls concurrently with `Promise.all` inside one Workflow instance: how
+they replay, how step names are ordered in the event history, and how retries interleave. The two
+candidate patterns:
+
+| Pattern | Pros | Risks |
+| --- | --- | --- |
+| `Promise.all([step.do("section-1"), step.do("section-2"), …])` | Each section is its own durable step with its own retry policy and its own entry in the dashboard | Undocumented concurrency semantics on replay. Each step counts toward the 10,000 / 25,000 step limit. A non-deterministic step order could break resume after a deploy |
+| **One `step.do("render-sections")` with bounded internal fan-out (e.g. 3–4 concurrent calls) and a per-section R2 checkpoint (`work/<jobId>/section-<n>.json`)** | Uses only documented behaviour. A retry of the step skips every section that already has a checkpoint, so a fault in section 4 re-renders only section 4. Concurrency is under our control (rate limits, cache warm-up) | One step's CPU budget covers all sections, but they are I/O-bound streaming calls, so CPU stays far below the 5-min `cpu_ms` limit. The dashboard shows one step, and we emit per-section `job_events` instead |
+
+**Recommendation for 24B: bounded internal fan-out with per-section R2 checkpoints** as the safe
+default. It gives the same "pay for each section once" property as the 24A stage checkpoints.
+`Promise.all` over `step.do` can be adopted later if Cloudflare documents it, behind the same
+`HARNESS_SECTIONED` switch.

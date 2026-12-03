@@ -71,6 +71,24 @@ export function parseEditorialOutput(text: string): ParsedGeneration {
   return { meta: normaliseMeta(parseJsonLoose(meta[1]!)), style: style.trim(), article: text.slice(start, end + "</article>".length) };
 }
 
+/**
+ * Phase 24A: an answer cut off at max_tokens still has its meta and style; close the article so the
+ * QA gate can measure what's missing and the repair step can ask for exactly that.
+ */
+export function parseEditorialOutputLenient(text: string): ParsedGeneration & { closed: boolean } {
+  try {
+    return { ...parseEditorialOutput(text), closed: true };
+  } catch (err) {
+    if (!(err instanceof GenerationFormatError) || !/not closed/.test(err.message)) throw err;
+    const meta = /<inkspool-meta>([\s\S]*?)<\/inkspool-meta>/i.exec(text)!;
+    const style = /<inkspool-style>([\s\S]*?)<\/inkspool-style>/i.exec(text)?.[1] ?? "";
+    const start = text.search(/<article\b[^>]*class=["'][^"']*ink-record/i);
+    // drop a half-written tag at the very end, then close the article
+    const body = text.slice(start).replace(/<[^>]*$/, "");
+    return { meta: normaliseMeta(parseJsonLoose(meta[1]!)), style: style.trim(), article: `${body}\n</article>`, closed: false };
+  }
+}
+
 export function parseTranscriptIndex(text: string): GenerationMeta {
   return normaliseMeta(parseJsonLoose(text));
 }

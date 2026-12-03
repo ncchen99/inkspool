@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 23 complete
+- **Current Phase**: Phase 24A complete (24B–24D planned in `docs/PHASE24_HARNESS_SPEC.md`)
 - **Overall Status**: Phase 1–23 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,12 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 24A deliverables — durable generation steps, deterministic QA gate, targeted repair
+- `generate` is split into durable Workflow steps (`generate-prep`, `blueprint`, `verify-entities`, `write`, `design`, `assemble-and-qa`, conditional `repair` + `assemble-and-qa-repair`, `save-record`), each checkpointed under `work/<jobId>/`; a design 5xx retries only design
+- `worker/lib/generation/qa.ts`: deterministic QA (truncation, missing chapter, timestamps, tags/SVG, unknown asset stripping, prose coverage, size ratio, art direction); redacted `harness.qa` audit per pass
+- A max_tokens answer is no longer a failed job: one targeted repair with the defect list (1.5× tokens on truncation), the better render kept, still-missing chapters rendered plainly from the manuscript (`harness.section_fallback`)
+- Tests: `tests/unit/qa.test.ts`, `tests/integration/harness.test.ts` (fault injection, repair, fallback)
 
 ## Phase 23 deliverables — production hotfixes from the first live paid job (`job_ugdcerdsegaf2dfmkg23`, refunded)
 - P0 settle: `migrations/0007_entity_verification_cost_item.sql` adds `entity_verification` to the `cost_events` CHECK; `costEventItem()` is the one mapping, and `tests/integration/cost-items.test.ts` inserts every value it can produce into the migrated schema
@@ -292,6 +298,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 24A — durable generation steps, deterministic QA gate, targeted repair.
 - `2026-12-03`: Phase 23 — settle CHECK fix, chunked Gemini upload, writer fetch binding, mobile wake recovery, background jobs.
 - `2026-12-03`: Phase 22 — phone audio formats, reference web pages from the note line.
 - `2026-12-03`: Phase 21 — output language follows the UI, live OS dark mode, globe language menu.

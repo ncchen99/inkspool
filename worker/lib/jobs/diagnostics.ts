@@ -7,7 +7,7 @@
 import { redactString } from "../security/redact";
 
 export interface ProviderDiagnostic {
-  stage: "secondary_stt" | "writer";
+  stage: "secondary_stt" | "writer" | "design";
   provider: string;
   model: string | null;
   name: string;

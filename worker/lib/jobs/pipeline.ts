@@ -1,7 +1,6 @@
 import { blueprintTailGap } from "../generation/blueprint";
-import { artDirectionWarnings } from "../generation/recordCss";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask } from "../../../shared/pricing";
+import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
@@ -21,6 +20,8 @@ import { GenerationError, type GenerationImage, type GenerationInput, type Model
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
+import { insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaResult } from "../generation/qa";
+import type { GenerationMeta } from "../generation/parse";
 import { providerDiagnostic } from "./diagnostics";
 import { extractUrls, fetchReferences, referenceBlock } from "../assets/urlFetch";
 import { parseUncertainEntities, spellingBlock, verifyEntities, type VerifiedSpelling, type VerifyUsage } from "../generation/verifyEntities";
@@ -462,19 +463,31 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
       return ref.pages.length;
     });
 
-    const generated = await step.do("generate", async (): Promise<GenerationResult> => {
-      const j = await loadJob(env, jobId);
-      if (j.status === "cross_checking") await transition(env.DB, jobId, "cross_checking", "generating", j.byoai ? "整理素材包" : undefined);
-      const existing = await getRecordRow(env, recordId);
-      if (existing) return normaliseResult(await getJson<GenerationResult | ModelUsage[]>(env, work(jobId, "usage.json")));
-      const p = (await loadMerged(env, jobId, "primary", audio.length))!;
-      const s = secondaryOk ? await loadMerged(env, jobId, "secondary", audio.length) : null;
-      const report = (await getJson<DiscrepancyReport>(env, work(jobId, "report.json")))!;
-      const assets = (await getJson<AssetManifest>(env, work(jobId, "assets.json")))!;
-      const result = await generateRecord(env, { job: j, recordId, options, context, primary: p, secondary: s, report, assets, speakerNames });
-      await putJson(env, work(jobId, "usage.json"), result);
-      return result;
-    });
+    // Phase 24A: generation is a chain of durable steps, each checkpointed under work/<jobId>/, so a
+    // retry (a 5xx in design, a Worker restart) resumes at the failed stage and never pays twice
+    const g: GenCtx = { env, jobId, recordId, options, context, audioCount: audio.length, secondaryOk, speakerNames };
+    const prep = await step.do("generate-prep", () => generatePrep(g));
+    let generated: GenerationResult;
+    if (prep.done) generated = prep.done;
+    else {
+      if (prep.route === "hybrid") {
+        await step.do("blueprint", () => stageBlueprint(g));
+        await step.do("verify-entities", () => stageVerify(g));
+        await step.do("write", () => stageWrite(g));
+      }
+      await step.do("design", () => stageDesign(g, "design"));
+      const qa1 = await step.do("assemble-and-qa", () => stageQa(g, "design"));
+      let chosen: DesignPass = "design";
+      if (qa1.hard > 0) {
+        // at most one targeted repair, only for hard defects; it can never make the record worse
+        const repaired = await step.do("repair", () => stageDesign(g, "repair"));
+        if (repaired) {
+          const qa2 = await step.do("assemble-and-qa-repair", () => stageQa(g, "repair"));
+          chosen = qa2.hard <= qa1.hard ? "repair" : "design";
+        }
+      }
+      generated = await step.do("save-record", () => stageSave(g, chosen));
+    }
 
     await step.do("settle", async () => {
       const j = await loadJob(env, jobId);
@@ -578,176 +591,353 @@ export function normaliseResult(r: GenerationResult | ModelUsage[] | null | unde
   return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}), ...(r.architect?.length ? { architect: r.architect } : {}), ...(r.verify ? { verify: r.verify } : {}) };
 }
 
-async function generateRecord(
-  env: Env,
-  a: {
-    job: JobRow;
-    recordId: string;
-    options: JobOptions;
-    context: JobContext;
-    primary: Transcript;
-    secondary: Transcript | null;
-    report: DiscrepancyReport;
-    assets: AssetManifest;
-    speakerNames: Map<string, string>;
-  },
-): Promise<GenerationResult> {
-  const cfg = config(env);
-  const lang = a.options.language === "en" ? "en" : "zh-Hant";
-  const t = now();
-  const transcriptDoc = { primary: a.primary, secondary: a.secondary, speakers: Object.fromEntries(a.speakerNames) };
-  await putJson(env, keys.transcript(a.recordId), transcriptDoc);
-  await putJson(env, keys.report(a.recordId), a.report);
+/** Everything a generation stage needs to reload its inputs from D1/R2 (each step runs on its own). */
+interface GenCtx {
+  env: Env;
+  jobId: string;
+  recordId: string;
+  options: JobOptions;
+  context: JobContext;
+  audioCount: number;
+  secondaryOk: boolean;
+  speakerNames: Map<string, string>;
+}
+type DesignPass = "design" | "repair";
+type Route = "pack" | "transcript" | "hybrid" | "claude";
 
-  if (a.job.byoai) {
-    const media = (kind: GenerationImage["kind"]) =>
-      Object.entries(a.assets.assets)
-        .filter(([, x]) => x.kind === kind)
-        .map(([id, x]): PackMedia => ({ path: `${kind === "photo" ? "photos/photo" : "slides/page"}-${id.slice(1).padStart(2, "0")}.${x.key.split(".").pop()}`, open: async () => (await env.STORAGE.get(x.key))!.body }));
-    const entries = buildPackEntries({
-      mode: a.job.mode,
-      options: a.options,
-      context: a.context,
-      primary: a.primary,
-      secondary: a.secondary,
-      report: a.report,
-      speakerNames: a.speakerNames,
-      slidesMarkdown: a.options.useSlides ? a.assets.slidesMarkdown : null,
-      slideImages: a.options.useSlides ? [...media("slide_image"), ...media("pptx_media")] : [],
-      photos: media("photo"),
-      createdAt: new Date(t),
-    });
-    const prompt = entries.find((e) => e.path === "PROMPT.md")?.data;
-    const [{ size }] = await Promise.all([
-      putStreamMultipart(env.STORAGE, keys.pack(a.recordId), zipStream(entries), { httpMetadata: { contentType: "application/zip" } }),
-      typeof prompt === "string" ? env.STORAGE.put(keys.packPrompt(a.recordId), prompt, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } }) : null,
-    ]);
-    const title = cleanText(a.context.title, 120) || "錄音素材包";
-    await insertRecord(env, a, { kind: "pack", title, summary: `雙引擎逐字稿、比對報告與提示詞（${a.report.counts.high} 處需要確認）`, tags: ["素材包"], size, lang });
-    return { claude: [] };
-  }
+interface SavedBlueprint {
+  text: string;
+  usage?: ModelUsage[];
+  failed?: boolean;
+}
+interface SavedManuscript {
+  text: string;
+  task: WriterTask;
+  usage?: WriterUsage;
+  failed?: boolean;
+}
+interface SavedEntities {
+  spellings: VerifiedSpelling[];
+  usage?: VerifyUsage;
+}
+interface SavedDesign {
+  meta?: GenerationMeta;
+  style?: string;
+  article?: string;
+  usage: ModelUsage[];
+  stopReason?: string;
+  failed?: boolean;
+}
+interface SavedQa {
+  meta: GenerationMeta;
+  style: string;
+  /** sanitized, transcript attached, block ids assigned */
+  article: string;
+  qa: QaResult | null;
+}
 
-  const gen = generator(env);
-  const images = await imagesForClaude(env, a.assets, a.options.useSlides);
-  const references = (await getJson<{ block: string }>(env, work(a.job.id, "references.json")))?.block || null;
+const DESIGN_KEY: Record<DesignPass, string> = { design: "design.json", repair: "repair.json" };
+const QA_KEY: Record<DesignPass, string> = { design: "qa.json", repair: "qa-repair.json" };
+
+async function genSources(g: GenCtx) {
+  const job = await loadJob(g.env, g.jobId);
+  const primary = (await loadMerged(g.env, g.jobId, "primary", g.audioCount))!;
+  const secondary = g.secondaryOk ? await loadMerged(g.env, g.jobId, "secondary", g.audioCount) : null;
+  const report = (await getJson<DiscrepancyReport>(g.env, work(g.jobId, "report.json")))!;
+  const assets = (await getJson<AssetManifest>(g.env, work(g.jobId, "assets.json")))!;
+  return { job, primary, secondary, report, assets };
+}
+
+function routeOf(env: Env, job: JobRow, primary: Transcript): Route {
+  if (job.byoai) return "pack";
+  if (job.mode === "transcript") return "transcript";
+  return usesWriter({ writer: config(env).writer, mode: job.mode, byoai: false, audioDurationsMs: [primary.durationMs] }) ? "hybrid" : "claude";
+}
+
+/** the generation input every model stage shares; images (base64) only for the design render */
+async function genInput(g: GenCtx, src: Awaited<ReturnType<typeof genSources>>, withImages: boolean): Promise<GenerationInput> {
+  const cfg = config(g.env);
+  const references = (await getJson<{ block: string }>(g.env, work(g.jobId, "references.json")))?.block || null;
   const input: GenerationInput = {
     references,
-    mode: a.job.mode,
-    options: a.options,
-    context: a.context,
-    primary: a.primary,
-    secondary: a.secondary,
-    report: a.report,
-    speakerNames: a.speakerNames,
-    slidesText: a.options.useSlides ? a.assets.slidesMarkdown : null,
-    images,
+    mode: src.job.mode,
+    options: g.options,
+    context: g.context,
+    primary: src.primary,
+    secondary: src.secondary,
+    report: src.report,
+    speakerNames: g.speakerNames,
+    slidesText: g.options.useSlides ? src.assets.slidesMarkdown : null,
+    images: withImages ? await imagesForClaude(g.env, src.assets, g.options.useSlides) : [],
     model: cfg.claudeModel,
-    maxTokens: maxTokensFor(a.job.mode, a.options.depth, a.options.chartDensity, a.options.craftLevel ?? "crafted", a.primary.durationMs / 60_000),
+    maxTokens: maxTokensFor(src.job.mode, g.options.depth, g.options.chartDensity, g.options.craftLevel ?? "crafted", src.primary.durationMs / 60_000),
   };
-  // Founder's routing:
-  //   architect on  → (1) Claude blueprint → (2) Gemini Flash expands it → (3) Claude designs
-  //   no blueprint  → Gemini Pro writes the whole article + structure from scratch → Claude designs
-  //   no prose      → Claude-only (following the blueprint when there is one)
-  // Failed model calls are not billed; a blueprint that was produced is billed (it is used).
-  let writerUsage: WriterUsage | undefined;
-  let architectUsage: ModelUsage[] | undefined;
-  let verifyUsage: VerifyUsage | undefined;
-  const hybrid = a.job.mode !== "transcript" && usesWriter({ writer: cfg.writer, mode: a.job.mode, byoai: !!a.job.byoai, audioDurationsMs: [a.primary.durationMs] });
-  if (hybrid) {
-    const minutes = a.primary.durationMs / 60_000;
-    const q: QuoteInput = { audioDurationsMs: [a.primary.durationMs], mode: a.job.mode, byoai: false, depth: a.options.depth, chartDensity: a.options.chartDensity, useSlides: a.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: cfg.secondary, host: false };
-    // a retried generate step (e.g. design hit a 5xx) resumes from the stages that already finished
-    // instead of paying for them again (Phase 16 token audit: ≈ US$0.69 per design retry)
-    const savedBlueprint = await getJson<{ text: string; usage?: ModelUsage[] }>(env, work(a.job.id, "blueprint.md.json"));
-    const savedManuscript = await getJson<{ text: string; task: WriterTask; usage?: WriterUsage }>(env, work(a.job.id, "manuscript.md.json"));
-    if (savedBlueprint?.text) {
-      input.blueprint = savedBlueprint.text;
-      architectUsage = savedBlueprint.usage;
-    } else if (cfg.architect) {
-      try {
-        await jobEvent(env.DB, a.job.id, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
-        const b = await gen.blueprint(input, blueprintTokens(q, minutes).outMax);
-        input.blueprint = b.text;
-        architectUsage = b.usage;
-        const gap = blueprintTailGap(b.text, a.primary.durationMs);
-        if (gap > Math.max(180, a.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: a.job.id, uncoveredSeconds: gap });
-        await putJson(env, work(a.job.id, "blueprint.md.json"), { text: b.text, usage: b.usage });
-      } catch (err) {
-        log("warn", "architect.failed", { jobId: a.job.id, error: String(err) });
-        await jobEvent(env.DB, a.job.id, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
-      }
-    }
-    if (input.blueprint) {
-      // Phase 18 §2: ≤ 8 doubtful names → one grounded Gemini call (never the transcript); skip on any failure
-      const saved = await getJson<{ spellings: VerifiedSpelling[]; usage?: VerifyUsage }>(env, work(a.job.id, "entities.json"));
-      if (saved) {
-        input.spellings = spellingBlock(saved.spellings) || null;
-        verifyUsage = saved.usage;
-      } else {
-        const items = parseUncertainEntities(input.blueprint);
-        const v = items.length && !cfg.mock && env.GEMINI_API_KEY ? await verifyEntities(env.GEMINI_API_KEY, items) : null;
-        if (v) {
-          input.spellings = spellingBlock(v.spellings) || null;
-          verifyUsage = v.usage;
-          log("info", "entities.verified", { jobId: a.job.id, asked: items.length, fixed: v.spellings.length, queries: v.usage.searchQueries });
-        }
-        await putJson(env, work(a.job.id, "entities.json"), { spellings: v?.spellings ?? [], ...(v ? { usage: v.usage } : {}) });
-      }
-    }
-    const task: WriterTask = input.blueprint ? "expand" : "scratch";
-    const writer = savedManuscript?.text && savedManuscript.task === task ? null : manuscriptWriter(env, task, a.options.craftLevel ?? "crafted");
-    if (savedManuscript?.text && savedManuscript.task === task) {
-      input.manuscript = savedManuscript.text;
-      writerUsage = savedManuscript.usage;
-    } else if (writer) {
-      try {
-        await jobEvent(env.DB, a.job.id, "generating", task === "expand" ? "依藍圖撰寫文字。" : "從逐字稿規劃結構並撰寫全文。");
-        const m = await writer.write(input, writerTokens(q, minutes, task).outMax);
-        input.manuscript = m.text;
-        writerUsage = m.usage;
-        await putJson(env, work(a.job.id, "manuscript.md.json"), { text: m.text, task, usage: m.usage });
-      } catch (err) {
-        log("warn", "writer.failed", { jobId: a.job.id, task, error: String(err) });
-        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: a.job.id, meta: { ...providerDiagnostic("writer", "gemini", err), task } })]);
-        await jobEvent(env.DB, a.job.id, "generating", input.blueprint ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
-      }
-    }
+  const bp = await getJson<SavedBlueprint>(g.env, work(g.jobId, "blueprint.md.json"));
+  if (bp?.text) input.blueprint = bp.text;
+  const ent = await getJson<SavedEntities>(g.env, work(g.jobId, "entities.json"));
+  if (ent) input.spellings = spellingBlock(ent.spellings) || null;
+  const ms = await getJson<SavedManuscript>(g.env, work(g.jobId, "manuscript.md.json"));
+  if (ms?.text && ms.task === (input.blueprint ? "expand" : "scratch")) input.manuscript = ms.text;
+  return input;
+}
+
+function quoteInputFor(g: GenCtx, job: JobRow, primary: Transcript): QuoteInput {
+  return { audioDurationsMs: [primary.durationMs], mode: job.mode, byoai: false, depth: g.options.depth, chartDensity: g.options.chartDensity, useSlides: g.options.useSlides, slidePages: 0, slideImages: 0, photoCount: 0, secondary: config(g.env).secondary, host: false };
+}
+
+const audit = (env: Env, jobId: string, action: string, meta: Record<string, unknown>) =>
+  env.DB.batch([auditStmt(env.DB, { actorType: "system", action, targetType: "job", targetId: jobId, meta })]).catch((e) => log("warn", "audit.failed", { jobId, action, error: String(e) }));
+
+/** step: generating state, record-level transcript/report, and the BYOAI pack (which needs no model) */
+async function generatePrep(g: GenCtx): Promise<{ done: GenerationResult | null; route: Route }> {
+  const { env } = g;
+  const j = await loadJob(env, g.jobId);
+  if (j.status === "cross_checking") await transition(env.DB, g.jobId, "cross_checking", "generating", j.byoai ? "整理素材包" : undefined);
+  if (await getRecordRow(env, g.recordId)) return { done: normaliseResult(await getJson<GenerationResult | ModelUsage[]>(env, work(g.jobId, "usage.json"))), route: "claude" };
+  const src = await genSources(g);
+  await putJson(env, keys.transcript(g.recordId), { primary: src.primary, secondary: src.secondary, speakers: Object.fromEntries(g.speakerNames) });
+  await putJson(env, keys.report(g.recordId), src.report);
+  const route = routeOf(env, src.job, src.primary);
+  if (route !== "pack") return { done: null, route };
+
+  const lang = g.options.language === "en" ? "en" : "zh-Hant";
+  const media = (kind: GenerationImage["kind"]) =>
+    Object.entries(src.assets.assets)
+      .filter(([, x]) => x.kind === kind)
+      .map(([id, x]): PackMedia => ({ path: `${kind === "photo" ? "photos/photo" : "slides/page"}-${id.slice(1).padStart(2, "0")}.${x.key.split(".").pop()}`, open: async () => (await env.STORAGE.get(x.key))!.body }));
+  const entries = buildPackEntries({
+    mode: src.job.mode,
+    options: g.options,
+    context: g.context,
+    primary: src.primary,
+    secondary: src.secondary,
+    report: src.report,
+    speakerNames: g.speakerNames,
+    slidesMarkdown: g.options.useSlides ? src.assets.slidesMarkdown : null,
+    slideImages: g.options.useSlides ? [...media("slide_image"), ...media("pptx_media")] : [],
+    photos: media("photo"),
+    createdAt: new Date(now()),
+  });
+  const prompt = entries.find((e) => e.path === "PROMPT.md")?.data;
+  const [{ size }] = await Promise.all([
+    putStreamMultipart(env.STORAGE, keys.pack(g.recordId), zipStream(entries), { httpMetadata: { contentType: "application/zip" } }),
+    typeof prompt === "string" ? env.STORAGE.put(keys.packPrompt(g.recordId), prompt, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } }) : null,
+  ]);
+  const title = cleanText(g.context.title, 120) || "錄音素材包";
+  await insertRecord(env, { job: src.job, recordId: g.recordId, report: src.report }, { kind: "pack", title, summary: `雙引擎逐字稿、比對報告與提示詞（${src.report.counts.high} 處需要確認）`, tags: ["素材包"], size, lang });
+  const result: GenerationResult = { claude: [] };
+  await putJson(env, work(g.jobId, "usage.json"), result);
+  return { done: result, route };
+}
+
+// Founder's routing:
+//   architect on  → (1) Claude blueprint → (2) Gemini Flash expands it → (3) Claude designs
+//   no blueprint  → Gemini Pro writes the whole article + structure from scratch → Claude designs
+//   no prose      → Claude-only (following the blueprint when there is one)
+// Failed model calls are not billed; a blueprint that was produced is billed (it is used).
+
+/** step 1: Claude blueprint → blueprint.md.json (a failure is checkpointed too: the writer drafts from scratch) */
+async function stageBlueprint(g: GenCtx): Promise<boolean> {
+  const { env } = g;
+  const saved = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
+  if (saved) return !!saved.text;
+  if (!config(env).architect) return false;
+  const src = await genSources(g);
+  const input = await genInput(g, src, false);
+  try {
+    await progress(env.DB, g.jobId, 62, "整理編輯藍圖");
+    await jobEvent(env.DB, g.jobId, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
+    const minutes = src.primary.durationMs / 60_000;
+    const b = await generator(env).blueprint(input, blueprintTokens(quoteInputFor(g, src.job, src.primary), minutes).outMax);
+    const gap = blueprintTailGap(b.text, src.primary.durationMs);
+    if (gap > Math.max(180, src.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: g.jobId, uncoveredSeconds: gap });
+    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: b.text, usage: b.usage } satisfies SavedBlueprint);
+    await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
+    return true;
+  } catch (err) {
+    log("warn", "architect.failed", { jobId: g.jobId, error: String(err) });
+    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: "", failed: true } satisfies SavedBlueprint);
+    await jobEvent(env.DB, g.jobId, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
+    return false;
   }
-  let article: string;
-  let style = "";
-  let meta;
-  let usage: ModelUsage[];
-  if (a.job.mode === "transcript") {
+}
+
+/** step 2: Phase 18 §2 grounded spelling check (≤ 8 doubtful names; never the transcript) → entities.json */
+async function stageVerify(g: GenCtx): Promise<number> {
+  const { env } = g;
+  const saved = await getJson<SavedEntities>(env, work(g.jobId, "entities.json"));
+  if (saved) return saved.spellings.length;
+  const bp = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
+  if (!bp?.text) return 0;
+  const cfg = config(env);
+  const items = parseUncertainEntities(bp.text);
+  const v = items.length && !cfg.mock && env.GEMINI_API_KEY ? await verifyEntities(env.GEMINI_API_KEY, items) : null;
+  if (v) log("info", "entities.verified", { jobId: g.jobId, asked: items.length, fixed: v.spellings.length, queries: v.usage.searchQueries });
+  await putJson(env, work(g.jobId, "entities.json"), { spellings: v?.spellings ?? [], ...(v ? { usage: v.usage } : {}) } satisfies SavedEntities);
+  await progress(env.DB, g.jobId, 70, "專有名詞查核完成");
+  return v?.spellings.length ?? 0;
+}
+
+/** step 3: Gemini writer (expand the blueprint, or draft from scratch) → manuscript.md.json */
+async function stageWrite(g: GenCtx): Promise<boolean> {
+  const { env } = g;
+  const bp = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
+  const task: WriterTask = bp?.text ? "expand" : "scratch";
+  const saved = await getJson<SavedManuscript>(env, work(g.jobId, "manuscript.md.json"));
+  if (saved && saved.task === task) return !!saved.text;
+  const src = await genSources(g);
+  const input = await genInput(g, src, false);
+  const writer = manuscriptWriter(env, task, g.options.craftLevel ?? "crafted");
+  if (!writer) return false;
+  try {
+    await progress(env.DB, g.jobId, 72, task === "expand" ? "依藍圖撰寫文字" : "撰寫全文");
+    await jobEvent(env.DB, g.jobId, "generating", task === "expand" ? "依藍圖撰寫文字。" : "從逐字稿規劃結構並撰寫全文。");
+    const minutes = src.primary.durationMs / 60_000;
+    const m = await writer.write(input, writerTokens(quoteInputFor(g, src.job, src.primary), minutes, task).outMax);
+    await putJson(env, work(g.jobId, "manuscript.md.json"), { text: m.text, task, usage: m.usage } satisfies SavedManuscript);
+    await progress(env.DB, g.jobId, 78, "文字完成");
+    return true;
+  } catch (err) {
+    log("warn", "writer.failed", { jobId: g.jobId, task, error: String(err) });
+    await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", "gemini", err), task } })]);
+    await putJson(env, work(g.jobId, "manuscript.md.json"), { text: "", task, failed: true } satisfies SavedManuscript);
+    await jobEvent(env.DB, g.jobId, "generating", bp?.text ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
+    return false;
+  }
+}
+
+/**
+ * step 4 (and the single repair pass): Claude design render → design.json / repair.json.
+ * The first render throws (the Workflow retries the step; finished stages are not re-run). The repair
+ * render never throws: a failed repair keeps the first render.
+ */
+async function stageDesign(g: GenCtx, pass: DesignPass): Promise<boolean> {
+  const { env } = g;
+  const saved = await getJson<SavedDesign>(env, work(g.jobId, DESIGN_KEY[pass]));
+  if (saved) return !saved.failed;
+  const src = await genSources(g);
+  const gen = generator(env);
+  const input = await genInput(g, src, src.job.mode !== "transcript");
+  if (src.job.mode === "transcript") {
+    await progress(env.DB, g.jobId, 80, "整理目錄");
     const idx = await gen.transcriptIndex(input);
-    meta = idx.meta;
-    usage = idx.usage;
-    article = transcriptArticle({ meta, segments: a.primary.segments, names: a.speakerNames, report: a.report, durationMs: a.primary.durationMs, lang, dateLabel: a.context.eventDate ?? meta.eventDate ?? null });
-  } else {
-    const out = await gen.editorial(input);
-    meta = out.meta;
-    usage = out.usage;
-    style = out.style;
-    const adWarn = artDirectionWarnings(out.style, out.article);
-    if (adWarn.length) log("warn", "art_direction.weak", { jobId: a.job.id, warnings: adWarn });
-    article = sanitizeHtml(out.article);
-    if (a.options.attachTranscript) article = appendToArticle(article, transcriptDetails(a.primary.segments, a.speakerNames, a.report, lang));
+    const lang = g.options.language === "en" ? "en" : "zh-Hant";
+    const article = transcriptArticle({ meta: idx.meta, segments: src.primary.segments, names: g.speakerNames, report: src.report, durationMs: src.primary.durationMs, lang, dateLabel: g.context.eventDate ?? idx.meta.eventDate ?? null });
+    await putJson(env, work(g.jobId, DESIGN_KEY[pass]), { meta: idx.meta, style: "", article, usage: idx.usage, stopReason: "end_turn" } satisfies SavedDesign);
+    return true;
   }
+  if (pass === "design") {
+    await progress(env.DB, g.jobId, 80, "排版設計");
+    const out = await gen.editorial(input);
+    await putJson(env, work(g.jobId, DESIGN_KEY[pass]), { meta: out.meta, style: out.style, article: out.article, usage: out.usage, stopReason: out.stopReason } satisfies SavedDesign);
+    await progress(env.DB, g.jobId, 85, "排版完成，品質檢查");
+    return true;
+  }
+  const first = await getJson<SavedQa>(env, work(g.jobId, QA_KEY.design));
+  const defects = first?.qa;
+  if (!defects?.hard.length) return false;
+  const truncated = defects.hard.some((d) => d.code === "truncated");
+  input.repairNotes = repairNotes(defects);
+  if (truncated) input.maxTokens = Math.min(MAX_OUTPUT_TOKENS, Math.round(input.maxTokens * 1.5));
+  await progress(env.DB, g.jobId, 90, "修正排版");
+  await jobEvent(env.DB, g.jobId, "generating", "品質檢查發現排版有缺漏，針對這些地方重新排版一次（不另外收費）。");
+  try {
+    const out = await gen.editorial(input);
+    await putJson(env, work(g.jobId, DESIGN_KEY[pass]), { meta: out.meta, style: out.style, article: out.article, usage: out.usage, stopReason: out.stopReason } satisfies SavedDesign);
+    await progress(env.DB, g.jobId, 94, "修正完成");
+    return true;
+  } catch (err) {
+    const usage = err instanceof GenerationError ? (err.usage ?? []) : [];
+    log("warn", "harness.repair_failed", { jobId: g.jobId, error: String(err) });
+    await audit(env, g.jobId, "harness.repair_failed", { ...providerDiagnostic("design", "claude", err), hard: defects.hard.map((d) => d.code) });
+    await putJson(env, work(g.jobId, DESIGN_KEY[pass]), { usage, failed: true } satisfies SavedDesign);
+    return false;
+  }
+}
+
+/** step 5: sanitize + QA (+ transcript appendix, block ids) → qa.json / qa-repair.json */
+async function stageQa(g: GenCtx, pass: DesignPass): Promise<{ hard: number; soft: number }> {
+  const { env } = g;
+  const saved = await getJson<SavedQa>(env, work(g.jobId, QA_KEY[pass]));
+  if (saved) return { hard: saved.qa?.hard.length ?? 0, soft: saved.qa?.soft.length ?? 0 };
+  const d = (await getJson<SavedDesign>(env, work(g.jobId, DESIGN_KEY[pass])))!;
+  const src = await genSources(g);
+  const lang = g.options.language === "en" ? "en" : "zh-Hant";
+  if (src.job.mode === "transcript") {
+    const out: SavedQa = { meta: d.meta!, style: "", article: assignBlockIds(d.article!), qa: null };
+    await putJson(env, work(g.jobId, QA_KEY[pass]), out);
+    return { hard: 0, soft: 0 };
+  }
+  const input = await genInput(g, src, false);
+  const qa = runQa({
+    article: d.article!,
+    style: d.style ?? "",
+    stopReason: d.stopReason,
+    blueprint: input.blueprint,
+    manuscript: input.manuscript,
+    // the transcript defines what exists (a segment can end a moment after the container's duration)
+    durationMs: Math.max(src.primary.durationMs, ...src.primary.segments.map((x) => x.endMs)),
+    assetIds: Object.keys(src.assets.assets),
+    photoIds: Object.entries(src.assets.assets)
+      .filter(([, x]) => x.kind === "photo")
+      .map(([id]) => id),
+  });
+  await audit(env, g.jobId, "harness.qa", qaAuditMeta(qa, pass === "design" ? 1 : 2));
+  if (qa.hard.length || qa.soft.length) log(qa.hard.length ? "warn" : "info", "harness.qa", { jobId: g.jobId, pass, hard: qa.hard.map((x) => x.code), soft: qa.soft.map((x) => x.code) });
+  let article = sanitizeHtml(qa.article);
+  if (g.options.attachTranscript) article = appendToArticle(article, transcriptDetails(src.primary.segments, g.speakerNames, src.report, lang));
   article = assignBlockIds(article);
+  await putJson(env, work(g.jobId, QA_KEY[pass]), { meta: d.meta!, style: d.style ?? "", article, qa } satisfies SavedQa);
+  await progress(env.DB, g.jobId, pass === "design" ? 88 : 95, qa.hard.length ? "品質檢查：需要修正" : "品質檢查通過");
+  return { hard: qa.hard.length, soft: qa.soft.length };
+}
+
+/** step 6: deterministic fallback for chapters still missing, then standalone HTML + source + D1 row */
+async function stageSave(g: GenCtx, chosen: DesignPass): Promise<GenerationResult> {
+  const { env } = g;
+  if (await getRecordRow(env, g.recordId)) return normaliseResult(await getJson<GenerationResult | ModelUsage[]>(env, work(g.jobId, "usage.json")));
+  const src = await genSources(g);
+  const lang = g.options.language === "en" ? "en" : "zh-Hant";
+  const final = (await getJson<SavedQa>(env, work(g.jobId, QA_KEY[chosen])))!;
+  let article = final.article;
+  const missing = (final.qa?.hard ?? []).filter((d) => d.code === "chapter_missing" && d.chapter).map((d) => d.chapter!);
+  if (missing.length) {
+    const ms = await getJson<SavedManuscript>(env, work(g.jobId, "manuscript.md.json"));
+    article = assignBlockIds(sanitizeHtml(insertFallbacks(article, missing, ms?.text || null)));
+    log("warn", "harness.section_fallback", { jobId: g.jobId, chapters: missing.length });
+    await audit(env, g.jobId, "harness.section_fallback", { chapters: missing.length, pass: chosen, fromManuscript: !!ms?.text });
+  }
   const source: RecordSource = {
     version: 1,
-    title: meta.title,
-    description: meta.ogDescription || meta.summary,
+    title: final.meta.title,
+    description: final.meta.ogDescription || final.meta.summary,
     lang,
     article,
-    style,
-    assets: Object.fromEntries(Object.entries(a.assets.assets).map(([id, x]) => [id, { key: x.key, mime: x.mime }])),
-    eventDate: a.context.eventDate ?? meta.eventDate ?? null,
+    style: final.style,
+    assets: Object.fromEntries(Object.entries(src.assets.assets).map(([id, x]) => [id, { key: x.key, mime: x.mime }])),
+    eventDate: g.context.eventDate ?? final.meta.eventDate ?? null,
   };
-  await saveSource(env, a.recordId, source);
-  const size = await writeStandalone(env, a.recordId, source);
-  await insertRecord(env, a, { kind: "html", title: meta.title, summary: meta.summary, tags: meta.tags, size, lang, eventDate: source.eventDate });
-  await ensureInitialRevision(env, a.recordId);
-  return { claude: usage, ...(writerUsage ? { writer: writerUsage } : {}), ...(architectUsage ? { architect: architectUsage } : {}), ...(verifyUsage ? { verify: verifyUsage } : {}) };
+  await saveSource(env, g.recordId, source);
+  const size = await writeStandalone(env, g.recordId, source);
+  await insertRecord(env, { job: src.job, recordId: g.recordId, report: src.report }, { kind: "html", title: final.meta.title, summary: final.meta.summary, tags: final.meta.tags, size, lang, eventDate: source.eventDate });
+  await ensureInitialRevision(env, g.recordId);
+
+  // usage: every render that ran is reported (the repair is absorbed by the quote cap in finalize)
+  const design = await getJson<SavedDesign>(env, work(g.jobId, DESIGN_KEY.design));
+  const repair = await getJson<SavedDesign>(env, work(g.jobId, DESIGN_KEY.repair));
+  const bp = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
+  const ent = await getJson<SavedEntities>(env, work(g.jobId, "entities.json"));
+  const ms = await getJson<SavedManuscript>(env, work(g.jobId, "manuscript.md.json"));
+  if (repair) await audit(env, g.jobId, "harness.repair", { kept: chosen, failed: !!repair.failed });
+  const result: GenerationResult = {
+    claude: [...(design?.usage ?? []), ...(repair?.usage ?? [])],
+    ...(ms?.usage && ms.text ? { writer: ms.usage } : {}),
+    ...(bp?.usage && bp.text ? { architect: bp.usage } : {}),
+    ...(ent?.usage ? { verify: ent.usage } : {}),
+  };
+  await putJson(env, work(g.jobId, "usage.json"), result);
+  await progress(env.DB, g.jobId, 97, "儲存記錄");
+  return result;
 }
 
 async function insertRecord(
