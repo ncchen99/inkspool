@@ -204,6 +204,8 @@ export interface QuoteInput {
   writerModel?: string;
   /** Claude architect stage (blueprint) on? default true. Off → Gemini Pro writes from scratch. */
   architect?: boolean;
+  /** Phase 24B kill switch (HARNESS_SECTIONED): false forces the single-pass path. Default true. */
+  sectioned?: boolean;
 }
 
 /** Every receipt line item (a test maps each one through costEventItem into the real D1 schema). */
@@ -242,6 +244,8 @@ export interface Quote {
   writer?: { inputTokens: number; outputEstimate: number; maxTokens: number };
   /** stage-1 Claude editorial blueprint, when the three-stage pipeline runs */
   architect?: { model: string; inputTokens: number; outputEstimate: number; maxTokens: number };
+  /** Phase 24B: the generation path the pipeline will take (same function as the pipeline's plan step) */
+  plan?: GenerationPlan;
   stripe: StripeAdvice;
   /** provider-aware checkout advice (added by the Worker, which knows the payment provider) */
   pay?: PayAdvice;
@@ -359,6 +363,60 @@ export function writerTokens(input: QuoteInput, minutes: number, task: WriterTas
 }
 
 /**
+ * Phase 24B — adaptive sectioned harness. One source of truth for quote() and the pipeline's plan step.
+ *
+ * The threshold is the estimated *visible* design output (HTML without thinking): above ~24k tokens a
+ * single design call starts to truncate or run past 10 minutes, so long records are written and
+ * designed in sections of 8–15 minutes of audio, sharing one design system (cached prefix).
+ */
+export type GenerationPath = "single" | "sectioned";
+export interface GenerationPlan {
+  path: GenerationPath;
+  /** estimated number of sections (the pipeline groups the blueprint's chapters for the real count) */
+  sections: number;
+  /** blueprint windows (24C); always 1 for now */
+  windows: number;
+  designOutputEstimate: number;
+}
+/** visible design HTML per audio minute: ≈ 24k at 40 min standard, 25 min detailed */
+export const DESIGN_VISIBLE_TOKENS_PER_MIN: Record<Depth, number> = { brief: 400, standard: 600, detailed: 960 };
+export const SECTIONED_THRESHOLD_TOKENS = 24_000;
+export const SECTION_MINUTES = { min: 8, target: 11.5, max: 15 };
+export const DESIGN_SYSTEM_MAX_TOKENS = 12_000;
+export const DESIGN_SYSTEM_OUTPUT_ESTIMATE = 7_000;
+export const SECTION_RENDER_MAX_TOKENS = 10_000;
+/** a repair of a truncated section gets 1.5× the room */
+export const SECTION_REPAIR_MAX_TOKENS = 15_000;
+export const SECTION_REPAIR_CAP = 2;
+export const SECTION_CONCURRENCY = 3;
+/** shared prefix every section render reads from the cache: system + design system + layout contract + outline */
+export const SECTION_PREFIX_TOKENS = 7_500 + 5_000 + 1_000;
+export const WRITER_SECTION_SUMMARY_TOKENS = 2_000;
+/**
+ * Section render output (visible + thinking at effort medium) relative to the nominal design estimate:
+ * observed ≈ 280 visible tok/min × 1.6 ≈ 450/min, against the 600/min the threshold is expressed in.
+ */
+export const SECTION_OUTPUT_FACTOR = 0.75;
+
+export function designOutputEstimate(mode: Mode, depth: Depth, chart: ChartDensity, minutes: number, craft: CraftLevel = "crafted"): number {
+  if (mode === "transcript") return 0;
+  const chartFactor = chart === "rich" ? 1.15 : chart === "lean" ? 0.9 : 1;
+  return Math.round(DESIGN_VISIBLE_TOKENS_PER_MIN[depth] * (mode === "minutes" ? 0.8 : 1) * chartFactor * CRAFT_FACTOR[craft].estimate * minutes);
+}
+
+export function planGeneration(i: { mode: Mode; depth: Depth; chartDensity: ChartDensity; craftLevel?: CraftLevel; minutes: number; writer?: WriterEngine; byoai: boolean; architect?: boolean; sectioned?: boolean }): GenerationPlan {
+  const est = designOutputEstimate(i.mode, i.depth, i.chartDensity, i.minutes, i.craftLevel ?? "crafted");
+  const eligible = usesWriter({ writer: i.writer, mode: i.mode, byoai: i.byoai }) && i.architect !== false && i.sectioned !== false;
+  if (!eligible || est <= SECTIONED_THRESHOLD_TOKENS) return { path: "single", sections: 1, windows: 1, designOutputEstimate: est };
+  return { path: "sectioned", sections: Math.max(2, Math.round(i.minutes / SECTION_MINUTES.target)), windows: 1, designOutputEstimate: est };
+}
+
+/** per-section writer cap: an even share of the whole-manuscript cap with headroom, never below 6k */
+export function sectionWriterMaxTokens(wholeMax: number, sections: number): number {
+  return Math.max(6_000, Math.ceil((wholeMax / Math.max(1, sections)) * 1.6));
+}
+
+/**
  * True when the three-stage pipeline runs: Claude architect (blueprint) → Gemini prose → Claude
  * design. Long recordings included: the blueprint is what keeps a long draft complete and correct
  * (Phase 12 had routed >45 min to Claude-only; the architect stage replaces that workaround).
@@ -470,18 +528,36 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       capMicros: Math.round(b.input * INPUT_ESTIMATE.capFactor * r.input + b.outMax * r.output),
     });
   }
+  const plan = planGeneration({ mode: input.mode, depth: input.depth, chartDensity: input.chartDensity, craftLevel: input.craftLevel, minutes, writer: input.writer, byoai: input.byoai, architect: withArchitect, sectioned: input.sectioned });
+  const sectioned = plan.path === "sectioned";
   if (usesWriter(input)) {
     const w = writerTokens(input, minutes, task);
     const chain = writerChain(input.writerModel, task, input.craftLevel ?? "crafted");
     const wr = geminiRate(chain[0]);
-    writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
-    lines.push({
-      item: "writer",
-      label: `${task === "scratch" ? "全文撰寫" : "文字撰寫"}（${writerLabel(chain[0]!)}）`,
-      detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
-      estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
-      capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
-    });
+    if (sectioned) {
+      // each section: system + global summary + its chapters' notes + its transcript slice (±30 s)
+      const n = plan.sections;
+      const bp = blueprintTokens(input, minutes).outEstimate;
+      const inTok = Math.round(n * (WRITER_SYSTEM_TOKENS + WRITER_SECTION_SUMMARY_TOKENS + INPUT_ESTIMATE.primaryPerMinute) + bp + minutes * INPUT_ESTIMATE.primaryPerMinute + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS);
+      const secMax = sectionWriterMaxTokens(w.outMax, n);
+      writer = { inputTokens: inTok, outputEstimate: w.outEstimate, maxTokens: secMax * n };
+      lines.push({
+        item: "writer",
+        label: `文字撰寫（${writerLabel(chain[0]!)}，分 ${n} 段）`,
+        detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
+        estimateMicros: Math.round(inTok * wr.input + w.outEstimate * wr.output),
+        capMicros: Math.round(inTok * INPUT_ESTIMATE.capFactor * wr.input + secMax * n * wr.output),
+      });
+    } else {
+      writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
+      lines.push({
+        item: "writer",
+        label: `${task === "scratch" ? "全文撰寫" : "文字撰寫"}（${writerLabel(chain[0]!)}）`,
+        detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
+        estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
+        capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
+      });
+    }
   }
   if (usesWriter(input) && withArchitect) {
     const v = VERIFY_BUDGET;
@@ -493,7 +569,42 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       capMicros: verifyCostMicros({ model: v.model, inputTokens: v.inputMax, outputTokens: v.outputMax, searchQueries: v.queriesMax }),
     });
   }
-  if (!input.byoai) {
+  if (!input.byoai && sectioned) {
+    // design system (effort high) + N section renders sharing a cached prefix (one write, N−1 reads);
+    // the cap assumes no cache hits and adds the 2-repair allowance; the estimate excludes repairs
+    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    const r = claudeRate(model, rates);
+    const n = plan.sections;
+    const bp = architect?.outputEstimate ?? blueprintTokens(input, minutes).outEstimate;
+    const images = Math.min(INPUT_ESTIMATE.maxImages, (input.useSlides ? input.slideImages : 0) + input.photoCount);
+    // the design system sees the blueprint without per-chapter notes (≈ 4k) + photo labels + the outline
+    const dsIn = INPUT_ESTIMATE.systemPrompt + 4_000 + images * 60 + 1_000;
+    const perSectionIn = Math.round((writer?.outputEstimate ?? 0) / n + bp / n + (images / n) * INPUT_ESTIMATE.imageTokens + 800);
+    // each photo goes to one section (layout contract); +1 image of slack per section
+    const perSectionCapIn = Math.round((writer?.maxTokens ?? 0) / n + bp / n + (Math.ceil(images / n) + 1) * INPUT_ESTIMATE.imageTokens + 800);
+    const perSectionOut = Math.min(SECTION_RENDER_MAX_TOKENS, Math.round((plan.designOutputEstimate * SECTION_OUTPUT_FACTOR) / n));
+    const prefix = SECTION_PREFIX_TOKENS;
+    const est = Math.round(
+      dsIn * r.input + DESIGN_SYSTEM_OUTPUT_ESTIMATE * r.output + prefix * r.cacheWrite + (n - 1) * prefix * r.cacheRead + n * (perSectionIn * r.input + perSectionOut * r.output),
+    );
+    // cap: every section at its max_tokens, the prefix written once and read after (renders run within
+    // the cache TTL), plus the 2-repair allowance (2 × one section's max); Inkspool absorbs anything above
+    const sectionIn = perSectionCapIn * INPUT_ESTIMATE.capFactor * r.input;
+    const cap = Math.round(
+      dsIn * INPUT_ESTIMATE.capFactor * r.input + DESIGN_SYSTEM_MAX_TOKENS * r.output + prefix * r.cacheWrite + (n - 1 + SECTION_REPAIR_CAP) * prefix * r.cacheRead + (n + SECTION_REPAIR_CAP) * (sectionIn + SECTION_RENDER_MAX_TOKENS * r.output),
+    );
+    const inTok = dsIn + n * (prefix + perSectionIn);
+    const outEst = DESIGN_SYSTEM_OUTPUT_ESTIMATE + n * perSectionOut;
+    const maxTok = DESIGN_SYSTEM_MAX_TOKENS + (n + SECTION_REPAIR_CAP) * SECTION_RENDER_MAX_TOKENS;
+    claude = { model, inputTokens: inTok, outputEstimate: outEst, maxTokens: maxTok };
+    lines.push({
+      item: "claude",
+      label: "排版與繪圖（Claude）",
+      detail: `版面系統 + ${n} 段排版，約 ${formatTokens(inTok)} 輸入 + ${formatTokens(outEst)} 輸出 tokens（上限 ${formatTokens(maxTok)}）`,
+      estimateMicros: est,
+      capMicros: cap,
+    });
+  } else if (!input.byoai) {
     const model = input.model ?? DEFAULT_CLAUDE_MODEL;
     const craft = input.craftLevel ?? "crafted";
     const r = claudeRate(model, rates);
@@ -520,7 +631,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
 
   const estimateMicros = lines.reduce((a, l) => a + l.estimateMicros, 0);
   const capMicros = lines.reduce((a, l) => a + l.capMicros, 0);
-  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, writer, architect, stripe: stripeAdvice(capMicros, rates) };
+  return { lines, estimateMicros, capMicros, audioMinutes: minutes, claude, writer, architect, plan, stripe: stripeAdvice(capMicros, rates) };
 }
 
 export function microsToCentsCeil(micros: number): number {

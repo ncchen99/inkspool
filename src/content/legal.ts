@@ -42,7 +42,7 @@ const PRICING: Record<Locale, LegalDoc> = {
           rows: [
             ["完整逐字稿", "約 NT$15"],
             ["圖文紀錄・樸素", "約 NT$60–75"],
-            ["圖文紀錄・精緻", "約 NT$75–90"],
+            ["圖文紀錄・精緻", "約 NT$80–95"],
           ],
         },
       },
@@ -70,7 +70,7 @@ const PRICING: Record<Locale, LegalDoc> = {
           rows: [
             ["Full transcript", "about NT$15"],
             ["Illustrated record, clean", "about NT$60–75"],
-            ["Illustrated record, crafted", "about NT$75–90"],
+            ["Illustrated record, crafted", "about NT$80–95"],
           ],
         },
       },

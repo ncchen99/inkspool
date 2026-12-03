@@ -23,7 +23,8 @@ export interface QaDefect {
     | "photo_unused"
     | "prose_low"
     | "size_ratio"
-    | "art_direction";
+    | "art_direction"
+    | "render_failed";
   severity: QaSeverity;
   /** human-readable, safe for prompts (chapter titles, counts); never transcript text in logs */
   detail: string;
@@ -50,6 +51,8 @@ export interface QaInput {
   assetIds: string[];
   /** photo asset ids (unused ones are a soft note) */
   photoIds: string[];
+  /** Phase 24B: check these chapters instead of the blueprint's whole plan (one section) */
+  chapters?: BlueprintChapter[];
 }
 
 export interface QaResult {
@@ -217,7 +220,7 @@ export function runQa(i: QaInput): QaResult {
   if (i.stopReason === "max_tokens") add({ code: "truncated", severity: "hard", detail: "the design answer was cut off at the output limit; the end of the record is missing" });
 
   // chapters
-  const chapters = blueprintChapters(i.blueprint);
+  const chapters = i.chapters ?? blueprintChapters(i.blueprint);
   const sections = articleSections(article);
   const matchedAt: number[] = [];
   for (const ch of chapters) {
@@ -327,7 +330,7 @@ function manuscriptSection(manuscript: string | null | undefined, ch: BlueprintC
 }
 
 /** markdown-lite → plain base-class HTML (escaped; lists, quotes, paragraphs only) */
-function plainHtml(md: string): string {
+export function plainHtml(md: string): string {
   const out: string[] = [];
   let list: string[] = [];
   const flush = () => {

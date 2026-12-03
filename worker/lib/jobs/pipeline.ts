@@ -1,12 +1,12 @@
 import { blueprintTailGap } from "../generation/blueprint";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS } from "../../../shared/pricing";
+import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_RENDER_MAX_TOKENS, SECTION_REPAIR_MAX_TOKENS, SECTION_REPAIR_CAP } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
 import { generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
 import type { WriterUsage } from "../generation/hybrid";
-import { mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
+import { compactLines, mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
 import { autoTerms } from "../stt/autoTerms";
 import { ProviderError, type AudioSource, type ProviderHandle, type STTProvider, type TranscribeOptions, type Transcript } from "../stt/types";
 import { signUrlParams, randomId } from "../security/crypto";
@@ -20,7 +20,10 @@ import { GenerationError, type GenerationImage, type GenerationInput, type Model
 import { sanitizeHtml } from "../generation/sanitize";
 import { appendToArticle, transcriptArticle, transcriptDetails } from "../generation/transcriptHtml";
 import { assignBlockIds } from "../editor/blocks";
-import { insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaResult } from "../generation/qa";
+import { betterOf, insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaDefect, type QaResult } from "../generation/qa";
+import { designSystemBlueprint, planSections, sectionBlueprint, sectionWriterNote, sliceReport, sliceTranscript, type SectionPlan } from "../generation/plan";
+import { fallbackSectionHtml, sectionBrief, sectionRepairNotes, sharedSectionBlock, type DesignSystemOutput, type SectionTask } from "../generation/sections";
+import { artDirectionWarnings } from "../generation/recordCss";
 import type { GenerationMeta } from "../generation/parse";
 import { providerDiagnostic } from "./diagnostics";
 import { extractUrls, fetchReferences, referenceBlock } from "../assets/urlFetch";
@@ -467,14 +470,36 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     // retry (a 5xx in design, a Worker restart) resumes at the failed stage and never pays twice
     const g: GenCtx = { env, jobId, recordId, options, context, audioCount: audio.length, secondaryOk, speakerNames };
     const prep = await step.do("generate-prep", () => generatePrep(g));
-    let generated: GenerationResult;
+    let generated: GenerationResult | undefined;
+    let sectioned = false;
     if (prep.done) generated = prep.done;
     else {
       if (prep.route === "hybrid") {
         await step.do("blueprint", () => stageBlueprint(g));
         await step.do("verify-entities", () => stageVerify(g));
-        await step.do("write", () => stageWrite(g));
+        // Phase 24B: long records are written and designed in sections sharing one design system
+        const plan = await step.do("plan", () => stagePlan(g));
+        if (plan.path === "sectioned") {
+          await step.do("write-sections", () => stageWriteSections(g));
+          sectioned = await step.do("design-system", () => stageDesignSystem(g));
+        } else await step.do("write", () => stageWrite(g));
       }
+    }
+    if (prep.done) {
+      /* already saved */
+    } else if (sectioned) {
+      // warm-then-fan-out: section 0 writes the job's prompt cache, the rest read it (≤ 3 in flight)
+      await step.do("render-sections", () => stageRenderSections(g, "render"));
+      const qa1 = await step.do("assemble-and-qa", () => stageAssembleSections(g, 1));
+      let chosen: DesignPass = "design";
+      if (qa1.hard > 0) {
+        // ≤ 2 targeted section repairs per job, one per section; healthy sections are never touched
+        await step.do("repair-sections", () => stageRenderSections(g, "repair"));
+        await step.do("assemble-and-qa-repair", () => stageAssembleSections(g, 2));
+        chosen = "repair";
+      }
+      generated = await step.do("save-record", () => stageSave(g, chosen));
+    } else {
       await step.do("design", () => stageDesign(g, "design"));
       const qa1 = await step.do("assemble-and-qa", () => stageQa(g, "design"));
       let chosen: DesignPass = "design";
@@ -488,6 +513,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
       }
       generated = await step.do("save-record", () => stageSave(g, chosen));
     }
+    generated ??= normaliseResult(null);
 
     await step.do("settle", async () => {
       const j = await loadJob(env, jobId);
@@ -499,7 +525,8 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
       const actual: ActualUsage = {
         sonioxDurationsMs: [p?.durationMs ?? 0],
         hosted: options.host,
-        claude: result.claude.map((u) => ({ model: u.model, usage: u.usage })),
+        // a sectioned record has a design-system call + N section renders: one receipt line per model
+        claude: (result.harness?.path === "sectioned" ? mergeUsageByModel(result.claude) : result.claude).map((u) => ({ model: u.model, usage: u.usage })),
         ...(result.writer ? { writer: result.writer } : {}),
         ...(result.architect ? { architect: result.architect.map((u) => ({ model: u.model, usage: u.usage })) } : {}),
         ...(result.verify ? { verify: result.verify } : {}),
@@ -515,7 +542,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
           costEventItem(l.item, !!result.writer),
           l.amountMicros,
           l.amountMicros,
-          JSON.stringify({ label: l.label, detail: l.detail }),
+          JSON.stringify({ label: l.label, detail: l.detail, ...(result.harness && (l.item === "claude" || l.item === "writer") ? { sections: result.harness.sections, repairs: result.harness.repairs } : {}) }),
           t,
         ),
       );
@@ -584,11 +611,30 @@ export interface GenerationResult {
   architect?: ModelUsage[];
   /** Phase 18 grounded proper-noun check */
   verify?: VerifyUsage;
+  /** Phase 24: which path ran (recorded in cost_events.meta_json) */
+  harness?: { path: "single" | "sectioned"; sections: number; repairs: number };
+}
+
+/** sum usage per model (cost is linear in every token class, so the receipt total is unchanged) */
+export function mergeUsageByModel(list: ModelUsage[]): ModelUsage[] {
+  const by = new Map<string, ModelUsage>();
+  for (const u of list) {
+    const m = by.get(u.model);
+    if (!m) by.set(u.model, { model: u.model, usage: { ...u.usage } });
+    else
+      m.usage = {
+        input_tokens: m.usage.input_tokens + u.usage.input_tokens,
+        output_tokens: m.usage.output_tokens + u.usage.output_tokens,
+        cache_creation_input_tokens: (m.usage.cache_creation_input_tokens ?? 0) + (u.usage.cache_creation_input_tokens ?? 0),
+        cache_read_input_tokens: (m.usage.cache_read_input_tokens ?? 0) + (u.usage.cache_read_input_tokens ?? 0),
+      };
+  }
+  return [...by.values()];
 }
 
 export function normaliseResult(r: GenerationResult | ModelUsage[] | null | undefined): GenerationResult {
   if (!r) return { claude: [] };
-  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}), ...(r.architect?.length ? { architect: r.architect } : {}), ...(r.verify ? { verify: r.verify } : {}) };
+  return Array.isArray(r) ? { claude: r } : { claude: r.claude ?? [], ...(r.writer ? { writer: r.writer } : {}), ...(r.architect?.length ? { architect: r.architect } : {}), ...(r.verify ? { verify: r.verify } : {}), ...(r.harness ? { harness: r.harness } : {}) };
 }
 
 /** Everything a generation stage needs to reload its inputs from D1/R2 (each step runs on its own). */
@@ -928,9 +974,11 @@ async function stageSave(g: GenCtx, chosen: DesignPass): Promise<GenerationResul
   const bp = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
   const ent = await getJson<SavedEntities>(env, work(g.jobId, "entities.json"));
   const ms = await getJson<SavedManuscript>(env, work(g.jobId, "manuscript.md.json"));
-  if (repair) await audit(env, g.jobId, "harness.repair", { kept: chosen, failed: !!repair.failed });
+  const sec = await sectionedUsage(g);
+  if (repair && !sec) await audit(env, g.jobId, "harness.repair", { kept: chosen, failed: !!repair.failed });
   const result: GenerationResult = {
-    claude: [...(design?.usage ?? []), ...(repair?.usage ?? [])],
+    claude: sec ? sec.claude : [...(design?.usage ?? []), ...(repair?.usage ?? [])],
+    harness: sec ? sec.harness : { path: "single", sections: 1, repairs: repair ? 1 : 0 },
     ...(ms?.usage && ms.text ? { writer: ms.usage } : {}),
     ...(bp?.usage && bp.text ? { architect: bp.usage } : {}),
     ...(ent?.usage ? { verify: ent.usage } : {}),
@@ -938,6 +986,349 @@ async function stageSave(g: GenCtx, chosen: DesignPass): Promise<GenerationResul
   await putJson(env, work(g.jobId, "usage.json"), result);
   await progress(env.DB, g.jobId, 97, "儲存記錄");
   return result;
+}
+
+/* ---------------- Phase 24B: the sectioned path ---------------- */
+
+interface SavedPlan {
+  path: "single" | "sectioned";
+  sections: SectionPlan[];
+  designOutputEstimate: number;
+}
+interface SavedSection {
+  html?: string;
+  usage: ModelUsage[];
+  stopReason?: string;
+  failed?: boolean;
+}
+interface SavedDesignSystem extends Partial<Omit<DesignSystemOutput, "usage">> {
+  usage: ModelUsage[];
+  failed?: boolean;
+}
+interface SectionQaSummary {
+  index: number;
+  hard: QaDefect["code"][];
+  soft: QaDefect["code"][];
+  repaired: boolean;
+  fallback: boolean;
+}
+const secKey = (jobId: string, kind: "manuscript" | "render" | "repair" | "attempts-w" | "attempts-r", i: number) =>
+  work(jobId, kind === "manuscript" ? `manuscript/s${i}.md.json` : kind === "render" ? `sections/s${i}.json` : kind === "repair" ? `sections/r${i}.json` : `attempts/${kind}-${i}.json`);
+
+/** run fn over items with at most `limit` in flight (fn must not throw) */
+async function boundedAll<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) await fn(items[next++]!);
+    }),
+  );
+}
+
+/** count an attempt in R2 (a Workflow retry re-enters the step; the counter survives it) */
+async function bumpAttempts(env: Env, key: string): Promise<number> {
+  const n = ((await getJson<{ n: number }>(env, key))?.n ?? 0) + 1;
+  await putJson(env, key, { n });
+  return n;
+}
+
+/** a transient failure is retried by the Workflow once more; the second failure is final for that unit */
+function isFinalFailure(err: unknown, attempts: number): boolean {
+  const retryable = err instanceof GenerationError ? err.retryable : (err as { retryable?: boolean })?.retryable !== false;
+  return !retryable || attempts >= 2;
+}
+
+/** step: decide single vs sectioned (same function the quote used) and group the chapters → plan.json */
+async function stagePlan(g: GenCtx): Promise<{ path: "single" | "sectioned"; sections: number }> {
+  const { env } = g;
+  const saved = await getJson<SavedPlan>(env, work(g.jobId, "plan.json"));
+  if (saved) return { path: saved.path, sections: saved.sections.length };
+  const cfg = config(env);
+  const bp = await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json"));
+  const src = await genSources(g);
+  const minutes = src.primary.durationMs / 60_000;
+  const gen = generator(env);
+  const p = planGeneration({ mode: src.job.mode, depth: g.options.depth, chartDensity: g.options.chartDensity, craftLevel: g.options.craftLevel, minutes, writer: cfg.writer, byoai: false, architect: cfg.architect, sectioned: cfg.sectioned && !!gen.renderSection && !!gen.designSystem });
+  const durationS = Math.max(src.primary.durationMs, ...src.primary.segments.map((x) => x.endMs)) / 1000;
+  const sections = p.path === "sectioned" && bp?.text ? planSections(bp.text, durationS) : [];
+  const plan: SavedPlan = { path: sections.length >= 2 ? "sectioned" : "single", sections, designOutputEstimate: p.designOutputEstimate };
+  await putJson(env, work(g.jobId, "plan.json"), plan);
+  await audit(env, g.jobId, "harness.plan", { path: plan.path, sections: sections.length, minutes: Math.round(minutes), designOutputEstimate: p.designOutputEstimate, killSwitch: !cfg.sectioned });
+  if (plan.path === "sectioned") await jobEvent(env.DB, g.jobId, "generating", `錄音較長：分成 ${sections.length} 段撰寫與排版，每段完成就先存好。`);
+  return { path: plan.path, sections: sections.length };
+}
+
+/** step: one Gemini writer call per section (≤ 3 in flight), each checkpointed → manuscript/s<i>.md.json */
+async function stageWriteSections(g: GenCtx): Promise<number> {
+  const { env } = g;
+  const plan = (await getJson<SavedPlan>(env, work(g.jobId, "plan.json")))!;
+  const joinedKey = work(g.jobId, "manuscript.md.json");
+  if (await getJson<SavedManuscript>(env, joinedKey)) return plan.sections.length;
+  const bp = (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json")))!;
+  const src = await genSources(g);
+  const base = await genInput(g, src, false);
+  const writer = manuscriptWriter(env, "expand", g.options.craftLevel ?? "crafted");
+  const n = plan.sections.length;
+  const minutes = src.primary.durationMs / 60_000;
+  const secMax = sectionWriterMaxTokens(writerTokens(quoteInputFor(g, src.job, src.primary), minutes, "expand").outMax, n);
+  const pending: SectionPlan[] = [];
+  for (const sec of plan.sections) if (!(await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", sec.index)))) pending.push(sec);
+  let done = n - pending.length;
+  const errors: unknown[] = [];
+  if (writer) {
+    await boundedAll(pending, SECTION_CONCURRENCY, async (sec) => {
+      const i = sec.index;
+      await jobEvent(env.DB, g.jobId, "generating", `撰寫第 ${i + 1}／${n} 段`);
+      const input: GenerationInput = {
+        ...base,
+        primary: sliceTranscript(src.primary, sec),
+        secondary: null,
+        report: sliceReport(src.report, sec),
+        blueprint: sectionBlueprint(bp.text, plan.sections, i),
+        sectionNote: sectionWriterNote(plan.sections, i),
+      };
+      try {
+        const m = await writer.write(input, secMax);
+        await putJson(env, secKey(g.jobId, "manuscript", i), { text: m.text, task: "expand", usage: m.usage } satisfies SavedManuscript);
+      } catch (err) {
+        const attempts = await bumpAttempts(env, secKey(g.jobId, "attempts-w", i));
+        if (!isFinalFailure(err, attempts)) {
+          errors.push(err);
+          return;
+        }
+        log("warn", "writer.section_failed", { jobId: g.jobId, section: i, error: String(err) });
+        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", "gemini", err), task: "expand", section: i } })]);
+        await putJson(env, secKey(g.jobId, "manuscript", i), { text: "", task: "expand", failed: true } satisfies SavedManuscript);
+        await jobEvent(env.DB, g.jobId, "generating", `第 ${i + 1} 段撰稿沒有完成，這一段改由 Claude 依藍圖直接撰寫（不另外收費）。`);
+      }
+      done++;
+      await progress(env.DB, g.jobId, 70 + (8 * done) / n, `撰寫第 ${done}／${n} 段`);
+    });
+  }
+  if (errors.length) throw errors[0] instanceof GenerationError ? errors[0] : new GenerationError(`撰稿有 ${errors.length} 段暫時失敗，重試中`, "api", true);
+  // the joined manuscript keeps the 24A contract (QA, fallback, receipts read manuscript.md.json)
+  const parts: string[] = [];
+  let usage: WriterUsage | undefined;
+  for (const sec of plan.sections) {
+    const m = await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", sec.index));
+    if (m?.text) parts.push(m.text);
+    if (m?.usage) usage = usage ? { model: usage.model, inputTokens: usage.inputTokens + m.usage.inputTokens, outputTokens: usage.outputTokens + m.usage.outputTokens } : { ...m.usage };
+  }
+  await putJson(env, joinedKey, parts.length ? ({ text: parts.join("\n\n"), task: "expand", ...(usage ? { usage } : {}) } satisfies SavedManuscript) : ({ text: "", task: "expand", failed: true } satisfies SavedManuscript));
+  await progress(env.DB, g.jobId, 78, "文字完成");
+  return n;
+}
+
+function photoList(g: GenCtx, assets: AssetManifest): { id: string; label: string }[] {
+  return Object.entries(assets.assets)
+    .filter(([, a]) => g.options.useSlides || a.kind === "photo")
+    .slice(0, 24)
+    .map(([id, a]) => ({ id, label: a.label }));
+}
+
+/** step: the shared design system (effort high, ≤ 12k) → design-system.json; false → single-pass fallback */
+async function stageDesignSystem(g: GenCtx): Promise<boolean> {
+  const { env } = g;
+  const key = work(g.jobId, "design-system.json");
+  const saved = await getJson<SavedDesignSystem>(env, key);
+  if (saved) return !saved.failed;
+  const plan = (await getJson<SavedPlan>(env, work(g.jobId, "plan.json")))!;
+  const src = await genSources(g);
+  const input = await genInput(g, src, false);
+  await progress(env.DB, g.jobId, 79, "建立版面系統");
+  await jobEvent(env.DB, g.jobId, "generating", "建立版面系統：整份共用的字體、色彩、元件、刊頭和三十秒版本。");
+  try {
+    const bpText = (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json")))?.text ?? "";
+    const ds = await generator(env).designSystem!({ ...input, blueprint: designSystemBlueprint(bpText, plan.sections) }, { sections: plan.sections, photos: photoList(g, src.assets), maxTokens: DESIGN_SYSTEM_MAX_TOKENS });
+    await putJson(env, key, ds satisfies SavedDesignSystem);
+    return true;
+  } catch (err) {
+    const attempts = await bumpAttempts(env, work(g.jobId, "attempts/design-system.json"));
+    if (!isFinalFailure(err, attempts)) throw err;
+    log("warn", "harness.design_system_failed", { jobId: g.jobId, error: String(err) });
+    await audit(env, g.jobId, "harness.design_system_failed", { ...providerDiagnostic("design", "claude", err) });
+    await putJson(env, key, { usage: err instanceof GenerationError ? (err.usage ?? []) : [], failed: true } satisfies SavedDesignSystem);
+    await jobEvent(env.DB, g.jobId, "generating", "版面系統沒有完成，改成整份一次排版。");
+    return false;
+  }
+}
+
+/**
+ * step: section renders. "render": section 0 alone first (it writes the job-level prompt cache), then
+ * the rest with ≤ 3 in flight; each lands in R2 immediately, so a retry re-renders only what's missing.
+ * "repair": ≤ 2 sections with hard defects, one re-render each with the defect list; never retried.
+ */
+async function stageRenderSections(g: GenCtx, mode: "render" | "repair"): Promise<number> {
+  const { env } = g;
+  const plan = (await getJson<SavedPlan>(env, work(g.jobId, "plan.json")))!;
+  const ds = (await getJson<SavedDesignSystem>(env, work(g.jobId, "design-system.json")))!;
+  const n = plan.sections.length;
+  let targets: { index: number; notes: string | null; truncated: boolean }[];
+  if (mode === "render") {
+    targets = [];
+    for (const sec of plan.sections) if (!(await getJson<SavedSection>(env, secKey(g.jobId, "render", sec.index)))) targets.push({ index: sec.index, notes: null, truncated: false });
+  } else {
+    const qa1 = (await getJson<SavedQa & { sections?: SectionQaSummary[]; defects?: Record<number, QaResult> }>(env, work(g.jobId, QA_KEY.design)))!;
+    const bad = (qa1.sections ?? []).filter((x) => x.hard.length).sort((a, b) => b.hard.length - a.hard.length || a.index - b.index);
+    targets = [];
+    for (const x of bad.slice(0, SECTION_REPAIR_CAP)) {
+      if (await getJson<SavedSection>(env, secKey(g.jobId, "repair", x.index))) continue;
+      const d = qa1.defects?.[x.index];
+      targets.push({ index: x.index, notes: sectionRepairNotes(x.index, d?.hard ?? x.hard.map((code) => ({ code, detail: code }))), truncated: x.hard.includes("truncated") });
+    }
+    if (targets.length) await jobEvent(env.DB, g.jobId, "generating", `檢查與修補（${targets.length} 處）：只重排有缺漏的段落，其他段落不動（不另外收費）。`);
+  }
+  if (!targets.length) return 0;
+  const src = await genSources(g);
+  const base = await genInput(g, src, false);
+  const images = await imagesForClaude(env, src.assets, g.options.useSlides);
+  const shared = sharedSectionBlock({ style: ds.style ?? "", layout: ds.layout ?? {} }, plan.sections);
+  const photos = photoList(g, src.assets);
+  const bp = (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json")))?.text ?? "";
+  const gen = generator(env);
+  const layout = ds.layout ?? {};
+  const assigned = (i: number) => Object.entries(layout.photos ?? {}).filter(([, s]) => Number(s) === i).map(([id]) => id);
+  const errors: unknown[] = [];
+  let done = mode === "render" ? n - targets.length : 0;
+
+  const renderOne = async (t: { index: number; notes: string | null; truncated: boolean }) => {
+    const sec = plan.sections[t.index]!;
+    const ms = await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", t.index));
+    const ids = new Set(assigned(t.index));
+    const brief = sectionBrief({
+      index: t.index,
+      sections: plan.sections,
+      manuscript: ms?.text || null,
+      blueprintExcerpt: sectionBlueprint(bp, plan.sections, t.index),
+      layout,
+      photos: photos.filter((p) => ids.has(p.id)),
+      transcriptExcerpt: ms?.text ? null : compactLines(sliceTranscript(src.primary, sec).segments, g.speakerNames),
+    });
+    const task: SectionTask = { index: t.index, total: n, shared, brief, images: images.filter((im) => ids.has(im.id)), repairNotes: t.notes, maxTokens: t.truncated ? SECTION_REPAIR_MAX_TOKENS : SECTION_RENDER_MAX_TOKENS };
+    if (mode === "render") await jobEvent(env.DB, g.jobId, "generating", `排版第 ${t.index + 1}／${n} 章`);
+    try {
+      const out = await gen.renderSection!(base, task);
+      await putJson(env, secKey(g.jobId, mode, t.index), { html: out.html, usage: out.usage, stopReason: out.stopReason } satisfies SavedSection);
+    } catch (err) {
+      const usage = err instanceof GenerationError ? (err.usage ?? []) : [];
+      if (mode === "render") {
+        const attempts = await bumpAttempts(env, secKey(g.jobId, "attempts-r", t.index));
+        if (!isFinalFailure(err, attempts)) {
+          errors.push(err);
+          return;
+        }
+      }
+      log("warn", "harness.section_failed", { jobId: g.jobId, section: t.index, mode, error: String(err) });
+      await audit(env, g.jobId, "harness.section_failed", { ...providerDiagnostic("design", "claude", err), section: t.index, mode });
+      await putJson(env, secKey(g.jobId, mode, t.index), { usage, failed: true } satisfies SavedSection);
+    }
+    done++;
+    if (mode === "render") await progress(env.DB, g.jobId, 80 + (10 * done) / n, `排版第 ${done}／${n} 章`);
+  };
+
+  if (mode === "render" && targets[0]?.index === 0) {
+    // warm: section 0 alone, so the shared design-system block is cached before the fan-out
+    await renderOne(targets.shift()!);
+  }
+  await boundedAll(targets, mode === "render" ? SECTION_CONCURRENCY : SECTION_REPAIR_CAP, renderOne);
+  if (mode === "repair") {
+    const failed: number[] = [];
+    for (const t of targets) if ((await getJson<SavedSection>(env, secKey(g.jobId, "repair", t.index)))?.failed) failed.push(t.index);
+    await audit(env, g.jobId, "harness.repair", { path: "sectioned", sections: targets.map((t) => t.index), failed });
+  }
+  if (errors.length) throw errors[0] instanceof GenerationError ? errors[0] : new GenerationError(`排版有 ${errors.length} 段暫時失敗，重試中`, "api", true);
+  return targets.length;
+}
+
+/**
+ * step: per-section QA + assembly. Pass 1 measures every section; pass 2 (after repairs) keeps the
+ * better render per section and renders any section still broken deterministically from its manuscript.
+ */
+async function stageAssembleSections(g: GenCtx, pass: 1 | 2): Promise<{ hard: number }> {
+  const { env } = g;
+  const key = work(g.jobId, pass === 1 ? QA_KEY.design : QA_KEY.repair);
+  const saved = await getJson<SavedQa & { sections?: SectionQaSummary[] }>(env, key);
+  if (saved) return { hard: (saved.sections ?? []).reduce((a, x) => a + (x.fallback ? 0 : x.hard.length), 0) };
+  const plan = (await getJson<SavedPlan>(env, work(g.jobId, "plan.json")))!;
+  const ds = (await getJson<SavedDesignSystem>(env, work(g.jobId, "design-system.json")))!;
+  const src = await genSources(g);
+  const lang = g.options.language === "en" ? "en" : "zh-Hant";
+  const endMs = Math.max(src.primary.durationMs, ...src.primary.segments.map((x) => x.endMs));
+  const assetIds = Object.keys(src.assets.assets);
+  const layout = ds.layout ?? {};
+  const htmls: string[] = [];
+  const summaries: SectionQaSummary[] = [];
+  const defects: Record<number, QaResult> = {};
+  const fallbacks: number[] = [];
+  for (const sec of plan.sections) {
+    const i = sec.index;
+    const ms = (await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", i)))?.text || null;
+    const photoIds = Object.entries(layout.photos ?? {}).filter(([, s]) => Number(s) === i).map(([id]) => id);
+    const check = (r: SavedSection | null): { qa: QaResult; html: string } | null => {
+      if (!r || r.failed || !r.html) return null;
+      const qa = runQa({ article: r.html, style: "", stopReason: r.stopReason, chapters: sec.chapters, manuscript: ms, durationMs: endMs, assetIds, photoIds });
+      // art direction is checked once for the whole record, not per fragment
+      qa.soft = qa.soft.filter((d) => d.code !== "art_direction");
+      return { qa, html: qa.article };
+    };
+    const first = check(await getJson<SavedSection>(env, secKey(g.jobId, "render", i)));
+    const repairRaw = pass === 2 ? await getJson<SavedSection>(env, secKey(g.jobId, "repair", i)) : null;
+    const second = check(repairRaw);
+    let pick = first && second ? betterOf(first, second) : (second ?? first);
+    const failedQa: QaResult = { article: "", hard: [{ code: "render_failed", severity: "hard", detail: `section ${i + 1} was not rendered` }], soft: [], stats: { chapters: sec.chapters.length, matched: 0, proseCoverage: null, sizeRatio: null, svgs: 0, imbalance: 0 } };
+    const qa = pick?.qa ?? failedQa;
+    let html = pick?.html ?? "";
+    let fallback = false;
+    if (pass === 2 && qa.hard.length) {
+      html = fallbackSectionHtml(sec.chapters, ms);
+      fallback = true;
+      fallbacks.push(i);
+      pick = null;
+    }
+    if (qa.hard.length) defects[i] = qa;
+    summaries.push({ index: i, hard: qa.hard.map((d) => d.code), soft: qa.soft.map((d) => d.code), repaired: !!second && pick === second, fallback });
+    htmls.push(html);
+  }
+  const soft = artDirectionWarnings(ds.style ?? "", `${ds.header ?? ""}${htmls.join("")}`);
+  let article = `${ds.header}\n${htmls.join("\n")}\n</article>`;
+  article = sanitizeHtml(article);
+  if (g.options.attachTranscript) article = appendToArticle(article, transcriptDetails(src.primary.segments, g.speakerNames, src.report, lang));
+  article = assignBlockIds(article);
+  await audit(env, g.jobId, "harness.qa", {
+    pass,
+    path: "sectioned",
+    sections: plan.sections.length,
+    hardSections: summaries.filter((x) => x.hard.length).map((x) => x.index),
+    hard: [...new Set(summaries.flatMap((x) => x.hard))],
+    soft: [...new Set([...summaries.flatMap((x) => x.soft), ...(soft.length ? ["art_direction"] : [])])],
+    repaired: summaries.filter((x) => x.repaired).map((x) => x.index),
+  });
+  if (fallbacks.length) {
+    log("warn", "harness.section_fallback", { jobId: g.jobId, sections: fallbacks });
+    await audit(env, g.jobId, "harness.section_fallback", { sections: fallbacks, chapters: fallbacks.reduce((a, i) => a + plan.sections[i]!.chapters.length, 0), pass });
+  }
+  await putJson(env, key, { meta: ds.meta!, style: ds.style ?? "", article, qa: null, sections: summaries, defects });
+  const hard = summaries.reduce((a, x) => a + (x.fallback ? 0 : x.hard.length), 0);
+  await progress(env.DB, g.jobId, pass === 1 ? 92 : 95, hard ? `品質檢查：${summaries.filter((x) => x.hard.length).length} 段需要修正` : "品質檢查通過");
+  return { hard };
+}
+
+/** usage of a sectioned record: design system + every section render + every repair */
+async function sectionedUsage(g: GenCtx): Promise<{ claude: ModelUsage[]; harness: NonNullable<GenerationResult["harness"]> } | null> {
+  const plan = await getJson<SavedPlan>(g.env, work(g.jobId, "plan.json"));
+  const ds = await getJson<SavedDesignSystem>(g.env, work(g.jobId, "design-system.json"));
+  if (plan?.path !== "sectioned" || !ds || ds.failed) return null;
+  const claude: ModelUsage[] = [...ds.usage];
+  let repairs = 0;
+  for (const sec of plan.sections) {
+    claude.push(...((await getJson<SavedSection>(g.env, secKey(g.jobId, "render", sec.index)))?.usage ?? []));
+    const r = await getJson<SavedSection>(g.env, secKey(g.jobId, "repair", sec.index));
+    if (r) {
+      repairs++;
+      claude.push(...r.usage);
+    }
+  }
+  return { claude, harness: { path: "sectioned", sections: plan.sections.length, repairs } };
 }
 
 async function insertRecord(

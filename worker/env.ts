@@ -35,6 +35,8 @@ export interface Env {
   /** "0" disables the Gemini manuscript stage (Claude-only generation) */
   HYBRID_WRITER?: string;
   HYBRID_ARCHITECT?: string;
+  /** Phase 24B kill switch: "0" forces the single-pass design path (instant rollback); default on */
+  HARNESS_SECTIONED?: string;
   PRO_WRITER_MODEL?: string;
   /** comma-separated extra sign-in email domains (e.g. a company domain) */
   EMAIL_ALLOWLIST_EXTRA?: string;
@@ -96,6 +98,8 @@ export interface Config {
   proWriterModel: string;
   /** Claude architect stage (blueprint) on; HYBRID_ARCHITECT=0 turns it off (Pro writes from scratch) */
   architect: boolean;
+  /** Phase 24B adaptive sectioned harness (HARNESS_SECTIONED=0 → single pass for every job) */
+  sectioned: boolean;
   claudeModel: string;
   /** which API serves Claude; "bedrock" only when CLAUDE_PROVIDER=bedrock and AWS region + credentials are set */
   claudeProvider: "anthropic" | "bedrock";
@@ -194,6 +198,7 @@ export function config(env: Env): Config {
     writerModel: env.WRITER_MODEL || WRITER_MODELS[0],
     proWriterModel: env.PRO_WRITER_MODEL || PRO_WRITER_MODELS[0],
     architect: env.HYBRID_ARCHITECT !== "0",
+    sectioned: env.HARNESS_SECTIONED !== "0",
     claudeModel: bedrock ? env.BEDROCK_CLAUDE_MODEL_ID || DEFAULT_BEDROCK_CLAUDE_MODEL : env.CLAUDE_MODEL || "claude-opus-5-5",
     claudeProvider: bedrock ? "bedrock" : "anthropic",
     bedrock,

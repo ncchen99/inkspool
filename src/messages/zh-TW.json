@@ -260,6 +260,8 @@
     "refunded": "已全額退款",
     "notCharged": "這次不收費",
     "trackAria": "處理進度",
+    "sectionWriting": "撰寫第 {n}／{total} 段",
+    "sectionDesigning": "排版第 {n}／{total} 章",
     "receiptTitle": "收據",
     "payClosed": "付款視窗關掉了？回到新紀錄重新開始就好，這筆不會收費。",
     "logTitle": "處理紀錄（{n}）",

@@ -260,6 +260,8 @@
     "refunded": "Fully refunded",
     "notCharged": "No charge",
     "trackAria": "Progress",
+    "sectionWriting": "Writing part {n} of {total}",
+    "sectionDesigning": "Laying out part {n} of {total}",
     "receiptTitle": "Receipt",
     "payClosed": "Closed the payment window? Start again from New; you won’t be charged for this one.",
     "logTitle": "Activity ({n})",

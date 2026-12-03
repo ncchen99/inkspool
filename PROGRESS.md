@@ -3,7 +3,7 @@
 > Updated by Claude Code after completing each milestone. Used by the PM to review progress and resume seamlessly across 5-hour Claude Pro rate-limit windows.
 
 ## Status Summary
-- **Current Phase**: Phase 24A complete (24B–24D planned in `docs/PHASE24_HARNESS_SPEC.md`)
+- **Current Phase**: Phase 24B complete (24C–24D planned in `docs/PHASE24_HARNESS_SPEC.md`)
 - **Overall Status**: Phase 1–23 complete; live at https://inkspool.app
 
 ## Milestones
@@ -113,6 +113,13 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Untouched | existing `htmldrop` R2 bucket and `LINKS` KV namespace (Zipl) were listed only, never modified |
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
+
+## Phase 24B deliverables — adaptive sectioned harness with shared design system and per-section repair
+- `planGeneration()` (quote + pipeline): > 24k estimated design output → sectioned; `HARNESS_SECTIONED=0` kill switch (default `1`)
+- `plan` → `write-sections` (≤ 3 Gemini calls, transcript windows ±30 s) → `design-system` (effort high, 12k) → `render-sections` (warm-then-fan-out, effort medium, 10k, cached shared prefix) → per-section QA → ≤ 2 targeted section repairs → deterministic section fallback (`harness.section_fallback`)
+- Quote prices design system + N sections + repair allowance; receipts merge per model; `cost_events.meta_json` records `{ sections, repairs }`
+- Job page shows 「排版第 3／6 章」 beside the generating stage
+- Tests: `tests/unit/sectioned.test.ts`, `tests/integration/sectioned.test.ts`, E2E sub-line
 
 ## Phase 24A deliverables — durable generation steps, deterministic QA gate, targeted repair
 - `generate` is split into durable Workflow steps (`generate-prep`, `blueprint`, `verify-entities`, `write`, `design`, `assemble-and-qa`, conditional `repair` + `assemble-and-qa-repair`, `save-record`), each checkpointed under `work/<jobId>/`; a design 5xx retries only design
@@ -298,6 +305,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 - Decide on Cloudflare Web Analytics auto-injection (the CSP currently blocks it)
 
 ## Session Log
+- `2026-12-03`: Phase 24B — adaptive sectioned harness, shared design system, per-section repair.
 - `2026-12-03`: Phase 24A — durable generation steps, deterministic QA gate, targeted repair.
 - `2026-12-03`: Phase 23 — settle CHECK fix, chunked Gemini upload, writer fetch binding, mobile wake recovery, background jobs.
 - `2026-12-03`: Phase 22 — phone audio formats, reference web pages from the note line.

@@ -27,8 +27,9 @@ describe("public pricing, refund and privacy pages (NewebPay store review)", () 
     expect(clean).toBeGreaterThanOrEqual(58);
     expect(clean).toBeLessThanOrEqual(75);
     const crafted = twd(quote({ ...base, mode: "editorial", craftLevel: "crafted" }).estimateMicros);
-    expect(crafted).toBeGreaterThanOrEqual(75);
-    expect(crafted).toBeLessThanOrEqual(90);
+    // Phase 24B: a 1-hour crafted record takes the sectioned path (+≈ NT$7, within the RFC's NT$3–8)
+    expect(crafted).toBeGreaterThanOrEqual(80);
+    expect(crafted).toBeLessThanOrEqual(95);
   });
 
   it("terms cover failed-job refunds, cap refunds, the CPA Art. 19 exception, the 7-day / 3–5 day window and wallet refunds", () => {

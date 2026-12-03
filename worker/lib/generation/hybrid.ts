@@ -204,7 +204,8 @@ export function buildWriterUserText(input: GenerationInput): string {
       for (const im of input.images) parts.push(`- ${im.id}：${im.label}`);
     }
   }
-  parts.push("", input.blueprint ? "請直接交 Markdown 紀錄稿。" : "請直接交 Markdown 紀錄稿，最後附 <design_notes>。");
+  if (input.sectionNote) parts.push("", input.sectionNote);
+  parts.push("", input.sectionNote ? "請直接交這一段的 Markdown 紀錄稿。" : input.blueprint ? "請直接交 Markdown 紀錄稿。" : "請直接交 Markdown 紀錄稿，最後附 <design_notes>。");
   return parts.join("\n");
 }
 
@@ -375,6 +376,19 @@ export class MockManuscriptWriter implements ManuscriptWriter {
     if (input.context.notes.includes("[mock:writer-fail]")) throw new WriterError("mock writer failure", null, true);
     const segs = input.primary.segments;
     const names = input.speakerNames;
+    if (input.sectionNote) {
+      // Phase 24B section writer: one `## chapter` per blueprint chapter, prose from its transcript window
+      const plan = (input.blueprint ?? "").split("## 章節計畫（這一段要寫的章節）")[1] ?? "";
+      const chs = [...plan.matchAll(/^###\s+(.+?)｜(\d{1,2}:\d{2}(?::\d{2})?)–(\d{1,2}:\d{2}(?::\d{2})?)$/gm)].map((m) => ({ title: m[1]!, a: clock(m[2]!), b: clock(m[3]!) }));
+      const out: string[] = [];
+      for (const ch of chs) {
+        out.push(`## ${ch.title}`, "");
+        for (const s of segs.filter((x) => x.startMs / 1000 >= ch.a - 1 && x.startMs / 1000 < ch.b)) out.push(`${speakerName(s.speaker, names)}：${s.text}（${formatTimestamp(s.startMs)}）`, "");
+      }
+      if (input.sectionNote.includes("這是最後一段")) out.push("## 沒把握的地方", ...input.report.items.filter((d) => d.severity === "high").map((d) => `- ${formatTimestamp(d.startMs)} 「${d.primary}」還是「${d.secondary}」？`));
+      const text = out.join("\n");
+      return { text, usage: { model: this.model, inputTokens: 4_500 + Math.round(segs.reduce((a, s) => a + s.text.length, 0) * 2.2), outputTokens: Math.round(text.length / 2) + 300 } };
+    }
     const who = [...new Set(segs.map((s) => speakerName(s.speaker, names)))].join("、");
     const lines = [`# ${input.context.title.trim() || "讀書會規劃會議"}`, `${input.context.eventDate ?? ""} 參與者：${who}`.trim(), "", "## 三十秒版本"];
     for (const s of segs.slice(0, 3)) lines.push(`- ${s.text.slice(0, 40)}`);
@@ -386,4 +400,9 @@ export class MockManuscriptWriter implements ManuscriptWriter {
     const inputTokens = Math.round(segs.reduce((a, s) => a + s.text.length, 0) * 2.2) + 4_500;
     return { text, usage: { model: this.model, inputTokens, outputTokens: Math.round(text.length / 2) + 600 } };
   }
+}
+
+function clock(t: string): number {
+  const p = t.split(":").map(Number);
+  return p.length === 3 ? p[0]! * 3600 + p[1]! * 60 + p[2]! : p[0]! * 60 + p[1]!;
 }

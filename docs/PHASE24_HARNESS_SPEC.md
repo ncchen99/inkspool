@@ -1,7 +1,7 @@
 # Phase 24 RFC — Durable generation harness
 
-> Status: **approved — Option A** (PM review 2026-12-03). **24A implemented and live** (2026-12-03);
-> 24B–24D pending. Decisions are recorded in §6.
+> Status: **approved — Option A** (PM review 2026-12-03). **24A and 24B implemented and live**
+> (2026-12-03); 24C–24D pending. Decisions are recorded in §6; what shipped is in §6.1 and §6.3.
 > Author: Claude (architect pass over `worker/lib/jobs/pipeline.ts`, `worker/workflow.ts`,
 > `worker/lib/generation/*`, `shared/pricing.ts`, and the production timeline of `job_ugdcerdsegaf2dfmkg23`).
 > Decision: PM approved **Option A** and the 24A → 24D rollout below (see §6).
@@ -439,3 +439,87 @@ candidate patterns:
 default. It gives the same "pay for each section once" property as the 24A stage checkpoints.
 `Promise.all` over `step.do` can be adopted later if Cloudflare documents it, behind the same
 `HARNESS_SECTIONED` switch.
+
+### 6.3 What 24B shipped
+
+- **One plan function, used by both the quote and the pipeline.** `planGeneration()` in
+  `shared/pricing.ts`.
+  - It returns `"sectioned"` when the estimated design output is above 24k tokens. The estimate is
+    600 tok/min standard, 960 detailed and 400 brief, so the switch happens above 40 min standard or
+    25 min detailed.
+  - Sectioning also needs the three-stage path (writer + architect), a generator that supports it,
+    and `HARNESS_SECTIONED !== "0"`. The default is `"1"` in `wrangler.jsonc`; `"0"` is an instant
+    rollback.
+  - `quote()` exposes the result as `plan`.
+- **Plan step.** `plan` → `plan.json`.
+  - `groupBlueprintSections()` (`worker/lib/generation/plan.ts`) groups the blueprint's chapters, in
+    order, into sections of 8–15 min. It never splits a chapter.
+  - Section 0 starts at 0 and the last section ends at the end of the recording. A short tail merges
+    into the previous section.
+  - Fewer than 2 sections → single pass.
+- **Sectioned writer.** `write-sections` → `manuscript/s<i>.md.json`.
+  - At most 3 calls in flight.
+  - Each call receives:
+    - the global summary (genre, speaker map, title, the full chapter outline);
+    - its own chapters' notes;
+    - its transcript window, ±30 s;
+    - the cross-check items inside that window.
+  - The last section also writes the genre-specific closing and the open questions.
+  - The joined `manuscript.md.json` keeps the 24A contract, and usage is summed into `writer`.
+  - A section that fails twice is written by Claude from the blueprint and its transcript slice.
+- **Design system.** `design-system` → `design-system.json`; effort high, max_tokens 12k.
+  - It returns meta, mood, all CSS, a JSON layout contract (components, SVG rules, charts per section,
+    photo → section) and the header plus `.tldr`.
+  - It sees the blueprint without per-chapter notes, so its input stays around 4k at any length.
+  - If it fails twice, the job falls back to the 24A single pass.
+- **Section renders.** `render-sections` → `sections/s<i>.json`; effort medium, 10k per section.
+  - The content is `[shared block: CSS + layout contract + outline, cache_control]` + `[section brief]`
+    + `[repair notes]` + `[assigned photos]`, after the shared system prompt.
+  - Warm-then-fan-out: section 0 runs alone, then the rest run with at most 3 in flight. Each result is
+    written to R2 as it lands, so a Workflow retry re-renders only missing sections.
+  - A section that fails twice is recorded as failed and handled by the fallback.
+  - The internal fan-out pattern of §6.2 is used, not concurrent `step.do`.
+- **Assembly and QA.** `assemble-and-qa`, and `assemble-and-qa-repair` after repairs.
+  - QA runs per section (`runQa` with that section's chapters, manuscript and photos). The output is
+    header + sections + `</article>` → `sanitizeHtml` → transcript appendix → `assignBlockIds`.
+    `buildToc` and `buildStandaloneHtml` run in `save-record`.
+  - Each pass writes `harness.qa` with `path`, `hardSections` and `repaired`.
+- **Repair.** `repair-sections` → `sections/r<i>.json`.
+  - At most 2 per job, one per section, chosen by the number of hard defects. The shared prefix stays
+    cached; only the defect list is new. Truncated sections get 15k.
+  - Healthy sections are never re-rendered.
+  - A section that is still broken is rendered by `fallbackSectionHtml()` from its manuscript (or the
+    blueprint notes) with base classes, and logged as `harness.section_fallback`.
+- **Receipts.**
+  - `cost_events` items are unchanged. The `claude_design` and `gemini_writing` rows record
+    `{ sections, repairs }` in `meta_json`.
+  - Claude usage of a sectioned record is merged per model at settle, so the receipt shows one design
+    line with the same total.
+- **Progress.** `job_events`: 「撰寫第 i／N 段」, 「建立版面系統」, 「排版第 i／N 章」 and
+  「檢查與修補（k 處）」. The job page shows the current section beside the generating stage, in the
+  UI language.
+- **Quote** (standard depth, balanced charts, 4 photos, Gemini cross-check; whole receipt, same
+  assumptions for both paths):
+
+  | Recording | Single pass | Sectioned | Difference |
+  | --- | --- | --- | --- |
+  | 45 min | US$2.25 | US$2.33 | +4 % |
+  | 88 min | US$3.51 | US$4.05 | +15 % |
+  | 120 min | US$4.52 | US$5.38 | +19 % |
+
+  - At 120 min the sectioned estimate is above the approved +10–15 %. It mostly reflects output the
+    single-pass estimate under-counts, because that call truncates at this length. 24D revisits it
+    with real usage.
+  - The cap covers the design system, every section at 10k, and the 2-repair allowance. Inkspool
+    absorbs anything above the cap.
+- **Tests:**
+  - `tests/unit/sectioned.test.ts`: threshold, kill switch, quote, grouping, transcript slicing,
+    cache breakpoint, parsing, fallback.
+  - `tests/integration/sectioned.test.ts`, using an 80-min mock recording:
+    - sectioned run with warm-then-fan-out order and peak concurrency ≤ 3;
+    - section 2 fails once and only section 2 re-renders;
+    - section 3 broken once, so only section 3 is repaired;
+    - section 3 broken twice, so it falls back;
+    - 3 broken sections, so 2 repairs and the third falls back.
+  - E2E: the section sub-line on the job page.
+

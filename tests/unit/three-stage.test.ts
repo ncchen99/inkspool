@@ -10,7 +10,7 @@ import type { GenerationInput } from "../../worker/lib/generation/types";
 import { fetchStub, json } from "../fixtures/fetchStub";
 import { streamOf } from "../fixtures/builders";
 
-const base: QuoteInput = { audioDurationsMs: [68 * 60_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: false, slidePages: 0, slideImages: 0, photoCount: 8, secondary: "gemini", host: false, writer: "gemini" };
+const base: QuoteInput = { audioDurationsMs: [68 * 60_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: false, slidePages: 0, slideImages: 0, photoCount: 8, secondary: "gemini", host: false, writer: "gemini", sectioned: false }; // single-pass pricing (24B sectioned pricing: sectioned.test.ts)
 
 async function input(): Promise<GenerationInput> {
   const src = { uploadId: "u", filename: "a.wav", mimeType: "audio/wav", sizeBytes: 10, durationMs: 60_000, open: async () => streamOf(new Uint8Array(10)) };

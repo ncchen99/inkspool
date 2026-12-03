@@ -17,6 +17,7 @@ import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUser
 import { buildDesignUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
 import type { BlueprintOutput } from "./types";
+import { buildDesignSystemContent, buildSectionContent, parseDesignSystem, parseSection, type DesignSystemOutput, type DesignSystemTask, type SectionOutput, type SectionTask } from "./sections";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -181,6 +182,31 @@ export class ClaudeGenerator implements HtmlGenerator {
       return { ...parsed, usage, stopReason: final.stop_reason ?? "end_turn" };
     } catch (err) {
       if (err instanceof GenerationFormatError) throw new GenerationError(`Claude 的輸出格式不正確：${err.message}`, "format", true, usage);
+      throw err;
+    }
+  }
+
+  /** Phase 24B: meta + all CSS + layout contract + header and 30-second version (effort high, ≤ 12k) */
+  async designSystem(input: GenerationInput, task: DesignSystemTask): Promise<DesignSystemOutput> {
+    const { final, usage, text } = await this.run(input.model, task.maxTokens, DESIGN_SYSTEM_PROMPT, buildDesignSystemContent(input, task), "high");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    try {
+      return { ...parseDesignSystem(text), usage, stopReason: final.stop_reason ?? "end_turn" };
+    } catch (err) {
+      if (err instanceof GenerationFormatError) throw new GenerationError(`版面系統格式不正確：${err.message}`, "format", true, usage);
+      throw err;
+    }
+  }
+
+  /** Phase 24B: one section, same system prompt + cached shared block, effort medium (≤ 10k) */
+  async renderSection(input: GenerationInput, task: SectionTask): Promise<SectionOutput> {
+    const { final, usage, text } = await this.run(input.model, task.maxTokens, DESIGN_SYSTEM_PROMPT, buildSectionContent(task), "medium");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    const truncated = final.stop_reason === "max_tokens";
+    try {
+      return { html: parseSection(text, truncated), usage, stopReason: final.stop_reason ?? "end_turn" };
+    } catch (err) {
+      if (err instanceof GenerationFormatError) throw new GenerationError(`第 ${task.index + 1} 段排版格式不正確：${err.message}`, "format", true, usage);
       throw err;
     }
   }

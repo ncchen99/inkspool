@@ -225,6 +225,11 @@ export function JobPage({ id }: { id: string }) {
               <li key={s.key} className={`stage is-${state}`} aria-current={state === "now" ? "step" : undefined} data-testid={`stage-${s.key}`}>
                 <span className="stage-dot">{state === "done" ? <IconCheck size={14} /> : null}</span>
                 <span className="stage-label">{t(`stages.${s.key}`)}</span>
+                {state === "now" && s.key === "gen" && sectionLine(job.stageDetail, t) ? (
+                  <span className="stage-sub" data-testid="stage-section">
+                    {sectionLine(job.stageDetail, t)}
+                  </span>
+                ) : null}
               </li>
             );
           })}
@@ -267,4 +272,12 @@ export function JobPage({ id }: { id: string }) {
 
 function stageKey(status: string): string {
   return STAGES.find((s) => s.status === status)?.key ?? status;
+}
+
+/** Phase 24B: the pipeline's per-section stage detail, shown in the UI language */
+function sectionLine(detail: string | null | undefined, t: (key: string, vars?: Record<string, string | number>) => string): string | null {
+  // the worker writes "...N\uFF0FM \u6BB5" while writing and "...N\uFF0FM \u7AE0" while laying out (escaped: no CJK in UI code)
+  const m = /(\d+)\uFF0F(\d+) (\u6BB5|\u7AE0)$/.exec(detail ?? "");
+  if (!m) return null;
+  return t(m[3] === "\u6BB5" ? "job.sectionWriting" : "job.sectionDesigning", { n: m[1]!, total: m[2]! });
 }

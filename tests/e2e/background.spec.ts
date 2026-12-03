@@ -79,6 +79,21 @@ test.describe("Phase 23: mobile wake recovery and background jobs", () => {
   });
 });
 
+test.describe("Phase 24B: sectioned progress", () => {
+  test("the generating stage shows which section is being laid out", async ({ page }) => {
+    await page.route(/\/api\/jobs\/[^/]+\/events$/, (route) => route.abort("connectionreset"));
+    await page.route(/\/api\/jobs\/job_[a-z0-9]+$/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, status: "generating", progress: 84, stageDetail: "排版第 3／6 章", recordId: null } });
+    });
+    await startPaidJob(page);
+    await expect(page.getByTestId("stage-section")).toHaveText("排版第 3／6 章");
+    await expect(page.getByTestId("stage-gen")).toHaveClass(/is-now/);
+  });
+});
+
 test.describe("Phase 23: record header on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test("the header title stays on one line (ellipsis) above the article", async ({ page }) => {

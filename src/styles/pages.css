@@ -564,6 +564,14 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* Phase 24B: "第 3／6 章" beside the active generating stage (third grid column) */
+.stage-sub {
+  font-weight: 400;
+  font-size: var(--step--1, 0.875rem);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .stage.is-now .stage-dot {
   border-color: var(--vermilion);
   box-shadow: 0 0 0 4px var(--vermilion-wash);

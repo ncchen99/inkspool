@@ -7,14 +7,23 @@ function splitTokens(text: string): string[] {
   return text.match(/[A-Za-z0-9'’.-]+\s*|\s+|./gu) ?? [];
 }
 
-function fixtureTokens(): TranscriptToken[] {
+/**
+ * Phase 24B: a long test upload (≥ 2× the 4-minute fixture) stretches the fixture's timeline to the
+ * upload's duration, so a long recording exercises the sectioned harness end to end in mock mode.
+ */
+function stretch(durationMs: number): number {
+  return durationMs >= FIXTURE_DURATION_MS * 2 ? durationMs / FIXTURE_DURATION_MS : 1;
+}
+
+function fixtureTokens(k0 = 1): TranscriptToken[] {
   const tokens: TranscriptToken[] = [];
   FIXTURE_TURNS.forEach((turn, i) => {
-    const next = FIXTURE_TURNS[i + 1]?.t ?? FIXTURE_DURATION_MS / 1000;
+    const next = (FIXTURE_TURNS[i + 1]?.t ?? FIXTURE_DURATION_MS / 1000) * k0;
+    const t0 = turn.t * k0;
     const parts = splitTokens(turn.text);
-    const span = (next - turn.t) * 1000 - 400;
+    const span = (next - t0) * 1000 - 400;
     parts.forEach((p, k) => {
-      const start = Math.round(turn.t * 1000 + (span * k) / parts.length);
+      const start = Math.round(t0 * 1000 + (span * k) / parts.length);
       tokens.push({ text: p, startMs: start, endMs: start + Math.round(span / parts.length), speaker: turn.speaker, language: /[A-Za-z]/.test(p) ? "en" : "zh", confidence: 0.97 });
     });
   });
@@ -53,14 +62,15 @@ export class MockSTTProvider implements STTProvider {
   async collect(handle: ProviderHandle): Promise<Transcript> {
     const durationMs = Number(handle.data.durationMs) || FIXTURE_DURATION_MS;
     if (this.role === "primary") {
-      const tokens = fixtureTokens();
+      const tokens = fixtureTokens(stretch(durationMs));
       return { engine: this.engine, model: this.model, tokens, segments: tokensToSegments(tokens), durationMs, usage: { kind: "audio_ms", durationMs }, warnings: [] };
     }
     const segments = FIXTURE_TURNS.map((turn, i) => {
       let text = turn.text;
       for (const [from, to] of FIXTURE_SECONDARY_EDITS) text = text.replace(from, to);
       if (i === 17) text = text.replace("有些人講話比較隨興。", "");
-      return { startMs: Math.round(turn.t * 1000) + 600, endMs: Math.round((FIXTURE_TURNS[i + 1]?.t ?? 240) * 1000), speaker: turn.speaker === "1" ? "A" : "B", text };
+      const k = stretch(durationMs);
+      return { startMs: Math.round(turn.t * k * 1000) + 600, endMs: Math.round((FIXTURE_TURNS[i + 1]?.t ?? 240) * k * 1000), speaker: turn.speaker === "1" ? "A" : "B", text };
     });
     const seconds = durationMs / 1000;
     return {

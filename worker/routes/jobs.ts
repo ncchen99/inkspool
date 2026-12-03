@@ -282,6 +282,7 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
       craftLevel: options.craftLevel,
       writer: cfg.writer,
       architect: cfg.architect,
+      sectioned: cfg.sectioned,
       writerModel: usesProWriter(cfg.architect ? "expand" : "scratch", options.craftLevel) ? cfg.proWriterModel : cfg.writerModel,
     },
     cfg.rates,

@@ -1,3 +1,4 @@
+import type { DesignSystemOutput, DesignSystemTask, SectionOutput, SectionTask } from "./sections";
 import type { ClaudeUsage, Mode } from "../../../shared/pricing";
 import type { JobContext, JobOptions } from "../../../shared/types";
 import type { DiscrepancyReport } from "../crossref/reconcile";
@@ -28,6 +29,8 @@ export interface GenerationInput {
   blueprint?: string | null;
   /** Phase 24A: the QA gate's defect list for the single repair pass (appended to the design prompt) */
   repairNotes?: string | null;
+  /** Phase 24B: section writer instructions (appended to the writer's user turn) */
+  sectionNote?: string | null;
   /** Phase 22: `<reference_pages>` block from URLs in the note line (blueprint + writer) */
   references?: string | null;
   /** Phase 18: verified proper-noun spellings (spellingBlock) from the grounded check, for writer and designer */
@@ -66,6 +69,10 @@ export interface HtmlGenerator {
   blueprint(input: GenerationInput, maxTokens: number): Promise<BlueprintOutput>;
   editorial(input: GenerationInput): Promise<EditorialOutput>;
   transcriptIndex(input: GenerationInput): Promise<IndexOutput>;
+  /** Phase 24B: the shared design system for a sectioned record (effort high) */
+  designSystem?(input: GenerationInput, task: DesignSystemTask): Promise<DesignSystemOutput>;
+  /** Phase 24B: one section's chapters, reading the cached design-system prefix (effort medium) */
+  renderSection?(input: GenerationInput, task: SectionTask): Promise<SectionOutput>;
 }
 
 export class GenerationError extends Error {

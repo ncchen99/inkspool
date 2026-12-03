@@ -6,6 +6,7 @@ import type { GenerationMeta } from "./parse";
 import type { EditorialOutput, GenerationInput, HtmlGenerator, IndexOutput } from "./types";
 import type { BlueprintOutput } from "./types";
 import { GenerationError } from "./types";
+import type { DesignSystemOutput, DesignSystemTask, SectionOutput, SectionTask } from "./sections";
 
 const DECIDED = /定了|就這樣|交給你|沒問題|我同意|這個好|可以，我/;
 const OPEN = /待確認|還沒解決|不確定|要先問|再決定|下次/;
@@ -94,6 +95,10 @@ export function countMockCall(input: { context: { title: string } }, stage: stri
 }
 const failedOnce = new Set<string>();
 
+/** Phase 24B test log: section render start/end order (warm-then-fan-out) per job title */
+export const mockSectionLog: { title: string; index: number; event: "start" | "end"; repair: boolean }[] = [];
+const hookIndex = (notes: string, hook: string): number[] => [...notes.matchAll(new RegExp(`\\[mock:${hook}:(\\d+)\\]`, "g"))].map((m) => Number(m[1]));
+
 export class MockGenerator implements HtmlGenerator {
   readonly name = "mock";
 
@@ -105,7 +110,10 @@ export class MockGenerator implements HtmlGenerator {
     const segs = input.primary.segments;
     const names = input.speakerNames;
     const third = Math.max(1, Math.ceil(segs.length / 3));
-    const chapters = [segs.slice(0, third), segs.slice(third, third * 2), segs.slice(third * 2)].filter((c) => c.length);
+    const minutes = input.primary.durationMs / 60_000;
+    const nCh = minutes > 30 ? Math.max(3, Math.round(minutes / 10)) : 3;
+    const per = Math.max(1, Math.ceil(segs.length / nCh));
+    const chapters = nCh === 3 ? [segs.slice(0, third), segs.slice(third, third * 2), segs.slice(third * 2)].filter((c) => c.length) : Array.from({ length: nCh }, (_, i) => segs.slice(i * per, (i + 1) * per)).filter((c) => c.length);
     const lines = ["## 類型與語氣", "meeting；務實；broadsheet", "## 講者對照表"];
     for (const sp of [...new Set(segs.map((x) => x.speaker))]) lines.push(`- 講者${sp ?? "?"}：全程｜${speakerName(sp, names)}｜錨點：（測試模式）`);
     lines.push("## 標題與一句話摘要", `${mockMeta(input).title}`, "## 三十秒版本", "- 聊了什麼：測試模式", "## 章節計畫");
@@ -118,6 +126,62 @@ export class MockGenerator implements HtmlGenerator {
     const text = lines.join("\n");
     const inputTokens = Math.round(segs.reduce((a2, x) => a2 + x.text.length, 0) * 2.2) + 3_500;
     return { text, usage: [{ model: input.model, usage: { input_tokens: inputTokens, output_tokens: Math.round(text.length / 2) + 800, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }] };
+  }
+
+  async designSystem(input: GenerationInput, task: DesignSystemTask): Promise<DesignSystemOutput> {
+    countMockCall(input, "design-system");
+    const meta = mockMeta(input);
+    const photos: Record<string, number> = {};
+    task.photos.forEach((p, i) => (photos[p.id] = i % task.sections.length));
+    const header = [
+      `<article class="ink-record" data-mood="broadsheet">`,
+      `<h1>${escapeHtml(meta.title)}</h1>`,
+      `<p class="meta">${input.context.eventDate ? `${escapeHtml(input.context.eventDate)}・` : ""}長度 <span class="ts">${formatTimestamp(input.primary.durationMs)}</span></p>`,
+      `<section class="tldr" aria-label="三十秒版本"><div><h3>聊了什麼</h3><ul>${task.sections.map((s) => `<li>${escapeHtml(s.chapters[0]!.title)}</li>`).join("")}</ul></div></section>`,
+    ].join("\n");
+    const style = ":root{--accent:var(--vermilion)}\n/* mood: broadsheet; direction: printed broadsheet */\n.ink-record .pull{font-size:1.2rem}";
+    const out = `<inkspool-meta>${JSON.stringify(meta)}</inkspool-meta>`;
+    return {
+      meta,
+      style,
+      layout: { mood: "broadsheet", components: ["pull"], svg: "viewBox ≤ 420, var(--…) colours", charts: { "1": 1 }, photos, briefs: task.sections.map((s) => `第 ${s.index + 1} 段：照時間順序`) },
+      header,
+      usage: [{ model: input.model, usage: { input_tokens: 9_000 + (input.blueprint?.length ?? 0), output_tokens: 3_000 + out.length, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }],
+      stopReason: "end_turn",
+    };
+  }
+
+  async renderSection(input: GenerationInput, task: SectionTask): Promise<SectionOutput> {
+    const title = input.context.title;
+    const notes = input.context.notes;
+    countMockCall(input, `section-${task.index}${task.repairNotes ? "-repair" : ""}`);
+    mockSectionLog.push({ title, index: task.index, event: "start", repair: !!task.repairNotes });
+    await new Promise((r) => setTimeout(r, 5));
+    const key = `${title}|${notes}|s${task.index}`;
+    if (hookIndex(notes, "section-fail-once").includes(task.index) && !failedOnce.has(key)) {
+      failedOnce.add(key);
+      mockSectionLog.push({ title, index: task.index, event: "end", repair: !!task.repairNotes });
+      throw new GenerationError(`mock section ${task.index} 503`, "api", true);
+    }
+    const chapters = [...task.brief.matchAll(/^- (.+?)｜(\d{1,2}:\d{2}(?::\d{2})?)–(\d{1,2}:\d{2}(?::\d{2})?)$/gm)].map((m) => ({ title: m[1]!, from: m[2]!, to: m[3]! }));
+    const ms = /<manuscript>\n([\s\S]*?)\n<\/manuscript>/.exec(task.brief)?.[1] ?? "";
+    const blocks = new Map<string, string>();
+    for (const part of ms.split(/^(?=##\s)/m)) {
+      const h = /^##\s+(.+)$/m.exec(part);
+      if (h) blocks.set(h[1]!.trim(), part.slice(h[0].length).trim());
+    }
+    const paras = (body: string) => body.split(/\n+/).filter((l) => l.trim()).map((l) => `<p>${escapeHtml(l.replace(/^[-*]\s+/, ""))}</p>`).join("\n");
+    const html: string[] = [];
+    chapters.forEach((c, i) => {
+      html.push(`<p class="ink-kicker"><span class="ts">${c.from}–${c.to}</span></p>`, `<h2 id="s${task.index}-${i}">${escapeHtml(c.title)}</h2>`, paras(blocks.get(c.title) ?? "（這一章依藍圖整理）"));
+      blocks.delete(c.title);
+    });
+    for (const [h, body] of blocks) html.push(`<h2>${escapeHtml(h)}</h2>`, paras(body));
+    const broken = hookIndex(notes, "section-broken").includes(task.index) || (hookIndex(notes, "section-broken-once").includes(task.index) && !task.repairNotes);
+    html.push(broken ? `<figure><svg viewBox="0 0 400 100"><title>圖</title><rect width="40" height="10"/>` : task.index === 1 ? `<figure><svg viewBox="0 0 400 100" role="img" aria-label="示意"><title>示意</title><rect width="40" height="10"/></svg><figcaption>示意</figcaption></figure>` : "");
+    mockSectionLog.push({ title, index: task.index, event: "end", repair: !!task.repairNotes });
+    const text = html.join("\n");
+    return { html: text, usage: [{ model: input.model, usage: { input_tokens: 3_000 + task.brief.length, output_tokens: 1_500 + Math.round(text.length / 2.4), cache_creation_input_tokens: task.index === 0 && !task.repairNotes ? 13_500 : 0, cache_read_input_tokens: task.index === 0 && !task.repairNotes ? 0 : 13_500 } }], stopReason: broken ? "max_tokens" : "end_turn" };
   }
 
   async editorial(input: GenerationInput): Promise<EditorialOutput> {
