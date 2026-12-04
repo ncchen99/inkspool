@@ -86,10 +86,11 @@ export const DEFAULT_RATES: Rates = {
 export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
 /**
  * Phase 25 (Option B): sectioned renders, their repairs and the clean single pass run on Sonnet; the
- * design system and the crafted single pass stay on Opus. Bedrock spells it `anthropic.claude-sonnet-5`
- * (billed at the claude-sonnet-5 list rate); the direct API uses claude-sonnet-5-5.
+ * design system and the crafted single pass stay on Opus. Phase 25B: Sonnet 5.5 everywhere — Bedrock
+ * spells it `global.anthropic.claude-sonnet-5-5` (Bedrock Runtime inference profile), billed at the
+ * claude-sonnet-5-5 list rate; the direct API uses claude-sonnet-5-5.
  */
-export const DEFAULT_SECTION_MODEL = "claude-sonnet-5";
+export const DEFAULT_SECTION_MODEL = "claude-sonnet-5-5";
 
 /** Phase 25: who writes the blueprint. "gemini" (Option B default) or "claude" (instant rollback). */
 export type BlueprintProvider = "gemini" | "claude";

@@ -115,27 +115,27 @@ describe("Phase 25: Claude fallback and provider selection", () => {
     expect(g).toBeInstanceOf(FallbackBlueprinter);
     expect(g.primary).toBeInstanceOf(GeminiBlueprintGenerator);
     expect((g.primary as GeminiBlueprintGenerator).model).toBe("gemini-4-neon");
-    expect((g.fallback as ClaudeBlueprinter).model).toBe("anthropic.claude-sonnet-5");
+    expect((g.fallback as ClaudeBlueprinter).model).toBe("global.anthropic.claude-sonnet-5-5");
     const rollback = architect({ ...bedrock, BLUEPRINT_PROVIDER: "claude" } as Env) as ClaudeBlueprinter;
     expect(rollback).toBeInstanceOf(ClaudeBlueprinter);
     expect(rollback.model).toBe("anthropic.claude-opus-5-5");
     const noKey = architect({ ...bedrock, GEMINI_API_KEY: undefined } as unknown as Env) as ClaudeBlueprinter;
     expect(noKey).toBeInstanceOf(ClaudeBlueprinter);
-    expect(noKey.model).toBe("anthropic.claude-sonnet-5");
+    expect(noKey.model).toBe("global.anthropic.claude-sonnet-5-5");
     const mock = architect({ APP_URL: "http://localhost:5173", INKSPOOL_MOCK_EXTERNAL: "1" } as unknown as Env) as FallbackBlueprinter;
     expect(mock.primary).toBeInstanceOf(MockGeminiBlueprinter);
   });
 
-  it("config: Bedrock us-east-1 → Opus 5.5 + Sonnet 5 ids; direct API → claude-opus-5-5 + claude-sonnet-5-5", () => {
-    expect(DEFAULT_BEDROCK_SECTION_MODEL).toBe("anthropic.claude-sonnet-5");
-    expect(config(bedrock)).toMatchObject({ claudeProvider: "bedrock", claudeModel: "anthropic.claude-opus-5-5", sectionModel: "anthropic.claude-sonnet-5", blueprintProvider: "gemini", blueprintModel: "gemini-4-neon", bedrock: { region: "us-east-1" } });
+  it("config: Bedrock us-east-1 → Opus 5.5 (mantle) + Sonnet 5.5 (global inference profile) ids; direct API → claude-opus-5-5 + claude-sonnet-5-5", () => {
+    expect(DEFAULT_BEDROCK_SECTION_MODEL).toBe("global.anthropic.claude-sonnet-5-5");
+    expect(config(bedrock)).toMatchObject({ claudeProvider: "bedrock", claudeModel: "anthropic.claude-opus-5-5", sectionModel: "global.anthropic.claude-sonnet-5-5", blueprintProvider: "gemini", blueprintModel: "gemini-4-neon", bedrock: { region: "us-east-1" } });
     expect(config({ ...bedrock, BEDROCK_SECTION_MODEL_ID: "us.anthropic.claude-sonnet-5" } as Env).sectionModel).toBe("us.anthropic.claude-sonnet-5");
     expect(config(real)).toMatchObject({ claudeProvider: "anthropic", claudeModel: "claude-opus-5-5", sectionModel: "claude-sonnet-5-5" });
   });
 
   it("wrangler.jsonc ships Option B on Bedrock (non-secret vars only; the token stays a secret)", () => {
     const w = readFileSync("wrangler.jsonc", "utf8");
-    for (const [k, v] of Object.entries({ CLAUDE_PROVIDER: "bedrock", AWS_REGION: "us-east-1", BEDROCK_CLAUDE_MODEL_ID: "anthropic.claude-opus-5-5", BEDROCK_SECTION_MODEL_ID: "anthropic.claude-sonnet-5", BLUEPRINT_PROVIDER: "gemini" })) expect(w).toContain(`"${k}": "${v}"`);
+    for (const [k, v] of Object.entries({ CLAUDE_PROVIDER: "bedrock", AWS_REGION: "us-east-1", BEDROCK_CLAUDE_MODEL_ID: "anthropic.claude-opus-5-5", BEDROCK_SECTION_MODEL_ID: "global.anthropic.claude-sonnet-5-5", BLUEPRINT_PROVIDER: "gemini" })) expect(w).toContain(`"${k}": "${v}"`);
     expect(w).not.toMatch(/AWS_BEARER_TOKEN_BEDROCK"\s*:/);
     const deploy = readFileSync("scripts/deploy.sh", "utf8");
     // a secret named like a var is rejected by wrangler: config names are no longer uploaded as secrets
