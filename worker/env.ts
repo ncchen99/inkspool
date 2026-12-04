@@ -1,6 +1,6 @@
-import { DEFAULT_BEDROCK_CLAUDE_MODEL, type BedrockConfig } from "./lib/generation/bedrock";
+import { DEFAULT_BEDROCK_CLAUDE_MODEL, DEFAULT_BEDROCK_SECTION_MODEL, type BedrockConfig } from "./lib/generation/bedrock";
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, PRO_WRITER_MODELS, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
+import { DEFAULT_RATES, GEMINI_BLUEPRINT, PRO_WRITER_MODELS, type BlueprintProvider, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
 import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys, type NewebpayMethods } from "./lib/billing/newebpay";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
@@ -67,8 +67,16 @@ export interface Env {
   AWS_ACCESS_KEY_ID?: string;
   AWS_SECRET_ACCESS_KEY?: string;
   AWS_SESSION_TOKEN?: string;
-  /** default anthropic.claude-opus-5-5 */
+  /** default anthropic.claude-opus-5-5 (design system, crafted single pass, editor) */
   BEDROCK_CLAUDE_MODEL_ID?: string;
+  /** Phase 25: default anthropic.claude-sonnet-5 (section renders, repairs, clean single pass, blueprint fallback) */
+  BEDROCK_SECTION_MODEL_ID?: string;
+  /** Phase 25: section model on the direct Anthropic API (default claude-sonnet-5-5) */
+  SECTION_MODEL?: string;
+  /** Phase 25: "gemini" (Option B default) or "claude" (instant rollback to the Opus blueprint) */
+  BLUEPRINT_PROVIDER?: string;
+  /** Phase 25: Gemini blueprint model (default gemini-4-neon) */
+  BLUEPRINT_MODEL?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
@@ -100,7 +108,14 @@ export interface Config {
   architect: boolean;
   /** Phase 24B adaptive sectioned harness (HARNESS_SECTIONED=0 → single pass for every job) */
   sectioned: boolean;
+  /** Opus: the design system, the crafted single pass, the transcript index and the editor */
   claudeModel: string;
+  /** Phase 25 Sonnet: section renders and repairs, the clean single pass, the Gemini blueprint's fallback */
+  sectionModel: string;
+  /** Phase 25: "gemini" needs GEMINI_API_KEY (or mock mode); otherwise the blueprint runs on Claude */
+  blueprintProvider: BlueprintProvider;
+  /** the blueprint's model: the Gemini id, or the Claude id (Opus on "claude", Sonnet when Gemini is unavailable) */
+  blueprintModel: string;
   /** which API serves Claude; "bedrock" only when CLAUDE_PROVIDER=bedrock and AWS region + credentials are set */
   claudeProvider: "anthropic" | "bedrock";
   bedrock: BedrockConfig | null;
@@ -188,6 +203,10 @@ export function config(env: Env): Config {
       }
     : null;
   const bedrock = bedrockConfig(env);
+  const claudeModel = bedrock ? env.BEDROCK_CLAUDE_MODEL_ID || DEFAULT_BEDROCK_CLAUDE_MODEL : env.CLAUDE_MODEL || "claude-opus-5-5";
+  const sectionModel = bedrock ? env.BEDROCK_SECTION_MODEL_ID || DEFAULT_BEDROCK_SECTION_MODEL : env.SECTION_MODEL || "claude-sonnet-5-5";
+  const wantsGemini = (env.BLUEPRINT_PROVIDER ?? "gemini").trim().toLowerCase() !== "claude";
+  const blueprintProvider: BlueprintProvider = wantsGemini && (mock || !!env.GEMINI_API_KEY) ? "gemini" : "claude";
   const cfg: Config = {
     mock,
     appUrl,
@@ -199,7 +218,11 @@ export function config(env: Env): Config {
     proWriterModel: env.PRO_WRITER_MODEL || PRO_WRITER_MODELS[0],
     architect: env.HYBRID_ARCHITECT !== "0",
     sectioned: env.HARNESS_SECTIONED !== "0",
-    claudeModel: bedrock ? env.BEDROCK_CLAUDE_MODEL_ID || DEFAULT_BEDROCK_CLAUDE_MODEL : env.CLAUDE_MODEL || "claude-opus-5-5",
+    claudeModel,
+    sectionModel,
+    blueprintProvider,
+    // no Gemini key: Sonnet stands in (Option B); BLUEPRINT_PROVIDER=claude restores the Opus blueprint
+    blueprintModel: blueprintProvider === "gemini" ? env.BLUEPRINT_MODEL || GEMINI_BLUEPRINT.model : wantsGemini ? sectionModel : claudeModel,
     claudeProvider: bedrock ? "bedrock" : "anthropic",
     bedrock,
     geminiModel: env.GEMINI_MODEL || "gemini-3.5-flash-lite",

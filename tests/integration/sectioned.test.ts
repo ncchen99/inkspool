@@ -14,7 +14,7 @@ async function runLong(title: string, notes = "", minutes = 80) {
   await b.fetch(`${new URL(start.body.checkoutUrl).pathname}/pay`, { method: "POST" });
   const done = await waitForJob(b, jobId, ["completed", "failed"], 40_000);
   expect(done.status, done.errorMessage ?? "").toBe("completed");
-  const job = await b.json<{ receipt: { totalMicros: number; capMicros: number; lines: { item: string; detail?: string }[] }; events: { message: string | null }[] }>(`/api/jobs/${jobId}`);
+  const job = await b.json<{ receipt: { totalMicros: number; capMicros: number; lines: { item: string; detail?: string; meta?: { model?: string } }[] }; events: { message: string | null }[] }>(`/api/jobs/${jobId}`);
   const audits = await env.DB.prepare("SELECT action, meta_json FROM audit_logs WHERE target_id = ? AND action LIKE 'harness.%' ORDER BY created_at, rowid").bind(jobId).all<{ action: string; meta_json: string }>();
   const costs = await env.DB.prepare("SELECT item, meta_json FROM cost_events WHERE job_id = ? ORDER BY rowid").bind(jobId).all<{ item: string; meta_json: string }>();
   const rec = await env.DB.prepare("SELECT html_r2_key FROM records WHERE job_id = ?").bind(jobId).first<{ html_r2_key: string }>();
@@ -56,8 +56,9 @@ describe("Phase 24B adaptive sectioned harness (mock providers, real D1/R2/KV)",
     expect(r.html).toContain('data-mood="broadsheet"');
     expect(r.html.match(/<h1\b/g)).toHaveLength(1);
     expect(r.html).toContain("class=\"tldr\"");
-    // receipt: one Claude design line (merged), cost_events keep their items and record the counts
-    expect(r.receipt.lines.filter((l) => l.item === "claude")).toHaveLength(1);
+    // receipt: one Claude design line per model (Phase 25: the Opus design system + the Sonnet section renders),
+    // cost_events keep their items and record the counts
+    expect(r.receipt.lines.filter((l) => l.item === "claude").map((l) => l.meta?.model).sort()).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
     expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
     const design = r.costs.find((c) => c.item === "claude_design")!;
     expect(JSON.parse(design.meta_json)).toMatchObject({ sections: n, repairs: 0 });

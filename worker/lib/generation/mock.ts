@@ -90,9 +90,12 @@ export function mockMeta(input: GenerationInput): GenerationMeta {
  */
 /** Test-only call counts per job title (mock mode), so harness tests can prove a retry skips finished stages. */
 export const mockCalls = new Map<string, number>();
-export function countMockCall(input: { context: { title: string } }, stage: string): void {
+/** Phase 25 test log: the model each mock call ran on, per "title|stage" (tiered routing checks) */
+export const mockModels = new Map<string, string[]>();
+export function countMockCall(input: { context: { title: string }; model?: string }, stage: string): void {
   const k = `${input.context.title}|${stage}`;
   mockCalls.set(k, (mockCalls.get(k) ?? 0) + 1);
+  if (input.model) mockModels.set(k, [...(mockModels.get(k) ?? []), input.model]);
 }
 const failedOnce = new Set<string>();
 

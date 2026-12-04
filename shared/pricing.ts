@@ -84,6 +84,25 @@ export const DEFAULT_RATES: Rates = {
 };
 
 export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
+/**
+ * Phase 25 (Option B): sectioned renders, their repairs and the clean single pass run on Sonnet; the
+ * design system and the crafted single pass stay on Opus. Bedrock spells it `anthropic.claude-sonnet-5`
+ * (billed at the claude-sonnet-5 list rate); the direct API uses claude-sonnet-5-5.
+ */
+export const DEFAULT_SECTION_MODEL = "claude-sonnet-5";
+
+/** Phase 25: who writes the blueprint. "gemini" (Option B default) or "claude" (instant rollback). */
+export type BlueprintProvider = "gemini" | "claude";
+/**
+ * Phase 25: Gemini 4 Neon blueprint. Thinking counts against maxOutputTokens, so the cap is the Claude
+ * budget for the same call (floored, and clamped to Neon's 65,536-token output limit); billed only when used.
+ * Output estimates reuse the Claude per-minute figures until a real Gemini run recalibrates them.
+ */
+export const GEMINI_BLUEPRINT = { model: "gemini-4-neon", maxOutput: 65_536, floor: { single: 32_000, window: 16_000, reduce: 16_000 }, timeoutMs: 480_000 } as const;
+export function geminiBlueprintMaxTokens(kind: "single" | "window" | "reduce", claudeMax: number): number {
+  return Math.min(GEMINI_BLUEPRINT.maxOutput, Math.max(GEMINI_BLUEPRINT.floor[kind], claudeMax));
+}
+export const isGeminiModel = (model: string) => /^gemini-/.test(model);
 
 /** Gemini list prices per model, µ$ per token (USD per 1M). Paid tier: prompts are not used for training. */
 export const GEMINI_RATES: Record<string, { input: number; audio: number; output: number }> = {
@@ -206,6 +225,19 @@ export interface QuoteInput {
   architect?: boolean;
   /** Phase 24B kill switch (HARNESS_SECTIONED): false forces the single-pass path. Default true. */
   sectioned?: boolean;
+  /** Phase 25: model for section renders, repairs and the clean single pass (default DEFAULT_SECTION_MODEL) */
+  sectionModel?: string;
+  /** Phase 25: blueprint writer (default "gemini") */
+  blueprintProvider?: BlueprintProvider;
+  /** Phase 25: the blueprint's model (default gemini-4-neon for "gemini", `model` for "claude") */
+  blueprintModel?: string;
+}
+
+/** Phase 25: which model each Claude design call runs on (quote and pipeline share this) */
+export function designModels(input: { model?: string; sectionModel?: string; craftLevel?: CraftLevel }): { designSystem: string; section: string; single: string } {
+  const opus = input.model ?? DEFAULT_CLAUDE_MODEL;
+  const section = input.sectionModel ?? DEFAULT_SECTION_MODEL;
+  return { designSystem: opus, section, single: (input.craftLevel ?? "crafted") === "clean" ? section : opus };
 }
 
 /** Every receipt line item (a test maps each one through costEventItem into the real D1 schema). */
@@ -573,44 +605,47 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   const task: WriterTask = withArchitect ? "expand" : "scratch";
   const plan = planGeneration({ mode: input.mode, depth: input.depth, chartDensity: input.chartDensity, craftLevel: input.craftLevel, minutes, writer: input.writer, byoai: input.byoai, architect: withArchitect, sectioned: input.sectioned });
   const sectioned = plan.path !== "single";
-  if (usesWriter(input) && withArchitect && plan.path === "sectioned-blueprint") {
-    // 24C: one blueprint call per 30-minute window (+60 s overlap) and one reduce call
-    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
-    const r = claudeRate(model, rates);
-    const wins = blueprintWindows(minutes * 60_000);
+  if (usesWriter(input) && withArchitect) {
+    // 24C: one blueprint call per 30-minute window (+60 s overlap) and one reduce call; else one call
+    const calls: { kind: "single" | "window" | "reduce"; input: number; outEstimate: number; outMax: number }[] = [];
+    if (plan.path === "sectioned-blueprint") {
+      const wins = blueprintWindows(minutes * 60_000);
+      for (const [a, b] of wins) {
+        const t = blueprintWindowTokens({ ...input, referencePages: 0 }, (b - a) / 60_000);
+        calls.push({ kind: "window", input: t.input + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS, outEstimate: t.outEstimate, outMax: t.outMax });
+      }
+      calls.push({ kind: "reduce", input: BLUEPRINT_SYSTEM_TOKENS + blueprintVisibleEstimate(input.depth, minutes), outEstimate: BLUEPRINT_REDUCE_BUDGET.estimate, outMax: BLUEPRINT_REDUCE_BUDGET.max });
+    } else {
+      const b = blueprintTokens(input, minutes);
+      calls.push({ kind: "single", input: b.input, outEstimate: b.outEstimate, outMax: b.outMax });
+    }
+    const gemini = (input.blueprintProvider ?? "gemini") === "gemini";
+    const model = gemini ? (input.blueprintModel ?? GEMINI_BLUEPRINT.model) : (input.blueprintModel ?? input.model ?? DEFAULT_CLAUDE_MODEL);
+    const rate = gemini ? geminiRate(model) : claudeRate(model, rates);
+    // a failed Gemini call falls back to Claude (Sonnet): the cap covers whichever of the two costs more
+    const fallback = claudeRate(input.sectionModel ?? DEFAULT_SECTION_MODEL, rates);
     let inTok = 0;
     let outEst = 0;
     let outMax = 0;
-    for (const [a, b] of wins) {
-      const t = blueprintWindowTokens({ ...input, referencePages: 0 }, (b - a) / 60_000);
-      inTok += t.input;
-      outEst += t.outEstimate;
-      outMax += t.outMax;
+    let est = 0;
+    let cap = 0;
+    for (const c of calls) {
+      const max = gemini ? geminiBlueprintMaxTokens(c.kind, c.outMax) : c.outMax;
+      inTok += c.input;
+      outEst += c.outEstimate;
+      outMax += max;
+      est += c.input * rate.input + c.outEstimate * rate.output;
+      const own = c.input * INPUT_ESTIMATE.capFactor * rate.input + max * rate.output;
+      cap += gemini ? Math.max(own, c.input * INPUT_ESTIMATE.capFactor * fallback.input + c.outMax * fallback.output) : own;
     }
-    inTok += (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS * wins.length;
-    const reduceIn = BLUEPRINT_SYSTEM_TOKENS + blueprintVisibleEstimate(input.depth, minutes);
-    inTok += reduceIn;
-    outEst += BLUEPRINT_REDUCE_BUDGET.estimate;
-    outMax += BLUEPRINT_REDUCE_BUDGET.max;
+    const who = gemini ? writerLabel(model) : "Claude";
     architect = { model, inputTokens: inTok, outputEstimate: outEst, maxTokens: outMax };
     lines.push({
       item: "architect",
-      label: `架構與查核（Claude，分 ${wins.length} 段）`,
+      label: plan.path === "sectioned-blueprint" ? `架構與查核（${who}，分 ${calls.length - 1} 段）` : `架構與查核（${who}）`,
       detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(outEst)} 輸出 tokens`,
-      estimateMicros: Math.round(inTok * r.input + outEst * r.output),
-      capMicros: Math.round(inTok * INPUT_ESTIMATE.capFactor * r.input + outMax * r.output),
-    });
-  } else if (usesWriter(input) && withArchitect) {
-    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
-    const r = claudeRate(model, rates);
-    const b = blueprintTokens(input, minutes);
-    architect = { model, inputTokens: b.input, outputEstimate: b.outEstimate, maxTokens: b.outMax };
-    lines.push({
-      item: "architect",
-      label: "架構與查核（Claude）",
-      detail: `約 ${formatTokens(b.input)} 輸入 + ${formatTokens(b.outEstimate)} 輸出 tokens`,
-      estimateMicros: Math.round(b.input * r.input + b.outEstimate * r.output),
-      capMicros: Math.round(b.input * INPUT_ESTIMATE.capFactor * r.input + b.outMax * r.output),
+      estimateMicros: Math.round(est),
+      capMicros: Math.round(cap),
     });
   }
   if (usesWriter(input)) {
@@ -655,9 +690,12 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   }
   if (!input.byoai && sectioned) {
     // design system (effort high) + N section renders sharing a cached prefix (one write, N−1 reads);
-    // the cap assumes no cache hits and adds the 2-repair allowance; the estimate excludes repairs
-    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    // the cap assumes no cache hits and adds the 2-repair allowance; the estimate excludes repairs.
+    // Phase 25: the design system runs on Opus (r), every section render and repair on Sonnet (sr)
+    const models = designModels(input);
+    const model = models.designSystem;
     const r = claudeRate(model, rates);
+    const sr = claudeRate(models.section, rates);
     const n = plan.sections;
     const images = Math.min(INPUT_ESTIMATE.maxImages, (input.useSlides ? input.slideImages : 0) + input.photoCount);
     // the design system sees the blueprint without per-chapter notes (≈ 4k) + photo labels + the outline
@@ -670,13 +708,13 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     const perSectionOut = Math.min(SECTION_RENDER_MAX_TOKENS, Math.round((plan.designOutputEstimate * SECTION_OUTPUT_FACTOR) / n));
     const prefix = SECTION_PREFIX_TOKENS;
     const est = Math.round(
-      dsIn * r.input + DESIGN_SYSTEM_OUTPUT_ESTIMATE * r.output + prefix * r.cacheWrite + (n - 1) * prefix * r.cacheRead + n * (perSectionIn * r.input + perSectionOut * r.output),
+      dsIn * r.input + DESIGN_SYSTEM_OUTPUT_ESTIMATE * r.output + prefix * sr.cacheWrite + (n - 1) * prefix * sr.cacheRead + n * (perSectionIn * sr.input + perSectionOut * sr.output),
     );
     // cap: every section at its max_tokens, the prefix written once and read after (renders run within
     // the cache TTL), plus the 2-repair allowance (2 × one section's max); Inkspool absorbs anything above
-    const sectionIn = perSectionCapIn * INPUT_ESTIMATE.capFactor * r.input;
+    const sectionIn = perSectionCapIn * INPUT_ESTIMATE.capFactor * sr.input;
     const cap = Math.round(
-      dsIn * INPUT_ESTIMATE.capFactor * r.input + DESIGN_SYSTEM_MAX_TOKENS * r.output + prefix * r.cacheWrite + (n - 1 + SECTION_REPAIR_CAP) * prefix * r.cacheRead + (n + SECTION_REPAIR_CAP) * (sectionIn + SECTION_RENDER_MAX_TOKENS * r.output),
+      dsIn * INPUT_ESTIMATE.capFactor * r.input + DESIGN_SYSTEM_MAX_TOKENS * r.output + prefix * sr.cacheWrite + (n - 1 + SECTION_REPAIR_CAP) * prefix * sr.cacheRead + (n + SECTION_REPAIR_CAP) * (sectionIn + SECTION_RENDER_MAX_TOKENS * sr.output),
     );
     const inTok = dsIn + n * (prefix + perSectionIn);
     const outEst = DESIGN_SYSTEM_OUTPUT_ESTIMATE + n * perSectionOut;
@@ -690,7 +728,8 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       capMicros: cap,
     });
   } else if (!input.byoai) {
-    const model = input.model ?? DEFAULT_CLAUDE_MODEL;
+    // Phase 25: clean single pass on Sonnet, crafted (and the transcript index) on Opus
+    const model = input.mode === "transcript" ? (input.model ?? DEFAULT_CLAUDE_MODEL) : designModels(input).single;
     const craft = input.craftLevel ?? "crafted";
     const r = claudeRate(model, rates);
     const inTok = estimateClaudeInputTokens(input, minutes, writer?.outputEstimate, architect?.outputEstimate);
@@ -777,7 +816,7 @@ export interface ActualUsage {
   writer?: { model: string; inputTokens: number; outputTokens: number };
   /** Phase 18 grounded proper-noun check */
   verify?: { model: string; inputTokens: number; outputTokens: number; searchQueries: number };
-  /** stage-1 editorial blueprint written by Claude (three-stage pipeline) */
+  /** stage-1 editorial blueprint (Gemini 4 Neon under Option B, or Claude; priced by model) */
   architect?: { model: string; usage: ClaudeUsage }[];
   claude?: { model: string; usage: ClaudeUsage }[];
   hosted: boolean;
@@ -841,7 +880,8 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
       label: `架構與查核（${c.model}）`,
       detail: `${formatTokens(inTok)} 輸入 + ${formatTokens(u.output_tokens)} 輸出 tokens`,
       meta: { inputTokens: inTok, outputTokens: u.output_tokens, model: c.model },
-      amountMicros: claudeCostMicros(u, c.model, rates),
+      // Phase 25: a Gemini blueprint rides the same line (input/output tokens only) at its Gemini rate
+      amountMicros: isGeminiModel(c.model) ? Math.round(inTok * geminiRate(c.model).input + u.output_tokens * geminiRate(c.model).output) : claudeCostMicros(u, c.model, rates),
     });
   }
   if (actual.writer) {

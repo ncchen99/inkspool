@@ -10,6 +10,7 @@ import { ClaudeGenerator } from "./generation/claude";
 import { anthropicClientOptions, bedrockClientOptions, type ClaudeClientOptions } from "./generation/bedrock";
 import { MockGenerator } from "./generation/mock";
 import type { HtmlGenerator } from "./generation/types";
+import { ClaudeBlueprinter, FallbackBlueprinter, GeminiBlueprintGenerator, MockGeminiBlueprinter, type BlueprintStage, type Blueprinter } from "./generation/architect";
 
 /**
  * Provider selection. INKSPOOL_MOCK_EXTERNAL=1 → deterministic mocks for every external API.
@@ -48,6 +49,19 @@ export function generator(env: Env): HtmlGenerator {
   const opts = claudeClientOptions(env);
   if (!opts) throw new ConfigError("ANTHROPIC_API_KEY（或 Bedrock 設定）未設定，只能使用素材包模式");
   return new ClaudeGenerator(opts);
+}
+
+/**
+ * Phase 25: the blueprint stage. Option B (BLUEPRINT_PROVIDER=gemini, the default): Gemini 4 Neon, each
+ * call falling back to Claude Sonnet (cfg.sectionModel) on any failure. BLUEPRINT_PROVIDER=claude, or no
+ * GEMINI_API_KEY: Claude only, on cfg.blueprintModel (Opus on rollback, Sonnet when the key is missing).
+ */
+export function architect(env: Env, onFallback?: (stage: BlueprintStage, err: unknown) => void | Promise<void>): Blueprinter {
+  const cfg = config(env);
+  const gen = generator(env);
+  if (cfg.blueprintProvider !== "gemini") return new ClaudeBlueprinter(gen, cfg.blueprintModel);
+  const gemini = cfg.mock ? new MockGeminiBlueprinter(gen, cfg.blueprintModel) : new GeminiBlueprintGenerator(env.GEMINI_API_KEY!, cfg.blueprintModel);
+  return new FallbackBlueprinter(gemini, new ClaudeBlueprinter(gen, cfg.sectionModel), onFallback);
 }
 
 /**

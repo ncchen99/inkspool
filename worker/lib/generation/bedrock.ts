@@ -13,6 +13,8 @@
  */
 
 export const DEFAULT_BEDROCK_CLAUDE_MODEL = "anthropic.claude-opus-5-5";
+/** Phase 25: section renders, repairs, clean single pass, blueprint fallback (verified live on bedrock-mantle us-east-1) */
+export const DEFAULT_BEDROCK_SECTION_MODEL = "anthropic.claude-sonnet-5";
 export const BEDROCK_SERVICE = "bedrock-mantle";
 
 export interface AwsCredentials {

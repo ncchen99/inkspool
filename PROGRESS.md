@@ -114,6 +114,13 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 | Docs & tooling | `README.md`, `DEPLOY_CHECKLIST.md`, `scripts/deploy.sh` (secrets via stdin, generates `SESSION_SECRET`, enforces https `APP_URL`, runs `npm run check` + remote migrations + deploy) |
 | Not deployed | intentionally: no `ANTHROPIC_API_KEY` / Stripe keys yet, so the public app could not take jobs or payments |
 
+## Phase 25 deliverables — Option B cost-optimized tiered pipeline on Amazon Bedrock
+- Every Claude call on Amazon Bedrock (`bedrock-mantle`, us-east-1): `CLAUDE_PROVIDER`, `AWS_REGION`, `BEDROCK_CLAUDE_MODEL_ID=anthropic.claude-opus-5-5`, `BEDROCK_SECTION_MODEL_ID=anthropic.claude-sonnet-5` are plain vars in `wrangler.jsonc` (only `AWS_BEARER_TOKEN_BEDROCK` is a secret; `deploy.sh` no longer uploads config names as secrets). Live-verified 2026-12-04: streaming, adaptive thinking, `effort`, system `cache_control` (write then read of a 9.9k prefix) on both models
+- `BLUEPRINT_PROVIDER=gemini` (default): Gemini 4 Neon writes the single blueprint (thinking medium, 32k–65k cap), the 24C windows (thinking low, ≥ 16k) and the reduce, in the same Markdown contract; 8-minute timeout; any failure (or no `GEMINI_API_KEY`) falls back to Claude Sonnet per call (`harness.blueprint_fallback` audit). `BLUEPRINT_PROVIDER=claude` = instant rollback to the Opus blueprint
+- Tiered design: design system on Opus (effort high); section renders (section 0 warms the Sonnet cache) and section repairs on Sonnet; short single pass: crafted Opus, clean Sonnet (the single-pass repair stays on the model that designed it)
+- Pricing: Gemini blueprint rides the architect line (`cost_events.item = claude_blueprint`, `meta_json { model, stage, provider }`; no migration); quote prices design system at Opus and sections at Sonnet; the blueprint cap covers the Sonnet fallback. 1-hour standard estimate: clean NT$74 → NT$55, crafted NT$118 → NT$92; published ranges clean NT$50–65, crafted NT$85–100
+- Tests: `tests/unit/option-b.test.ts`, `tests/integration/option-b.test.ts`, Option B lines in `tests/integration/cost-items.test.ts`
+
 ## Phase 24D deliverables — real 68-minute sectioned benchmark and calibration
 - Real providers (Claude Opus 5.5, Gemini 4 Neon) on the 68-min Naval transcript, sectioned into 6: 952 s total (blueprint 523 s, writer 106 s, design system 149 s, sections 165 s); prompt cache 5/5 hits (13,068 tokens read per section); QA 0 hard, 0 repairs, 0 fallbacks; model spend US$3.71 vs quote US$2.80 before → US$3.71 after calibration (cap US$7.50)
 - Live Gemini Files API chunked upload: 26.6 MB in 2 chunks, ACTIVE, deleted

@@ -24,12 +24,13 @@ describe("public pricing, refund and privacy pages (NewebPay store review)", () 
     const twd = (m: number) => (m / 1e6) * 32;
     expect(twd(quote({ ...base, mode: "transcript" }).estimateMicros)).toBeLessThanOrEqual(20);
     const clean = twd(quote({ ...base, mode: "editorial", craftLevel: "clean" }).estimateMicros);
-    expect(clean).toBeGreaterThanOrEqual(65);
-    expect(clean).toBeLessThanOrEqual(80);
+    // Phase 25 Option B: Gemini 4 Neon blueprint + Sonnet clean single pass (was NT$65–80)
+    expect(clean).toBeGreaterThanOrEqual(50);
+    expect(clean).toBeLessThanOrEqual(65);
     const crafted = twd(quote({ ...base, mode: "editorial", craftLevel: "crafted" }).estimateMicros);
-    // Phase 24D: re-derived from the real 68-minute sectioned run (model spend US$3.71 measured)
-    expect(crafted).toBeGreaterThanOrEqual(105);
-    expect(crafted).toBeLessThanOrEqual(125);
+    // Phase 25 Option B: Neon blueprint, Opus design system, Sonnet sections (was NT$105–125, Phase 24D)
+    expect(crafted).toBeGreaterThanOrEqual(85);
+    expect(crafted).toBeLessThanOrEqual(100);
   });
 
   it("terms cover failed-job refunds, cap refunds, the CPA Art. 19 exception, the 7-day / 3–5 day window and wallet refunds", () => {

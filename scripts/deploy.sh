@@ -26,6 +26,10 @@ fi
 APP_URL="${APP_URL:-https://inkspool.app}"
 [[ "$APP_URL" =~ ^https://[^/]+$ ]] || fail "APP_URL must be https://host (no trailing slash)"
 [[ -n "${SONIOX_API_KEY:-}" ]] || fail "SONIOX_API_KEY is required"
+# Phase 25: CLAUDE_PROVIDER, AWS_REGION and the Bedrock model ids are plain vars in wrangler.jsonc (not secrets;
+# a secret with the same name as a var is rejected). Only the credentials below are uploaded as secrets.
+CLAUDE_PROVIDER="$(sed -n 's/^ *"CLAUDE_PROVIDER": *"\([a-z]*\)".*/\1/p' wrangler.jsonc)"
+AWS_REGION="$(sed -n 's/^ *"AWS_REGION": *"\([a-z0-9-]*\)".*/\1/p' wrangler.jsonc)"
 [[ -n "${ANTHROPIC_API_KEY:-}" || "${CLAUDE_PROVIDER:-}" == "bedrock" ]] || echo "• no ANTHROPIC_API_KEY (and CLAUDE_PROVIDER≠bedrock): Claude layouts and AI revisions disabled"
 if [[ "${CLAUDE_PROVIDER:-}" == "bedrock" ]]; then
   [[ -n "${AWS_REGION:-}" && ( -n "${AWS_BEARER_TOKEN_BEDROCK:-}" || ( -n "${AWS_ACCESS_KEY_ID:-}" && -n "${AWS_SECRET_ACCESS_KEY:-}" ) ) ]] \
@@ -49,7 +53,7 @@ if ! grep -q '"SESSION_SECRET"' <<<"$existing"; then
   put SESSION_SECRET
   unset SESSION_SECRET
 fi
-for name in SONIOX_API_KEY ANTHROPIC_API_KEY NEWEBPAY_MERCHANT_ID NEWEBPAY_HASH_KEY NEWEBPAY_HASH_IV STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLAUDE_PROVIDER AWS_REGION AWS_BEARER_TOKEN_BEDROCK AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN BEDROCK_CLAUDE_MODEL_ID; do
+for name in SONIOX_API_KEY ANTHROPIC_API_KEY NEWEBPAY_MERCHANT_ID NEWEBPAY_HASH_KEY NEWEBPAY_HASH_IV STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET STRIPE_PUBLISHABLE_KEY GEMINI_API_KEY DEEPGRAM_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT AWS_BEARER_TOKEN_BEDROCK AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
   [[ -n "${!name:-}" ]] && put "$name"
 done
 

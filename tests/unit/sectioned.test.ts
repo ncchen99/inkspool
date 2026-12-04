@@ -138,7 +138,8 @@ describe("Phase 24B prompt caching, parsing and fallback", () => {
 
 describe("Phase 24D calibration against the real 68-minute Naval run (2026-12-04)", () => {
   it("the sectioned quote's model lines land within ±10 % of the measured spend, under the cap", () => {
-    const q = quote({ audioDurationsMs: [67.9 * 60_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: false, slidePages: 0, slideImages: 0, photoCount: 8, secondary: "gemini", host: false, writer: "gemini", craftLevel: "crafted", architect: true, sectioned: true });
+    // the run used Phase 24D routing (Opus blueprint, Opus sections): pin it, the token estimates are what's calibrated
+    const q = quote({ audioDurationsMs: [67.9 * 60_000], mode: "editorial", byoai: false, depth: "standard", chartDensity: "balanced", useSlides: false, slidePages: 0, slideImages: 0, photoCount: 8, secondary: "gemini", host: false, writer: "gemini", craftLevel: "crafted", architect: true, sectioned: true, blueprintProvider: "claude", sectionModel: "claude-opus-5-5" });
     expect(q.plan?.path).toBe("sectioned");
     // measured: blueprint US$1.3802, verify US$0.0092, 6 Gemini 4 Neon sections US$0.7168, design system + 6 renders US$1.6073
     const measured = { architect: 1.3802, verify: 0.0092, writer: 0.7168, claude: 1.6073 };

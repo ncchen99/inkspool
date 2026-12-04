@@ -1,10 +1,11 @@
 import { blueprintTailGap } from "../generation/blueprint";
 import { config, ConfigError, type Env } from "../../env";
-import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET } from "../../../shared/pricing";
+import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET, designModels, isGeminiModel } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
 import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
-import { generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
+import { architect, generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
+import type { BlueprintStage } from "../generation/architect";
 import type { WriterUsage } from "../generation/hybrid";
 import { compactLines, mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
 import { autoTerms } from "../stt/autoTerms";
@@ -555,7 +556,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
           costEventItem(l.item, !!result.writer),
           l.amountMicros,
           l.amountMicros,
-          JSON.stringify({ label: l.label, detail: l.detail, ...(result.harness && (l.item === "claude" || l.item === "writer") ? { sections: result.harness.sections, repairs: result.harness.repairs } : {}) }),
+          JSON.stringify({ label: l.label, detail: l.detail, ...(l.meta?.model ? { model: l.meta.model } : {}), ...(l.item === "architect" ? { stage: "blueprint", provider: l.meta?.model && isGeminiModel(l.meta.model) ? "gemini" : "claude" } : {}), ...(result.harness && (l.item === "claude" || l.item === "writer") ? { sections: result.harness.sections, repairs: result.harness.repairs } : {}) }),
           t,
         ),
       );
@@ -813,6 +814,14 @@ interface SavedWindow {
   failed?: boolean;
 }
 
+/** Phase 25: a Gemini blueprint call failed and Claude (Sonnet) ran it instead: log + audit, not billed */
+function blueprintFallbackNote(g: GenCtx) {
+  return async (stage: BlueprintStage, err: unknown) => {
+    log("warn", "architect.gemini_fallback", { jobId: g.jobId, stage, error: String(err) });
+    await audit(g.env, g.jobId, "harness.blueprint_fallback", { ...providerDiagnostic("design", "gemini", err), stage, to: config(g.env).sectionModel });
+  };
+}
+
 /** step 1a (24C): one blueprint call per window, ≤ 3 in flight, each checkpointed → blueprint/w<i>.json */
 async function stageBlueprintMap(g: GenCtx): Promise<number> {
   const { env } = g;
@@ -824,7 +833,7 @@ async function stageBlueprintMap(g: GenCtx): Promise<number> {
   for (let i = 0; i < n; i++) if (!(await getJson<SavedWindow>(env, work(g.jobId, `blueprint/w${i}.json`)))) pending.push(i);
   if (!pending.length) return n;
   const base = await genInput(g, src, false);
-  const gen = generator(env);
+  const arch = architect(env, blueprintFallbackNote(g));
   const q = quoteInputFor(g, src.job, src.primary);
   const errors: unknown[] = [];
   let done = n - pending.length;
@@ -834,7 +843,7 @@ async function stageBlueprintMap(g: GenCtx): Promise<number> {
     await jobEvent(env.DB, g.jobId, "generating", `整理藍圖第 ${i + 1}／${n} 段`);
     const input: GenerationInput = { ...base, primary: sliceWindow(src.primary, a, b), secondary: src.secondary ? sliceWindow(src.secondary, a, b) : null, report: { ...src.report, items: src.report.items.filter((d) => d.startMs >= a && d.startMs < b) } };
     try {
-      const out = await gen.blueprintWindow!(input, { index: i, total: n, startMs: a, endMs: b }, blueprintWindowTokens(q, (b - a) / 60_000).outMax);
+      const out = await arch.blueprintWindow(input, { index: i, total: n, startMs: a, endMs: b }, blueprintWindowTokens(q, (b - a) / 60_000).outMax);
       await putJson(env, work(g.jobId, `blueprint/w${i}.json`), { text: out.text, usage: out.usage } satisfies SavedWindow);
     } catch (err) {
       const attempts = await bumpAttempts(env, work(g.jobId, `attempts/blueprint-w${i}.json`));
@@ -883,7 +892,7 @@ async function stageBlueprintReduce(g: GenCtx): Promise<boolean> {
   await jobEvent(env.DB, g.jobId, "generating", "合併編輯藍圖：統一講者、寫標題和三十秒版本。");
   try {
     const input = await genInput(g, src, false);
-    const out = await generator(env).blueprintReduce!(input, windows, BLUEPRINT_REDUCE_BUDGET.max);
+    const out = await architect(env, blueprintFallbackNote(g)).blueprintReduce(input, windows, BLUEPRINT_REDUCE_BUDGET.max);
     reduce = out.text;
     usage.push(...out.usage);
   } catch (err) {
@@ -918,7 +927,7 @@ async function stageBlueprint(g: GenCtx): Promise<boolean> {
     await progress(env.DB, g.jobId, 62, "整理編輯藍圖");
     await jobEvent(env.DB, g.jobId, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
     const minutes = src.primary.durationMs / 60_000;
-    const b = await generator(env).blueprint(input, blueprintTokens(quoteInputFor(g, src.job, src.primary), minutes).outMax);
+    const b = await architect(env, blueprintFallbackNote(g)).blueprint(input, blueprintTokens(quoteInputFor(g, src.job, src.primary), minutes).outMax);
     const gap = blueprintTailGap(b.text, src.primary.durationMs);
     if (gap > Math.max(180, src.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: g.jobId, uncoveredSeconds: gap });
     await putJson(env, work(g.jobId, "blueprint.md.json"), { text: b.text, usage: b.usage } satisfies SavedBlueprint);
@@ -996,6 +1005,9 @@ async function stageDesign(g: GenCtx, pass: DesignPass): Promise<boolean> {
     await putJson(env, work(g.jobId, DESIGN_KEY[pass]), { meta: idx.meta, style: "", article, usage: idx.usage, stopReason: "end_turn" } satisfies SavedDesign);
     return true;
   }
+  // Phase 25: crafted keeps Opus, clean runs on Sonnet; the single repair stays on the model that designed it
+  const cfg = config(env);
+  input.model = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, craftLevel: g.options.craftLevel }).single;
   if (pass === "design") {
     await progress(env.DB, g.jobId, 80, "排版設計");
     const out = await gen.editorial(input);
@@ -1287,7 +1299,9 @@ async function stageRenderSections(g: GenCtx, mode: "render" | "repair"): Promis
   }
   if (!targets.length) return 0;
   const src = await genSources(g);
-  const base = await genInput(g, src, false);
+  // Phase 25: every section render and repair on Sonnet; section 0 warms the Sonnet cache for the shared
+  // design-system prefix (the design system itself was written by Opus in stageDesignSystem)
+  const base = { ...(await genInput(g, src, false)), model: config(env).sectionModel };
   const images = await imagesForClaude(env, src.assets, g.options.useSlides);
   const shared = sharedSectionBlock({ style: ds.style ?? "", layout: ds.layout ?? {} }, plan.sections);
   const photos = photoList(g, src.assets);

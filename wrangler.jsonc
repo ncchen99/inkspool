@@ -51,6 +51,14 @@
     "INKSPOOL_MOCK_EXTERNAL": "0",
     "SECONDARY_STT": "gemini",
     "CLAUDE_MODEL": "claude-opus-5-5",
+    // Phase 25 (Option B): every Claude call on Amazon Bedrock (bedrock-mantle); AWS_BEARER_TOKEN_BEDROCK is a secret.
+    // Opus for the design system + crafted single pass, Sonnet for section renders, repairs and clean.
+    "CLAUDE_PROVIDER": "bedrock",
+    "AWS_REGION": "us-east-1",
+    "BEDROCK_CLAUDE_MODEL_ID": "anthropic.claude-opus-5-5",
+    "BEDROCK_SECTION_MODEL_ID": "anthropic.claude-sonnet-5",
+    // Gemini 4 Neon writes the blueprint; "claude" is the instant rollback (Opus blueprint, as before)
+    "BLUEPRINT_PROVIDER": "gemini",
     "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "DEEPGRAM_MODEL": "nova-3",
     "SONIOX_MODEL": "stt-async-v6",

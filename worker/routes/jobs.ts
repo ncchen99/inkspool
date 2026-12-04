@@ -279,6 +279,10 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
       secondary: cfg.secondary,
       host: options.host,
       model: cfg.claudeModel,
+      // Phase 25 (Option B): Sonnet sections/clean, Gemini 4 Neon blueprint (priced exactly as the pipeline routes)
+      sectionModel: cfg.sectionModel,
+      blueprintProvider: cfg.blueprintProvider,
+      blueprintModel: cfg.blueprintModel,
       craftLevel: options.craftLevel,
       writer: cfg.writer,
       architect: cfg.architect,
