@@ -20,6 +20,7 @@ import { addWriterUsage } from "../worker/lib/generation/hybrid";
 import { architect, generator, manuscriptWriter } from "../worker/lib/providers";
 import { config, type Env } from "../worker/env";
 import { parseUncertainEntities, spellingBlock, verifyEntities } from "../worker/lib/generation/verifyEntities";
+import { normalizeChapterClocks } from "../worker/lib/generation/blueprint";
 import { designSystemBlueprint, planSections, sectionBlueprint, sectionWriterNote, sliceReport, sliceTranscript } from "../worker/lib/generation/plan";
 import { sharedSectionBlock, type DesignSystemOutput } from "../worker/lib/generation/sections";
 import { qaSections, repairTargets, sectionTask, type SectionRender } from "../worker/lib/generation/harness";
@@ -172,6 +173,12 @@ const total0 = Date.now();
 
 // 1. blueprint (single call at 68 min: below the 24C window threshold)
 const bp = await step("blueprint", async () => blueprinter.blueprint({ ...input, images }, blueprintTokens(q, minutes).outMax));
+// same repair as the pipeline (Phase 26): `0:02–0:06` read as h:mm when that is the only reading that fits
+const clocks = normalizeChapterClocks(bp.text, endMs);
+if (clocks.rewritten) {
+  log(`blueprint clocks: rewrote ${clocks.rewritten} chapter ranges as H:MM:SS`);
+  bp.text = clocks.text;
+}
 writeFileSync(path.join(out, "blueprint.md"), bp.text);
 input.blueprint = bp.text;
 

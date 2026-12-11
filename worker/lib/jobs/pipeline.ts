@@ -1,4 +1,4 @@
-import { blueprintTailGap } from "../generation/blueprint";
+import { blueprintTailGap, normalizeChapterClocks } from "../generation/blueprint";
 import { config, ConfigError, type Env } from "../../env";
 import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET, designModels, isGeminiModel } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
@@ -902,9 +902,11 @@ async function stageBlueprintReduce(g: GenCtx): Promise<boolean> {
     await audit(env, g.jobId, "harness.blueprint_reduce_fallback", { ...providerDiagnostic("design", "claude", err) });
   }
   const bp = assembleBlueprint(windows, reduce, cleanText(g.context.title, 120));
-  const gap = blueprintTailGap(bp.text, src.primary.durationMs);
-  await audit(env, g.jobId, "harness.blueprint", { windows: windows.length, failedWindows: windows.filter((w) => !w.text).map((w) => w.index), chapters: bp.chapters.length, uncoveredWindows: bp.uncoveredWindows, reduced: !!reduce, tailGapSeconds: gap });
-  await putJson(env, work(g.jobId, "blueprint.md.json"), { text: bp.text, usage } satisfies SavedBlueprint);
+  // Phase 26: repair `0:02–0:06` (h:mm) chapter ranges before anything plans sections from them
+  const clocks = normalizeChapterClocks(bp.text, src.primary.durationMs);
+  const gap = blueprintTailGap(clocks.text, src.primary.durationMs);
+  await audit(env, g.jobId, "harness.blueprint", { windows: windows.length, failedWindows: windows.filter((w) => !w.text).map((w) => w.index), chapters: bp.chapters.length, uncoveredWindows: bp.uncoveredWindows, reduced: !!reduce, tailGapSeconds: gap, clocksRewritten: clocks.rewritten });
+  await putJson(env, work(g.jobId, "blueprint.md.json"), { text: clocks.text, usage } satisfies SavedBlueprint);
   await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
   return true;
 }
@@ -928,9 +930,12 @@ async function stageBlueprint(g: GenCtx): Promise<boolean> {
     await jobEvent(env.DB, g.jobId, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
     const minutes = src.primary.durationMs / 60_000;
     const b = await architect(env, blueprintFallbackNote(g)).blueprint(input, blueprintTokens(quoteInputFor(g, src.job, src.primary), minutes).outMax);
-    const gap = blueprintTailGap(b.text, src.primary.durationMs);
+    // Phase 26: repair `0:02–0:06` (h:mm) chapter ranges before anything plans sections from them
+    const clocks = normalizeChapterClocks(b.text, src.primary.durationMs);
+    if (clocks.rewritten) await audit(env, g.jobId, "harness.blueprint_clocks", { rewritten: clocks.rewritten });
+    const gap = blueprintTailGap(clocks.text, src.primary.durationMs);
     if (gap > Math.max(180, src.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: g.jobId, uncoveredSeconds: gap });
-    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: b.text, usage: b.usage } satisfies SavedBlueprint);
+    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: clocks.text, usage: b.usage } satisfies SavedBlueprint);
     await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
     return true;
   } catch (err) {

@@ -44,7 +44,7 @@ ${GENRE_GUIDE}
 三組條列，組名依類型（會議：聊了什麼／定了什麼／還沒定什麼；訪談：核心主張／關鍵觀念／值得帶走的問題；講座：主旨／主要論點／最有用的例子；讀書會：讀了什麼／大家怎麼看／接下來），每組 2–5 點。
 ## 章節計畫
 依類型決定分章方式（會議、讀書會依主題；訪談、講座照時間順序，每章約 5–12 分鐘）。每章：
-### 章名（說出內容）｜起–迄時間
+### 章名（說出內容）｜起–迄時間（一律寫 時:分:秒，例如 0:12:30–0:19:05，不足一小時也寫 0:）
 - 要點：一行一個事實，句尾附（誰，H:MM:SS）。例子、數字、算式、點子、反駁都要逐條列，不要合併。
 - 引句：「原話」（誰，H:MM:SS）。英文原話照抄，旁邊附中文意思。每章挑最有份量的 1–3 句。
 - 話題繞回：這個話題在別的時間又出現，寫「另見 H:MM:SS」。
@@ -114,6 +114,39 @@ export function blueprintTailGap(blueprint: string, durationMs: number): number 
   const ends = [...blueprint.matchAll(/^###[^\n]*[–-]\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/gm)].map((m) => (m[3] != null ? +m[1]! * 3600 + +m[2]! * 60 + +m[3] : +m[1]! * 60 + +m[2]!));
   if (!ends.length) return 0;
   return Math.max(0, Math.round(durationMs / 1000 - Math.max(...ends)));
+}
+
+const CHAPTER_LINE = /^(###\s+.+?\s*[｜|]\s*)((?:\d{1,2}:)?\d{1,2}:\d{2})(\s*[–—-]\s*)((?:\d{1,2}:)?\d{1,2}:\d{2})(\s*)$/gm;
+
+const hms = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+/**
+ * Phase 26: a model sometimes writes chapter ranges as `0:02–0:06` meaning h:mm. The chapter parser reads
+ * two-part times as m:ss, so every chapter lands in the first minutes, planSections() returns [] and a long
+ * recording silently takes the single-pass design path. When every chapter time is two-part, the m:ss
+ * reading ends far before the recording does, and the h:mm reading fits it, rewrite the `###` ranges as
+ * H:MM:SS. Anything else is left as written. Returns the (possibly) rewritten text and whether it changed.
+ */
+export function normalizeChapterClocks(blueprint: string, durationMs: number): { text: string; rewritten: number } {
+  const lines = [...blueprint.matchAll(CHAPTER_LINE)];
+  const durationS = durationMs / 1000;
+  if (!lines.length || durationS < 10 * 60) return { text: blueprint, rewritten: 0 };
+  if (lines.some((m) => m[2]!.split(":").length !== 2 || m[4]!.split(":").length !== 2)) return { text: blueprint, rewritten: 0 };
+  const two = (t: string) => t.split(":").map(Number) as [number, number];
+  const ends = lines.map((m) => two(m[4]!));
+  const asMss = Math.max(...ends.map(([a, b]) => a * 60 + b));
+  const asHmm = Math.max(...ends.map(([a, b]) => a * 3600 + b * 60));
+  if (asMss >= durationS * 0.3) return { text: blueprint, rewritten: 0 };
+  if (asHmm < durationS * 0.5 || asHmm > durationS * 1.15 + 120) return { text: blueprint, rewritten: 0 };
+  if (lines.some((m) => two(m[2]!)[1] >= 60 || two(m[4]!)[1] >= 60)) return { text: blueprint, rewritten: 0 };
+  let rewritten = 0;
+  const text = blueprint.replace(CHAPTER_LINE, (_all, head: string, a: string, dash: string, b: string, tail: string) => {
+    rewritten++;
+    const [ah, am] = two(a);
+    const [bh, bm] = two(b);
+    return `${head}${hms(ah * 3600 + am * 60)}${dash}${hms(bh * 3600 + bm * 60)}${tail}`;
+  });
+  return { text, rewritten };
 }
 
 /** The blueprint is the source of truth downstream; this is how the writer and designer receive it. */

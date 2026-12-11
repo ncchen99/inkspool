@@ -197,6 +197,25 @@ describe("Phase 26: pricing for the Claude writer", () => {
     expect(keepOpus).toBeLessThan(now);
   });
 
+  it("Phase 26 calibration: Sonnet/Haiku blueprints and the Claude writer are estimated from the real runs, caps unchanged", () => {
+    // 75.2-minute lecture, all-Sonnet real run: blueprint US$0.195, writer US$0.318, design US$0.537
+    const lecture = { audioDurationsMs: [Math.round(75.2 * 60_000)], photoCount: 8 };
+    const lines = quote(q({ ...allClaude, ...lecture })).lines;
+    const est = (item: string) => lines.find((l) => l.item === item)!.estimateMicros / 1e6;
+    expect(est("architect")).toBeGreaterThan(0.195);
+    expect(est("architect")).toBeLessThan(0.195 * 1.8);
+    expect(est("writer")).toBeGreaterThan(0.318);
+    expect(est("writer")).toBeLessThan(0.318 * 1.5);
+    expect(est("claude")).toBeGreaterThan(0.537);
+    expect(est("claude")).toBeLessThan(0.537 * 1.5);
+    // the cap still covers the Opus-era output budget: blueprint max at Sonnet's output rate
+    const arch = lines.find((l) => l.item === "architect")!;
+    expect(arch.capMicros).toBeGreaterThan(arch.estimateMicros * 2.5);
+    // an Opus blueprint keeps the measured Opus budget
+    const opus = quote(q({ ...allClaude, ...lecture, blueprintModel: "anthropic.claude-opus-5-5" }));
+    expect(opus.architect!.outputEstimate).toBeGreaterThan(quote(q({ ...allClaude, ...lecture })).architect!.outputEstimate * 2);
+  });
+
   it("finalize bills a Claude writer at the Claude rate, cache writes and reads at their own rates", () => {
     const r = finalize({ sonioxDurationsMs: [60 * 60_000], writer: { model: SONNET, inputTokens: 100_000, outputTokens: 30_000, cacheCreationTokens: 4_500, cacheReadTokens: 9_000 }, hosted: false }, 10_000_000);
     const w = r.lines.find((l) => l.item === "writer")!;

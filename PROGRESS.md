@@ -119,8 +119,11 @@ Real recording (`10月16日 下午1-25.m4a`, 19.1 min, 48 kHz stereo AAC): speec
 - Switches (plain vars, all empty by default): `WRITER_PROVIDER=claude` (new `ClaudeManuscriptWriter`, same prompts and 70% length check as the Gemini writer, one retry with feedback, effort low with a blueprint / medium from scratch), `CLAUDE_WRITER_MODEL` (default = section model, Sonnet 5.5), `BLUEPRINT_MODEL` (a Claude id now forces the Claude blueprinter; a Gemini id stays Gemini), `DESIGN_MODEL` (design system + crafted single pass; default = `BEDROCK_CLAUDE_MODEL_ID`, Opus)
 - Pricing: the writer line is priced at the Claude rate (cache write/read billed at their own rates in `finalize`) and named after the model (`文字撰寫（Claude Sonnet 5.5，分 5 段）`); `cost_events.item` stays `gemini_writing` (D1 CHECK, no migration), `meta_json.model` carries the real model
 - 1-hour standard estimates from `quote()`: crafted NT$92 → NT$70 (all Sonnet) / NT$54 (Haiku 5.5 blueprint); clean NT$55 → NT$49 / NT$33; 90-minute crafted NT$130 → NT$101. Secondary Gemini STT (≈US$0.19/h) and the grounded name check (≈US$0.06) stay on Gemini
-- Not yet: real 68-minute bench-harness run to compare quality with Phase 24D; published price ranges untouched
-- Tests: `tests/unit/claude-writer.test.ts`
+- Real runs (`docs/PHASE26_REAL_RUN.md`): 75-min lecture all-Sonnet US$1.05 / Haiku blueprint US$0.81 in models; 68-min Naval baseline US$1.92 → US$1.22 → US$0.89
+- Fixes from the real runs: the blueprint prompts (single and window) require `H:MM:SS` chapter ranges; `normalizeChapterClocks()` rewrites an all-`h:mm` blueprint (`0:02–0:06`) to `H:MM:SS` when only that reading fits the recording, in `stageBlueprint`, `stageBlueprintReduce` and the bench (`harness.blueprint_clocks` audit, `clocksRewritten` on `harness.blueprint`)
+- Quote recalibrated to the real runs (estimates only, caps unchanged): Sonnet/Haiku blueprint output × 0.4, Claude sectioned writer 260 tok/min, section renders 0.7× (all routes). 1-hour standard at 32 TWD/USD: crafted NT$87 → NT$52 (all Sonnet) / NT$44 (Haiku blueprint); clean NT$55 → NT$39 / NT$31; 90-minute crafted NT$123 → NT$75
+- Not yet: three-way rerun of the lecture with the Gemini baseline (key was out of credit); published price ranges untouched
+- Tests: `tests/unit/claude-writer.test.ts`, `tests/unit/chapter-clocks.test.ts`
 
 ## Phase 25 deliverables — Option B cost-optimized tiered pipeline on Amazon Bedrock
 - Every Claude call on Amazon Bedrock (`bedrock-mantle`, us-east-1): `CLAUDE_PROVIDER`, `AWS_REGION`, `BEDROCK_CLAUDE_MODEL_ID=anthropic.claude-opus-5-5`, `BEDROCK_SECTION_MODEL_ID=anthropic.claude-sonnet-5` are plain vars in `wrangler.jsonc` (only `AWS_BEARER_TOKEN_BEDROCK` is a secret; `deploy.sh` no longer uploads config names as secrets). Live-verified 2026-12-04: streaming, adaptive thinking, `effort`, system `cache_control` (write then read of a 9.9k prefix) on both models
@@ -336,6 +339,7 @@ Verification after §1–5: 155 Vitest · 11 Playwright E2E · typecheck · lint
 
 ## Session Log
 - `2026-12-11`: Phase 26 draft — optional all-Claude (Sonnet 5.5) writer, blueprint and design system; off by default.
+- `2026-12-11`: Phase 26 fixes from the real runs — H:MM:SS chapter ranges + `normalizeChapterClocks()`, quote recalibrated to measured Claude spend.
 - `2026-12-04`: Phase 24D — real 68-minute sectioned harness benchmark and calibration.
 - `2026-12-03`: Phase 24C — sectioned blueprint map-reduce for 2–3 hour recordings.
 - `2026-12-03`: Phase 24B — adaptive sectioned harness, shared design system, per-section repair.

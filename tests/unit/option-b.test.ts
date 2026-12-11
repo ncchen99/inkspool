@@ -192,7 +192,8 @@ describe("Phase 25: Option B pricing", () => {
     for (const craftLevel of ["clean", "crafted"] as const) {
       const now = quote({ ...base, craftLevel }).estimateMicros;
       const before = quote({ ...base, craftLevel, ...phase24 }).estimateMicros;
-      expect(now / before, craftLevel).toBeLessThan(0.8);
+      // Phase 26 lowered the section-render estimate (same for both routes), which narrows the ratio slightly
+      expect(now / before, craftLevel).toBeLessThan(0.81);
     }
   });
 

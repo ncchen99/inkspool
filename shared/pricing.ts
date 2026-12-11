@@ -456,9 +456,22 @@ export const WRITER_SECTION_SUMMARY_TOKENS = 2_000;
  * observed ≈ 280 visible tok/min × 1.6 ≈ 450/min, against the 600/min the threshold is expressed in.
  */
 // Phase 24D: measured 44.0k output over 6 sections against a nominal 40.7k (1.08×; the RFC's 0.75 was low)
-export const SECTION_OUTPUT_FACTOR = 1.1;
+// Phase 26 (real runs on Sonnet 5.5 sections, baseline and all-Claude alike): six or seven sections cost
+// US$0.39–0.40 at 68–75 min, ≈ 28k output tokens against the 1.1× estimate's 45k. Estimate only; the cap
+// still assumes every section at SECTION_RENDER_MAX_TOKENS.
+export const SECTION_OUTPUT_FACTOR = 0.7;
 /** Phase 24D: sectioned Gemini writer output incl. thinking (measured 32.3k at 68 min on Gemini 4 Neon) */
 export const SECTION_WRITER_OUTPUT_PER_MIN = 480;
+/**
+ * Phase 26 (real runs): Sonnet 5.5 as the sectioned writer used ≈ 155–255 output tokens/min (US$0.318 at
+ * 75 min, US$0.350 at 68 min), well under Gemini's 480 with thinking. Estimate at the top of that range.
+ */
+export const CLAUDE_SECTION_WRITER_OUTPUT_PER_MIN = 260;
+/**
+ * Phase 26 (real runs): a Sonnet or Haiku blueprint at effort medium wrote ≈ 8k (75 min) and ≈ 17k (68 min)
+ * output tokens against the 650/min Opus-era estimate (≈ 50k). Scales the estimate only; the cap keeps outMax.
+ */
+export const CLAUDE_LIGHT_BLUEPRINT_OUTPUT_FACTOR = 0.4;
 
 /**
  * Phase 24C: visible blueprint notes per minute (observed ≈ 350/min standard, Phase 24 RFC §3.1). Above
@@ -659,6 +672,8 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     const gemini = (input.blueprintProvider ?? "gemini") === "gemini";
     const model = gemini ? (input.blueprintModel ?? GEMINI_BLUEPRINT.model) : (input.blueprintModel ?? input.model ?? DEFAULT_CLAUDE_MODEL);
     const rate = gemini ? geminiRate(model) : claudeRate(model, rates);
+    // Phase 26: Sonnet / Haiku blueprints think far less than the Opus runs the budget was measured on
+    const outFactor = !gemini && !/opus/.test(canonicalClaudeModel(model)) ? CLAUDE_LIGHT_BLUEPRINT_OUTPUT_FACTOR : 1;
     // a failed Gemini call falls back to Claude (Sonnet): the cap covers whichever of the two costs more
     const fallback = claudeRate(input.sectionModel ?? DEFAULT_SECTION_MODEL, rates);
     let inTok = 0;
@@ -669,9 +684,10 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
     for (const c of calls) {
       const max = gemini ? geminiBlueprintMaxTokens(c.kind, c.outMax) : c.outMax;
       inTok += c.input;
-      outEst += c.outEstimate;
+      const cOut = Math.round(c.outEstimate * outFactor);
+      outEst += cOut;
       outMax += max;
-      est += c.input * rate.input + c.outEstimate * rate.output;
+      est += c.input * rate.input + cOut * rate.output;
       const own = c.input * INPUT_ESTIMATE.capFactor * rate.input + max * rate.output;
       cap += gemini ? Math.max(own, c.input * INPUT_ESTIMATE.capFactor * fallback.input + c.outMax * fallback.output) : own;
     }
@@ -694,7 +710,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       // each section reads its chapters' visible notes (not the blueprint's thinking): measured 77k input at 68 min
       const inTok = Math.round(n * (WRITER_SYSTEM_TOKENS + WRITER_SECTION_SUMMARY_TOKENS + INPUT_ESTIMATE.primaryPerMinute) + blueprintVisibleEstimate(input.depth, minutes) + minutes * INPUT_ESTIMATE.primaryPerMinute + (input.referencePages ?? 0) * REFERENCE_PAGE_TOKENS);
       const secMax = sectionWriterMaxTokens(w.outMax, n);
-      const outEst = Math.round(minutes * SECTION_WRITER_OUTPUT_PER_MIN);
+      const outEst = Math.round(minutes * (input.writer === "claude" ? CLAUDE_SECTION_WRITER_OUTPUT_PER_MIN : SECTION_WRITER_OUTPUT_PER_MIN));
       writer = { inputTokens: inTok, outputEstimate: outEst, maxTokens: secMax * n };
       lines.push({
         item: "writer",
