@@ -91,3 +91,74 @@ bash -c 'set -a; source ~/.config/inkspool/secrets.env; set +a; WRITER_PROVIDER=
   BLUEPRINT_MODEL=global.anthropic.claude-sonnet-5-5 DESIGN_MODEL=global.anthropic.claude-sonnet-5-5 \
   node /tmp/bench-harness.mjs --transcript <transcript.json> --photos <dir> --out benchmarks/<name>'
 ```
+
+## 4. Rerun on 26c6b03: Ryo Lu lecture, all three setups, same input (2026-12-12)
+
+Input for every setup: the Soniox transcript from §1 plus a Gemini cross-check transcript (gemini-3.5-flash-lite),
+the same 8 stills, title and terms. Gemini was working for every stage this time (the key's billing account
+needed a prepay balance above zero; its eligible GCP credits are applied to usage first). The name check ran
+in all three. Each setup's blueprint was written once; everything after it (name check → writer ‖ design
+system → section renders → QA) ran again because the name check feeds the writer and the designer.
+
+### Cost per lecture (NT$, 32 TWD/USD)
+
+| Stage | baseline | all-sonnet | haiku-blueprint |
+|---|---|---|---|
+| Soniox STT | 4.0 | 4.0 | 4.0 |
+| Gemini cross-check STT | 1.3 | 1.3 | 1.3 |
+| Blueprint | 9.5 (Gemini 4 Neon) | 6.6 (Sonnet 5.5) | 1.0 (Haiku 5.5) |
+| Name check (Gemini + Search) | 0.3 | 0.3 | 0.3 |
+| Prose writer | 13.2 (Gemini 4 Neon) | 9.4 (Sonnet 5.5) | 10.8 (Sonnet 5.5) |
+| Design system | 16.1 (Opus) + **17.0 failed attempt** | Sonnet, in the line below | Sonnet, in the line below |
+| Section renders (Sonnet) | 11.8 | 16.2 (incl. design system) | 19.4 (incl. design system) |
+| Misc | 3.2 | 3.2 | 3.2 |
+| **Total** | **76.4** (59.4 without the retry) | **41.0** | **40.0** |
+| Paid to Google | 24.3 | 1.6 | 1.6 |
+| Quote before the run: estimate / cap | 108 / 192 | 66 / 162 | 56 / 131 |
+
+- Baseline: the first Opus design-system call stopped at `DESIGN_SYSTEM_MAX_TOKENS` (24,000 output) without
+  `<article class="ink-record">`; the retry (what `stageDesignSystem` does with a retryable format error)
+  passed. Neither Sonnet design system came near the cap here or in §1–2 (7 runs).
+- The recalibrated quote is still above the actual cost: about 1.6× for all-sonnet and 1.4× for haiku (whole
+  receipt). The baseline's 108 covered even the retry.
+- Haiku was not cheaper than Sonnet on this lecture: its blueprint planned 15 chapters (Sonnet 13, Gemini 9),
+  so the designer rendered more. Its blueprint also took 246 s (Sonnet 93 s, Gemini 111 s).
+
+### Structure, clocks, QA
+
+| | baseline | all-sonnet | haiku-blueprint |
+|---|---|---|---|
+| Blueprint chapters → sections | 9 → 5 | 13 → 6 | 15 → 6 |
+| `normalizeChapterClocks` rewrite | no | no | no |
+| Body characters / h2 / SVG / photos | 15.5k / 12 / 3 / 8 | 18.6k / 17 / 4 / 8 | 20.6k / 19 / 3 / 8 |
+| QA pass 1 | soft `tags_unbalanced` | soft `tags_unbalanced` | clean |
+| Repairs / fallbacks | 0 / 0 | 0 / 0 | 0 / 0 |
+| Mobile (390 px) horizontal scroll | none | none | none |
+
+All three blueprints wrote H:MM:SS ranges, so the clock rewrite never fired; it stays a guard.
+
+### Quality
+
+- **Speakers.** A clean three-person recording (Ryo Lu, hosts Mia and Fox), and all three setups map the labels
+  correctly with anchors. Only the Gemini blueprint noticed that the teaser line at 0:00:43 is Fox's, though the
+  teaser labels it 講者2.
+- **Names.** The name check fixed Ardio → Rdio, Break Vector → Bret Victor, Cat → Cat Wu / Boris Cherny,
+  陳世俊 → Steve Chen 陳士駿 and Versault → Vercel where a blueprint flagged them. Baseline and all-sonnet print
+  Rdio (all-sonnet keeps "Ardio" once, in the note explaining the fix). Haiku's blueprint did not flag Ardio,
+  so its record still says "Ardio" twice. Haiku's check also turned "Strix" (1:14:30) into Threads, which the
+  record hedges as unclear.
+- **Coverage.** Each record covers all 11 chapters in the episode description (Bill Gates dream, agile, the
+  Asana vision video, Notion blocks, the "contain everything" tool, Ian's two-hour promise, Cursor's growth,
+  Taiwan and the Gold Card, ryOS, designer jobs, computer history). Baseline is the tightest (15.5k); the two
+  Claude writers keep more examples and dialogue (18.6k, 20.6k), and Haiku's extra chapters split some
+  stories thinly.
+
+### Recommendation
+
+all-sonnet: NT$41 against NT$59–76 for today's setup, nearly all on Bedrock credit, equal or better on
+speakers, names and coverage, and no design-system cap failure. Haiku saves nothing on a lecture like this and
+misses names its blueprint does not flag.
+
+Other problem seen in this round (already in production): the Gemini cross-check transcript stops early: it
+covered 0:00–6:28 of 75 minutes here and 0:00–2:04 of the Naval podcast. It still produced 5 high-severity
+discrepancies, but the rest of the recording is never cross-checked.
