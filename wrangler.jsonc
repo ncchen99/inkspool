@@ -60,6 +60,10 @@
     "BEDROCK_SECTION_MODEL_ID": "global.anthropic.claude-sonnet-5-5",
     // Gemini 4 Neon writes the blueprint; "claude" is the instant rollback (Opus blueprint, as before)
     "BLUEPRINT_PROVIDER": "gemini",
+    // Phase 26 all-Claude switch (off here until a real run checks the prose): add
+    //   "WRITER_PROVIDER": "claude", "BLUEPRINT_MODEL": "global.anthropic.claude-sonnet-5-5",
+    //   "DESIGN_MODEL": "global.anthropic.claude-sonnet-5-5"
+    // to bill the blueprint, the prose and the design system to Bedrock credits (see PROGRESS.md Phase 26).
     "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "DEEPGRAM_MODEL": "nova-3",
     "SONIOX_MODEL": "stt-async-v6",

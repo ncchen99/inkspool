@@ -6,7 +6,7 @@ import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
 import { architect, generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
 import type { BlueprintStage } from "../generation/architect";
-import type { WriterUsage } from "../generation/hybrid";
+import { addWriterUsage, type WriterUsage } from "../generation/hybrid";
 import { compactLines, mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
 import { autoTerms } from "../stt/autoTerms";
 import { ProviderError, type AudioSource, type ProviderHandle, type STTProvider, type TranscribeOptions, type Transcript } from "../stt/types";
@@ -978,7 +978,7 @@ async function stageWrite(g: GenCtx): Promise<boolean> {
     return true;
   } catch (err) {
     log("warn", "writer.failed", { jobId: g.jobId, task, error: String(err) });
-    await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", "gemini", err), task } })]);
+    await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", config(env).writer, err), task } })]);
     await putJson(env, work(g.jobId, "manuscript.md.json"), { text: "", task, failed: true } satisfies SavedManuscript);
     await jobEvent(env.DB, g.jobId, "generating", bp?.text ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
     return false;
@@ -1007,7 +1007,7 @@ async function stageDesign(g: GenCtx, pass: DesignPass): Promise<boolean> {
   }
   // Phase 25: crafted keeps Opus, clean runs on Sonnet; the single repair stays on the model that designed it
   const cfg = config(env);
-  input.model = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, craftLevel: g.options.craftLevel }).single;
+  input.model = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, designModel: cfg.designModel, craftLevel: g.options.craftLevel }).single;
   if (pass === "design") {
     await progress(env.DB, g.jobId, 80, "排版設計");
     const out = await gen.editorial(input);
@@ -1221,7 +1221,7 @@ async function stageWriteSections(g: GenCtx): Promise<number> {
           return;
         }
         log("warn", "writer.section_failed", { jobId: g.jobId, section: i, error: String(err) });
-        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", "gemini", err), task: "expand", section: i } })]);
+        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", config(env).writer, err), task: "expand", section: i } })]);
         await putJson(env, secKey(g.jobId, "manuscript", i), { text: "", task: "expand", failed: true } satisfies SavedManuscript);
         await jobEvent(env.DB, g.jobId, "generating", `第 ${i + 1} 段撰稿沒有完成，這一段改由 Claude 依藍圖直接撰寫（不另外收費）。`);
       }
@@ -1236,7 +1236,7 @@ async function stageWriteSections(g: GenCtx): Promise<number> {
   for (const sec of plan.sections) {
     const m = await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", sec.index));
     if (m?.text) parts.push(m.text);
-    if (m?.usage) usage = usage ? { model: usage.model, inputTokens: usage.inputTokens + m.usage.inputTokens, outputTokens: usage.outputTokens + m.usage.outputTokens } : { ...m.usage };
+    if (m?.usage) usage = addWriterUsage(usage, m.usage);
   }
   await putJson(env, joinedKey, parts.length ? ({ text: parts.join("\n\n"), task: "expand", ...(usage ? { usage } : {}) } satisfies SavedManuscript) : ({ text: "", task: "expand", failed: true } satisfies SavedManuscript));
   await progress(env.DB, g.jobId, 78, "文字完成");
@@ -1263,7 +1263,10 @@ async function stageDesignSystem(g: GenCtx): Promise<boolean> {
   await jobEvent(env.DB, g.jobId, "generating", "建立版面系統：整份共用的字體、色彩、元件、刊頭和三十秒版本。");
   try {
     const bpText = (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json")))?.text ?? "";
-    const ds = await generator(env).designSystem!({ ...input, blueprint: designSystemBlueprint(bpText, plan.sections) }, { sections: plan.sections, photos: photoList(g, src.assets), maxTokens: DESIGN_SYSTEM_MAX_TOKENS });
+    // Phase 26: Opus by default; DESIGN_MODEL moves it (designModels is what the quote priced)
+    const cfg = config(env);
+    const dsModel = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, designModel: cfg.designModel, craftLevel: g.options.craftLevel }).designSystem;
+    const ds = await generator(env).designSystem!({ ...input, model: dsModel, blueprint: designSystemBlueprint(bpText, plan.sections) }, { sections: plan.sections, photos: photoList(g, src.assets), maxTokens: DESIGN_SYSTEM_MAX_TOKENS });
     await putJson(env, key, ds satisfies SavedDesignSystem);
     return true;
   } catch (err) {

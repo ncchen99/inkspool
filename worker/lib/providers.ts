@@ -1,5 +1,5 @@
 import { usesProWriter, writerChain, type CraftLevel, type WriterTask } from "../../shared/pricing";
-import { GeminiManuscriptWriter, MockManuscriptWriter, type ManuscriptWriter } from "./generation/hybrid";
+import { ClaudeManuscriptWriter, GeminiManuscriptWriter, MockManuscriptWriter, type ManuscriptWriter } from "./generation/hybrid";
 import { ConfigError, config, type Env } from "../env";
 import { DeepgramProvider } from "./stt/deepgram";
 import { GeminiProvider } from "./stt/gemini";
@@ -65,11 +65,13 @@ export function architect(env: Env, onFallback?: (stage: BlueprintStage, err: un
 }
 
 /**
- * Gemini prose writer, or null for Claude-only. Gemini 4 Neon for the crafted tier and for a whole
- * article from scratch; Gemini 4 Hydrogen expands the blueprint on the clean tier (Phase 17 §1.3).
+ * The prose writer, or null for Claude-only. Gemini: 4 Neon for the crafted tier and for a whole
+ * article from scratch; 4 Hydrogen expands the blueprint on the clean tier (Phase 17 §1.3).
+ * Phase 26 (WRITER_PROVIDER=claude): one Claude model (CLAUDE_WRITER_MODEL, default Sonnet 5.5) for every tier.
  */
 export function manuscriptWriter(env: Env, task: WriterTask = "expand", craft: CraftLevel = "crafted"): ManuscriptWriter | null {
   const cfg = config(env);
+  if (cfg.writer === "claude") return cfg.mock ? new MockManuscriptWriter(task, cfg.claudeWriterModel) : new ClaudeManuscriptWriter(generator(env), cfg.claudeWriterModel);
   if (cfg.writer !== "gemini") return null;
   const chain = writerChain(usesProWriter(task, craft) ? cfg.proWriterModel : cfg.writerModel, task, craft);
   if (cfg.mock) return new MockManuscriptWriter(task, chain[0]);

@@ -18,8 +18,12 @@ export type Depth = "brief" | "standard" | "detailed";
 export type ChartDensity = "lean" | "balanced" | "rich";
 /** 樸素一點 (clean) keeps Claude's output lean; 精緻一點 (crafted) pays for bespoke SVG and illustration. */
 export type CraftLevel = "clean" | "crafted";
-/** Two-stage hybrid: Gemini writes the manuscript, Claude designs the HTML (docs/PHASE9…). */
-export type WriterEngine = "gemini" | "none";
+/**
+ * Two-stage hybrid: a prose writer drafts the manuscript, Claude designs the HTML (docs/PHASE9…).
+ * Phase 26: "claude" runs the same writer prompts on Claude (Sonnet 5.5 by default), so a whole job can
+ * be billed to Anthropic / Bedrock credits; "gemini" stays the default and the rollback.
+ */
+export type WriterEngine = "gemini" | "claude" | "none";
 
 export interface ClaudeRate {
   /** µ$ per token (== USD per million tokens) */
@@ -104,6 +108,8 @@ export function geminiBlueprintMaxTokens(kind: "single" | "window" | "reduce", c
   return Math.min(GEMINI_BLUEPRINT.maxOutput, Math.max(GEMINI_BLUEPRINT.floor[kind], claudeMax));
 }
 export const isGeminiModel = (model: string) => /^gemini-/.test(model);
+/** Phase 26: any Claude id, direct API (`claude-…`) or Bedrock (`anthropic.claude-…`, `global.anthropic.claude-…`) */
+export const isClaudeModel = (model: string) => /^claude-/.test(canonicalClaudeModel(model));
 
 /** Gemini list prices per model, µ$ per token (USD per 1M). Paid tier: prompts are not used for training. */
 export const GEMINI_RATES: Record<string, { input: number; audio: number; output: number }> = {
@@ -173,7 +179,15 @@ export function writerChain(preferred?: string | null, task: WriterTask = "expan
 
 /** Display name for a writer model on quotes and receipts. */
 export function writerLabel(model: string): string {
+  if (isClaudeModel(model)) return claudeLabel(model);
   return model === "gemini-4-neon" ? "Gemini 4 Neon" : model === "gemini-4-hydrogen" ? "Gemini 4 Hydrogen" : "Gemini";
+}
+
+/** Phase 26: "Claude Sonnet 5.5" for claude-sonnet-5-5 / global.anthropic.claude-sonnet-5-5; "Claude" if unknown */
+export function claudeLabel(model: string): string {
+  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?$/.exec(canonicalClaudeModel(model));
+  if (!m) return "Claude";
+  return `Claude ${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
 }
 
 /** Unknown Gemini models are priced at the most expensive known rate, so a quote is never understated. */
@@ -222,6 +236,10 @@ export interface QuoteInput {
   writer?: WriterEngine;
   /** Gemini model the prose line is priced at (default: first of the chain for the writer task) */
   writerModel?: string;
+  /** Phase 26: the Claude writer's model when writer is "claude" (default DEFAULT_SECTION_MODEL) */
+  claudeWriterModel?: string;
+  /** Phase 26: the design system and the crafted single pass (default `model`, i.e. Opus) */
+  designModel?: string;
   /** Claude architect stage (blueprint) on? default true. Off → Gemini Pro writes from scratch. */
   architect?: boolean;
   /** Phase 24B kill switch (HARNESS_SECTIONED): false forces the single-pass path. Default true. */
@@ -234,9 +252,12 @@ export interface QuoteInput {
   blueprintModel?: string;
 }
 
-/** Phase 25: which model each Claude design call runs on (quote and pipeline share this) */
-export function designModels(input: { model?: string; sectionModel?: string; craftLevel?: CraftLevel }): { designSystem: string; section: string; single: string } {
-  const opus = input.model ?? DEFAULT_CLAUDE_MODEL;
+/**
+ * Phase 25: which model each Claude design call runs on (quote and pipeline share this).
+ * Phase 26: DESIGN_MODEL (designModel) moves the design system and the crafted single pass off Opus.
+ */
+export function designModels(input: { model?: string; sectionModel?: string; designModel?: string; craftLevel?: CraftLevel }): { designSystem: string; section: string; single: string } {
+  const opus = input.designModel || input.model || DEFAULT_CLAUDE_MODEL;
   const section = input.sectionModel ?? DEFAULT_SECTION_MODEL;
   return { designSystem: opus, section, single: (input.craftLevel ?? "crafted") === "clean" ? section : opus };
 }
@@ -512,7 +533,22 @@ export function sectionWriterMaxTokens(wholeMax: number, sections: number): numb
  * Quote and pipeline both decide through usesWriter, so the price matches the path.
  */
 export function usesWriter(input: Pick<QuoteInput, "writer" | "mode" | "byoai"> & { audioDurationsMs?: number[] }): boolean {
-  return input.writer === "gemini" && input.mode !== "transcript" && !input.byoai;
+  return (input.writer === "gemini" || input.writer === "claude") && input.mode !== "transcript" && !input.byoai;
+}
+
+/**
+ * Phase 26: the model the prose line is priced at, and its µ$/token. The Claude writer has no chain (one
+ * model, failures fall back to the designer writing the prose, unbilled); the Gemini writer keeps its chain.
+ */
+export function writerPricing(input: Pick<QuoteInput, "writer" | "writerModel" | "claudeWriterModel" | "craftLevel">, task: WriterTask, rates: Rates = DEFAULT_RATES): { model: string; input: number; output: number } {
+  if (input.writer === "claude") {
+    const model = input.claudeWriterModel || DEFAULT_SECTION_MODEL;
+    const r = claudeRate(model, rates);
+    return { model, input: r.input, output: r.output };
+  }
+  const model = writerChain(input.writerModel, task, input.craftLevel ?? "crafted")[0]!;
+  const r = geminiRate(model);
+  return { model, input: r.input, output: r.output };
 }
 
 export function estimateClaudeInputTokens(input: QuoteInput, minutes: number, manuscriptTokens?: number, blueprintTokensOut?: number): number {
@@ -651,8 +687,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
   }
   if (usesWriter(input)) {
     const w = writerTokens(input, minutes, task);
-    const chain = writerChain(input.writerModel, task, input.craftLevel ?? "crafted");
-    const wr = geminiRate(chain[0]);
+    const wr = writerPricing(input, task, rates);
     if (sectioned) {
       // each section: system + global summary + its chapters' notes + its transcript slice (±30 s)
       const n = plan.sections;
@@ -663,7 +698,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       writer = { inputTokens: inTok, outputEstimate: outEst, maxTokens: secMax * n };
       lines.push({
         item: "writer",
-        label: `文字撰寫（${writerLabel(chain[0]!)}，分 ${n} 段）`,
+        label: `文字撰寫（${writerLabel(wr.model)}，分 ${n} 段）`,
         detail: `約 ${formatTokens(inTok)} 輸入 + ${formatTokens(outEst)} 輸出 tokens`,
         estimateMicros: Math.round(inTok * wr.input + outEst * wr.output),
         capMicros: Math.round(inTok * INPUT_ESTIMATE.capFactor * wr.input + secMax * n * wr.output),
@@ -672,7 +707,7 @@ export function quote(input: QuoteInput, rates: Rates = DEFAULT_RATES): Quote {
       writer = { inputTokens: w.input, outputEstimate: w.outEstimate, maxTokens: w.outMax };
       lines.push({
         item: "writer",
-        label: `${task === "scratch" ? "全文撰寫" : "文字撰寫"}（${writerLabel(chain[0]!)}）`,
+        label: `${task === "scratch" ? "全文撰寫" : "文字撰寫"}（${writerLabel(wr.model)}）`,
         detail: `約 ${formatTokens(w.input)} 輸入 + ${formatTokens(w.outEstimate)} 輸出 tokens`,
         estimateMicros: Math.round(w.input * wr.input + w.outEstimate * wr.output),
         capMicros: Math.round(w.input * INPUT_ESTIMATE.capFactor * wr.input + w.outMax * wr.output),
@@ -813,8 +848,11 @@ export interface ActualUsage {
   sonioxDurationsMs: number[];
   gemini?: { audioTokens: number; textTokens: number; outputTokens: number };
   deepgramDurationMs?: number;
-  /** stage-2 prose written by Gemini (three-stage pipeline) */
-  writer?: { model: string; inputTokens: number; outputTokens: number };
+  /**
+   * stage-2 prose (three-stage pipeline): Gemini, or Claude (Phase 26). inputTokens is the whole prompt;
+   * for Claude the cached part of it is also reported so the receipt bills cache rates.
+   */
+  writer?: { model: string; inputTokens: number; outputTokens: number; cacheCreationTokens?: number; cacheReadTokens?: number };
   /** Phase 18 grounded proper-noun check */
   verify?: { model: string; inputTokens: number; outputTokens: number; searchQueries: number };
   /** stage-1 editorial blueprint (Gemini 4 Neon under Option B, or Claude; priced by model) */
@@ -887,12 +925,13 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
   }
   if (actual.writer) {
     const w = actual.writer;
+    const claudeWriter = isClaudeModel(w.model);
     lines.push({
       item: "writer",
-      label: "文字撰寫（Gemini）",
+      label: `文字撰寫（${claudeWriter ? claudeLabel(w.model) : "Gemini"}）`,
       detail: `${formatTokens(w.inputTokens)} 輸入 + ${formatTokens(w.outputTokens)} 輸出 tokens`,
       meta: { inputTokens: w.inputTokens, outputTokens: w.outputTokens, model: w.model },
-      amountMicros: Math.round(w.inputTokens * geminiRate(w.model).input + w.outputTokens * geminiRate(w.model).output),
+      amountMicros: claudeWriter ? claudeCostMicros(writerClaudeUsage(w), w.model, rates) : Math.round(w.inputTokens * geminiRate(w.model).input + w.outputTokens * geminiRate(w.model).output),
     });
   }
   if (actual.verify) {
@@ -922,6 +961,13 @@ export function finalize(actual: ActualUsage, capMicros: number, rates: Rates = 
   const subtotalMicros = lines.reduce((a, l) => a + l.amountMicros, 0);
   const totalMicros = Math.min(subtotalMicros, capMicros);
   return { lines, subtotalMicros, totalMicros, capMicros, absorbedMicros: subtotalMicros - totalMicros };
+}
+
+/** Phase 26: a Claude writer's usage back in Messages API shape (inputTokens includes the cached tokens) */
+export function writerClaudeUsage(w: { inputTokens: number; outputTokens: number; cacheCreationTokens?: number; cacheReadTokens?: number }): ClaudeUsage {
+  const cc = w.cacheCreationTokens ?? 0;
+  const cr = w.cacheReadTokens ?? 0;
+  return { input_tokens: Math.max(0, w.inputTokens - cc - cr), output_tokens: w.outputTokens, cache_creation_input_tokens: cc, cache_read_input_tokens: cr };
 }
 
 /**

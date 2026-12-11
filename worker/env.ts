@@ -1,6 +1,6 @@
 import { DEFAULT_BEDROCK_CLAUDE_MODEL, DEFAULT_BEDROCK_SECTION_MODEL, type BedrockConfig } from "./lib/generation/bedrock";
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, GEMINI_BLUEPRINT, PRO_WRITER_MODELS, type BlueprintProvider, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
+import { DEFAULT_RATES, GEMINI_BLUEPRINT, PRO_WRITER_MODELS, isClaudeModel, isGeminiModel, type BlueprintProvider, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
 import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys, type NewebpayMethods } from "./lib/billing/newebpay";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
@@ -56,6 +56,12 @@ export interface Env {
   NEWEBPAY_ENABLE_ATM?: string;
   /** model for the manuscript stage (default GEMINI_MODEL) */
   WRITER_MODEL?: string;
+  /** Phase 26: "gemini" (default) or "claude" — who writes the prose manuscript */
+  WRITER_PROVIDER?: string;
+  /** Phase 26: the Claude writer's model (default: the section model, Sonnet 5.5; Bedrock ids work too) */
+  CLAUDE_WRITER_MODEL?: string;
+  /** Phase 26: design system + crafted single pass (default: CLAUDE_MODEL / BEDROCK_CLAUDE_MODEL_ID, Opus) */
+  DESIGN_MODEL?: string;
   DEEPGRAM_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   /** Phase 18: "bedrock" routes every Claude call through Amazon Bedrock (bedrock-mantle); default "anthropic" */
@@ -75,7 +81,10 @@ export interface Env {
   SECTION_MODEL?: string;
   /** Phase 25: "gemini" (Option B default) or "claude" (instant rollback to the Opus blueprint) */
   BLUEPRINT_PROVIDER?: string;
-  /** Phase 25: Gemini blueprint model (default gemini-4-neon) */
+  /**
+   * Phase 25: Gemini blueprint model (default gemini-4-neon). Phase 26: a Claude id here (e.g.
+   * global.anthropic.claude-sonnet-5-5) runs the blueprint on that Claude model instead.
+   */
   BLUEPRINT_MODEL?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
@@ -110,6 +119,10 @@ export interface Config {
   sectioned: boolean;
   /** Opus: the design system, the crafted single pass, the transcript index and the editor */
   claudeModel: string;
+  /** Phase 26: the design system and the crafted single pass (DESIGN_MODEL, default claudeModel) */
+  designModel: string;
+  /** Phase 26: the prose writer's Claude model when writer is "claude" */
+  claudeWriterModel: string;
   /** Phase 25 Sonnet: section renders and repairs, the clean single pass, the Gemini blueprint's fallback */
   sectionModel: string;
   /** Phase 25: "gemini" needs GEMINI_API_KEY (or mock mode); otherwise the blueprint runs on Claude */
@@ -205,24 +218,38 @@ export function config(env: Env): Config {
   const bedrock = bedrockConfig(env);
   const claudeModel = bedrock ? env.BEDROCK_CLAUDE_MODEL_ID || DEFAULT_BEDROCK_CLAUDE_MODEL : env.CLAUDE_MODEL || "claude-opus-5-5";
   const sectionModel = bedrock ? env.BEDROCK_SECTION_MODEL_ID || DEFAULT_BEDROCK_SECTION_MODEL : env.SECTION_MODEL || "claude-sonnet-5-5";
-  const wantsGemini = (env.BLUEPRINT_PROVIDER ?? "gemini").trim().toLowerCase() !== "claude";
+  // Phase 26: a Claude id in BLUEPRINT_MODEL means the Claude blueprint, whatever BLUEPRINT_PROVIDER says
+  const bpOverride = (env.BLUEPRINT_MODEL ?? "").trim();
+  const wantsGemini = (env.BLUEPRINT_PROVIDER ?? "gemini").trim().toLowerCase() !== "claude" && !isClaudeModel(bpOverride);
   const blueprintProvider: BlueprintProvider = wantsGemini && (mock || !!env.GEMINI_API_KEY) ? "gemini" : "claude";
+  const writerProvider = (env.WRITER_PROVIDER ?? "gemini").trim().toLowerCase();
+  const writer: WriterEngine = env.HYBRID_WRITER === "0" ? "none" : writerProvider === "claude" ? "claude" : mock || !!env.GEMINI_API_KEY ? "gemini" : "none";
   const cfg: Config = {
     mock,
     appUrl,
     insecureLocal,
     sessionSecret,
     secondary,
-    writer: env.HYBRID_WRITER !== "0" && (mock || !!env.GEMINI_API_KEY) ? "gemini" : "none",
+    writer,
     writerModel: env.WRITER_MODEL || WRITER_MODELS[0],
     proWriterModel: env.PRO_WRITER_MODEL || PRO_WRITER_MODELS[0],
     architect: env.HYBRID_ARCHITECT !== "0",
     sectioned: env.HARNESS_SECTIONED !== "0",
     claudeModel,
+    designModel: env.DESIGN_MODEL?.trim() || claudeModel,
+    claudeWriterModel: env.CLAUDE_WRITER_MODEL?.trim() || sectionModel,
     sectionModel,
     blueprintProvider,
-    // no Gemini key: Sonnet stands in (Option B); BLUEPRINT_PROVIDER=claude restores the Opus blueprint
-    blueprintModel: blueprintProvider === "gemini" ? env.BLUEPRINT_MODEL || GEMINI_BLUEPRINT.model : wantsGemini ? sectionModel : claudeModel,
+    // no Gemini key: Sonnet stands in (Option B); BLUEPRINT_PROVIDER=claude restores the Opus blueprint;
+    // Phase 26: BLUEPRINT_MODEL picks the model on either provider (an id of the other provider is ignored)
+    blueprintModel:
+      blueprintProvider === "gemini"
+        ? (isGeminiModel(bpOverride) ? bpOverride : GEMINI_BLUEPRINT.model)
+        : isClaudeModel(bpOverride)
+          ? bpOverride
+          : wantsGemini
+            ? sectionModel
+            : claudeModel,
     claudeProvider: bedrock ? "bedrock" : "anthropic",
     bedrock,
     geminiModel: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
