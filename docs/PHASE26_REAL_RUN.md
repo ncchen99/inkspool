@@ -1,0 +1,93 @@
+# Phase 26 — real runs of the all-Claude pipeline (2026-12-11)
+
+Branch `claude/claude-only-pipeline` (draft PR #1), run locally with `scripts/bench-harness.ts` and the
+production keys in `~/.config/inkspool/secrets.env`. Claude calls go through Bedrock (`CLAUDE_PROVIDER=bedrock`,
+us-east-1). Crafted tier, standard depth. Outputs stay in the gitignored `benchmarks/2026-12-11-*`.
+
+The bench script now routes through the Worker's own `config(env)` / `architect()` / `manuscriptWriter()`
+(wrangler.jsonc vars, then the environment on top), runs the writer and the design system in parallel as
+`pipeline.ts` does, and quotes with the same fields as `computeQuote`. So "baseline" is today's production
+routing (Gemini 4 Neon blueprint + writer, Opus design system, Sonnet sections), not the older Phase 24D setup.
+
+Setups compared:
+
+| Name | Env |
+|---|---|
+| baseline | production defaults |
+| all-sonnet | `WRITER_PROVIDER=claude BLUEPRINT_MODEL=global.anthropic.claude-sonnet-5-5 DESIGN_MODEL=global.anthropic.claude-sonnet-5-5` |
+| haiku-blueprint | as all-sonnet, `BLUEPRINT_MODEL=global.anthropic.claude-haiku-5-5` |
+
+## 1. Lecture: 塞掐 Side Chat E435 — Ryo Lu (75.2 min, Mandarin)
+
+`https://www.youtube.com/watch?v=L-bVNuS1x2k`, 3 speakers, 705 turns, 8 stills from the video.
+
+STT: Soniox only. The Gemini cross-check failed with **402 "prepayment credits are depleted"**, and so did the
+grounded name check (verify-entities returned nothing). The baseline could not run on this lecture: its
+blueprint and writer are Gemini. Section 2 is the same-input comparison with the baseline.
+
+| Setup | Blueprint | Writer | Claude design | **Models** | + Soniox + misc | Wall | Sections | QA |
+|---|---|---|---|---|---|---|---|---|
+| all-sonnet, attempt 1 | US$0.184 | — | — | US$0.184 | — | 79 s | **0** (see §3.1) | stopped |
+| all-sonnet, attempt 2 | US$0.195 | US$0.318 | US$0.537 | **US$1.05** | US$1.28 (NT$41) | 244 s | 7 | clean |
+| haiku-blueprint | US$0.014 | US$0.285 | US$0.509 | **US$0.81** | US$1.03 (NT$33) | 247 s | 6 | 1 soft (`tags_unbalanced`) |
+
+Quote shown before the job: all-sonnet est US$2.14 / cap US$4.42; haiku est US$1.59 / cap US$3.49. Actual model
+spend was about half the estimate.
+
+Output: all-sonnet 19.3k characters of body, 18 chapters, 4 SVG, 8 photos; haiku 17.4k, 16 chapters, 3 SVG, 8
+photos. Spot checks against the transcript (hosts Mia and Fox, 哈爾濱 → 蒙特婁, the jazz-band metaphor, Cursor
+20 → 1,200 people, Grok applying for the Gold Card, "two hours" promise) all hold. Both records write the
+music app as "Ardio" (the STT spelling); it is **Rdio**. That is exactly what the Gemini name check is for.
+
+## 2. Same input, all three setups: Naval Podcast (67.9 min, English)
+
+Saved Phase 11 transcript (Soniox + Gemini secondary) and the 7 stills placed in Phase 24D.
+
+| Setup | Blueprint | Verify | Writer | Claude design | **Models** | Paid to Google | Wall | Chapters | QA |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline | US$0.456 (Gemini) | US$0.008 | US$0.569 (Gemini) | US$0.884 (Opus 0.490 + Sonnet 0.394) | **US$1.92** | US$1.03 (54%) | 452 s | 13 | 1 soft |
+| all-sonnet | US$0.277 | US$0.009 | US$0.350 | US$0.584 | **US$1.22** | US$0.01 | 342 s | 22 | clean |
+| haiku-blueprint | US$0.022 | US$0.009 | US$0.329 | US$0.528 | **US$0.89** | US$0.01 | 328 s | 14 | clean |
+
+With Soniox (US$0.113) and misc (US$0.10): NT$68 → NT$46 → NT$35 at 32 TWD/USD. The secondary Gemini STT
+(~US$0.19/h) is not in these numbers (transcript reused) and is the same for every setup.
+
+Quality (read side by side, screenshots at 1280 and 390 px, no horizontal scroll in any):
+
+- **Speaker attribution.** The Gemini blueprint commits to label swaps it cannot anchor ("Naval" for 講者2
+  across 0:01–0:38) and spells Gary for Garry. Sonnet leaves unanchored turns as 「一位來賓」 and names people
+  only where someone is addressed by name. Haiku does the same but floats a guest "Nathan" from one line
+  (marked unconfirmed in the blueprint, not used in the body).
+- **Coverage.** Sonnet's writer kept more examples and numbers (19.9k chars vs 17.7k baseline) and puts a
+  timestamp on each 30-second point. Its blueprint splits into 22 chapters, some with overlapping ranges
+  (0:04:01–0:10:00 contains 0:06:41–0:08:20).
+- **Design.** Sonnet's design system is as tidy as Opus's in this sample: same mood, masthead, 30-second grid,
+  charts render. Baseline TOC has stray `0:00:37` stamps on 延伸思考 / 沒把握的地方; Sonnet's 11 pull quotes are
+  more than the brief needs.
+
+## 3. Findings for the PR
+
+1. **Sonnet blueprint can break the chapter timestamps (blocker for switching).** On the lecture, attempt 1
+   wrote `0:02–0:06` meaning h:mm. The parser (`qa.ts` chapter regex) reads that as m:ss, so all 14 chapters
+   fall inside the first two minutes and `planSections` returns []. The bench stops; production would quietly
+   take the single-pass design path for a 75-minute recording (`pipeline.ts` plan step). Attempt 2 was fine.
+   Fix before enabling: require `H:MM:SS` in the blueprint prompt and reject/repair a blueprint whose last
+   chapter ends far before the recording does.
+2. **The Gemini key is out of prepaid credit** (402 on gemini-4-neon and gemini-3.5-flash-lite, 2026-12-11).
+   The same key is in the production secrets, so inkspool.app is currently running on fallbacks: no secondary
+   STT, no name check, Gemini blueprint → Sonnet, Gemini writer → designer writes the prose. The all-Claude
+   setup still depends on Gemini for exactly those two checks.
+3. **Cost.** Real model spend is 36–58% below the baseline and nearly all of it is Bedrock credit. The quote
+   overestimates the Claude setups by about 2×; the PR's NT$70 / NT$54 table comes from `quote()`, the real runs
+   were NT$41–46 / NT$33–35.
+4. **Haiku blueprint** costs US$0.01–0.02 and produced a usable plan twice. Worth keeping as the cheap option,
+   but it needs the same timestamp guard as Sonnet.
+
+## Reproduce
+
+```bash
+npx esbuild scripts/bench-harness.ts --bundle --platform=node --format=esm --outfile=/tmp/bench-harness.mjs
+bash -c 'set -a; source ~/.config/inkspool/secrets.env; set +a; WRITER_PROVIDER=claude \
+  BLUEPRINT_MODEL=global.anthropic.claude-sonnet-5-5 DESIGN_MODEL=global.anthropic.claude-sonnet-5-5 \
+  node /tmp/bench-harness.mjs --transcript <transcript.json> --photos <dir> --out benchmarks/<name>'
+```
