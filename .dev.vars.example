@@ -62,3 +62,18 @@ R2_S3_ENDPOINT=
 
 # ── Display ───────────────────────────────────────────────────────────
 USD_TWD_RATE=32.0
+
+# ── Abuse guards (audit C1 / H1 / M2 / M5). Unset = production defaults; mock mode defaults to off.
+# "0" turns a limit off. Budgets in US$.
+# FREE_DAILY_BUDGET_USD=50        # site-wide daily ceiling for free generations + AI edits (reserved at the cap)
+# FREE_DAILY_JOBS=200             # site-wide free generations per UTC day
+# FREE_JOBS_PER_IP_DAILY=3        # free generations per network per 24 h
+# FREE_ACTIVE_PER_IP=1            # one running free job per network (always one per guest/user)
+# AI_EDITS_PER_IP_DAILY=60
+# AI_EDITS_PER_IP_MINUTE=12
+# AI_REVISION_MAX_USD=3           # worst-case cost ceiling of one AI revision
+# GUESTS_PER_IP_HOURLY=120
+# TIPS_PER_IP_HOURLY=20
+# Cloudflare Turnstile: set BOTH to require a human check on free starts (ignored in mock mode).
+# TURNSTILE_SITE_KEY=
+# TURNSTILE_SECRET_KEY=

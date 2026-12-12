@@ -607,7 +607,16 @@
     "preview_too_long": "Recordings over 30 minutes are paid upfront",
     "preview_byoai": "Asset packs are paid upfront",
     "already_paid": "Already unlocked",
-    "bad_amount": "Invalid amount, please try again"
+    "bad_amount": "Invalid amount, please try again",
+    "free_daily_limit": "This network has used today's free records. Please try again tomorrow",
+    "free_job_active": "A free record is already being made. Start the next one when it finishes",
+    "free_budget_exhausted": "Today's free capacity is full. Please try again tomorrow",
+    "turnstile_failed": "Please complete the human check, then start again",
+    "ai_daily_limit": "Today's AI edits are used up. Manual editing still works",
+    "ai_budget_exhausted": "Today's AI edit capacity is full. Manual editing still works",
+    "document_too_large": "This document is too long for a whole-document AI edit. Select a block instead",
+    "revision_too_large": "This edit is too large. Select a block and try again",
+    "audio_header_mismatch": "The recording's length info doesn't match its size. Please re-export it and upload again"
   },
   "mascot": {
     "idle": "Moku is waiting for your recording",

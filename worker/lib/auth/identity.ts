@@ -3,7 +3,8 @@ import type { AppEnv } from "../../app";
 import { config, type Env } from "../../env";
 import type { OwnerType } from "../../../shared/types";
 import { all, auditStmt, first, now } from "../db";
-import { unauthorized } from "../http";
+import { tooMany, unauthorized } from "../http";
+import { d1Limit } from "../security/ratelimit";
 import { hashIp, hmacB64, randomId, randomToken, sha256Hex, signValue, timingSafeEqual, verifySignedValue } from "../security/crypto";
 import { clearCookie, readCookie, writeCookie } from "./cookies";
 import { mergeOwedStatements } from "../editor/billing";
@@ -42,6 +43,13 @@ export function ownerOf(id: Identity): Owner | null {
 export const identityMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   const cfg = config(c.env);
   const identity: Identity = { user: null, guestId: null, sessionId: null, ipHash: await hashIp(cfg.sessionSecret, c.req.header("cf-connecting-ip")) };
+  // public share pages and signed media URLs never look at who is asking (only the IP, for limits):
+  // skip the session lookup there (audit P10)
+  const path = c.req.path;
+  if (path.startsWith("/s/") || path.startsWith("/api/media/")) {
+    c.set("identity", identity);
+    return next();
+  }
   const token = readCookie(c, "session");
   if (token && /^[A-Za-z0-9_-]{30,80}$/.test(token)) {
     const sid = await sha256Hex(token);
@@ -73,6 +81,9 @@ export const identityMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => 
 export async function ensureGuest(c: Context<AppEnv>): Promise<Identity> {
   const identity = c.get("identity");
   if (identity.user || identity.guestId) return identity;
+  // one network may mint only so many guests an hour (audit M2): stops scripted identity churn
+  const perIp = config(c.env).abuse.guestsPerIpHourly;
+  if (identity.ipHash && perIp > 0 && !(await d1Limit(c.env.DB, `guest-ip:${identity.ipHash}`, perIp, 3600_000))) throw tooMany("操作太頻繁，請稍後再試");
   const id = randomId("g");
   await c.env.DB.prepare("INSERT INTO guests (id, created_at, last_seen_at) VALUES (?, ?, ?)").bind(id, now(), now()).run();
   writeCookie(c, "guest", await signValue(config(c.env).sessionSecret, "guest", id), GUEST_TTL_S);
@@ -126,7 +137,12 @@ const OWNED_TABLES = ["jobs", "records", "folders", "short_links", "payments"] a
  * claimed by one user only.
  */
 export async function claimGuest(env: Env, guestId: string, userId: string, ipHash: string | null): Promise<number> {
-  const guest = await first<{ claimed_by_user_id: string | null }>(env.DB, "SELECT claimed_by_user_id FROM guests WHERE id = ?", guestId);
+  let guest = await first<{ claimed_by_user_id: string | null }>(env.DB, "SELECT claimed_by_user_id FROM guests WHERE id = ?", guestId);
+  if (!guest) {
+    // the sweep removes long-idle empty guests; the signed cookie still proves this one is the caller's
+    await env.DB.prepare("INSERT OR IGNORE INTO guests (id, created_at, last_seen_at) VALUES (?, ?, ?)").bind(guestId, now(), now()).run();
+    guest = await first<{ claimed_by_user_id: string | null }>(env.DB, "SELECT claimed_by_user_id FROM guests WHERE id = ?", guestId);
+  }
   if (!guest || (guest.claimed_by_user_id && guest.claimed_by_user_id !== userId)) return 0;
   const t = now();
   const stmts = OWNED_TABLES.map((table) => env.DB.prepare(`UPDATE ${table} SET owner_type = 'user', owner_id = ? WHERE owner_type = 'guest' AND owner_id = ?`).bind(userId, guestId));

@@ -6,6 +6,7 @@ import { identityMiddleware, type Identity } from "./lib/auth/identity";
 import { csrfMiddleware } from "./lib/security/csrf";
 import { rateLimit, shareLimit } from "./lib/security/ratelimit";
 import { paywallMiddleware } from "./lib/records/paywall";
+import type { RecordRow } from "./lib/records/store";
 import { appCsp, SECURITY_HEADERS } from "./lib/security/csp";
 import { log } from "./lib/security/redact";
 import { auth } from "./routes/auth";
@@ -16,7 +17,7 @@ import { newebpay } from "./routes/newebpay";
 import { publicRoutes } from "./routes/public";
 import { editor } from "./routes/editor";
 
-export type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
+export type AppEnv = { Bindings: Env; Variables: { identity: Identity; recordRow?: RecordRow } };
 
 export function createApp() {
   const app = new Hono<AppEnv>();

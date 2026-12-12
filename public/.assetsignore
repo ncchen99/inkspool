@@ -1,0 +1,2 @@
+# F1 / L4: hidden source maps stay in the local build only and are never uploaded as public assets
+*.map

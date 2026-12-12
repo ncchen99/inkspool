@@ -259,3 +259,64 @@ describe("NewebPay MPG 2.0", () => {
     expect(jobDtoRes.body.tips).toEqual({ total: 30, currency: "twd" });
   });
 });
+
+describe("H2: NotifyURL and ReturnURL racing, and replayed signed forms", () => {
+  async function unpaidPreview(ip: string) {
+    const b = new Browser(ip);
+    await b.me();
+    const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "競態" } } });
+    await uploadFile(b, job.id, "audio", "a.wav", wavBytes(2));
+    await b.json(`/api/jobs/${job.id}/start`, { json: { payment: "preview" } });
+    const recordId = (await waitForJob(b, job.id)).recordId!;
+    const u = await b.json<{ checkoutUrl: string }>(`/api/records/${recordId}/unlock`, { json: { payment: "checkout" } });
+    const { paymentId } = await throughGateway(b, u.body.checkoutUrl);
+    const amt = (await env.DB.prepare("SELECT amount_cents FROM payments WHERE id = ?").bind(paymentId).first<{ amount_cents: number }>())!.amount_cents;
+    const owner = (await env.DB.prepare("SELECT owner_id FROM jobs WHERE id = ?").bind(job.id).first<{ owner_id: string }>())!.owner_id;
+    const total = (await env.DB.prepare("SELECT final_cost_micros FROM jobs WHERE id = ?").bind(job.id).first<{ final_cost_micros: number }>())!.final_cost_micros;
+    const signed = await signNotify({ Status: "SUCCESS", Result: { MerchantID: K.merchantId, Amt: amt, TradeNo: "TRACE1", MerchantOrderNo: paymentId, PaymentType: "CREDIT" } }, K);
+    return { b, jobId: job.id, recordId, paymentId, amt, owner, total, signed };
+  }
+  const credit = async (owner: string) => (await env.DB.prepare("SELECT credit_micros FROM owner_balances WHERE owner_type = 'guest' AND owner_id = ?").bind(owner).first<{ credit_micros: number }>())?.credit_micros ?? 0;
+
+  it("Notify + Return (+ replays) at the same moment unlock once and credit only the rounding, never the whole payment", async () => {
+    const p = await unpaidPreview("203.0.113.101");
+    const results = await Promise.all([
+      p.b.fetch("/api/webhooks/newebpay", form(p.signed)),
+      p.b.fetch("/api/billing/newebpay/return", form(p.signed)),
+      p.b.fetch("/api/billing/newebpay/return", form(p.signed)),
+      p.b.fetch("/api/webhooks/newebpay", form(p.signed)),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 200, 303, 303]);
+    const rec = await env.DB.prepare("SELECT payment_status, unlocked_by_payment_id FROM records WHERE id = ?").bind(p.recordId).first<{ payment_status: string; unlocked_by_payment_id: string }>();
+    expect(rec).toEqual({ payment_status: "paid", unlocked_by_payment_id: p.paymentId });
+    const expected = twdToMicros(p.amt, 32) - p.total;
+    expect(await credit(p.owner)).toBe(expected);
+    const dup = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'record.unlock_duplicate' AND target_id = ?").bind(p.paymentId).first<{ n: number }>();
+    expect(dup!.n).toBe(0);
+    // replaying the payer's own signed Return form later changes nothing
+    for (let i = 0; i < 3; i++) expect((await p.b.fetch("/api/billing/newebpay/return", form(p.signed))).status).toBe(303);
+    expect(await credit(p.owner)).toBe(expected);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM guest_credit_ledger WHERE payment_id = ?").bind(p.paymentId).first<{ n: number }>())!.n).toBe(expected > 0 ? 1 : 0);
+  });
+
+  it("a crashed fulfilment is finished by the next notify; an in-flight claim is left alone until its lease runs out", async () => {
+    const p = await unpaidPreview("203.0.113.102");
+    // paid, claimed a moment ago, not yet unlocked: another request must not fulfil it
+    await env.DB.prepare("UPDATE payments SET status = 'paid', fulfilled_at = ? WHERE id = ?").bind(Date.now(), p.paymentId).run();
+    await p.b.fetch("/api/webhooks/newebpay", form(p.signed));
+    expect((await env.DB.prepare("SELECT payment_status FROM records WHERE id = ?").bind(p.recordId).first<{ payment_status: string }>())!.payment_status).toBe("unpaid");
+    // the claim is three minutes old: that attempt crashed, take over and unlock exactly once
+    await env.DB.prepare("UPDATE payments SET fulfilled_at = ? WHERE id = ?").bind(Date.now() - 3 * 60_000, p.paymentId).run();
+    await Promise.all([p.b.fetch("/api/webhooks/newebpay", form(p.signed)), p.b.fetch("/api/billing/newebpay/return", form(p.signed))]);
+    expect((await env.DB.prepare("SELECT payment_status FROM records WHERE id = ?").bind(p.recordId).first<{ payment_status: string }>())!.payment_status).toBe("paid");
+    expect(await credit(p.owner)).toBe(twdToMicros(p.amt, 32) - p.total);
+  });
+
+  it("readForm keeps only the known string fields (no prototype pollution, no non-string crashes)", async () => {
+    const b = new Browser();
+    await b.me();
+    const r = await b.fetch("/api/webhooks/newebpay", { method: "POST", body: JSON.stringify({ __proto__: { polluted: 1 }, TradeInfo: 12, TradeSha: ["x"], constructor: { prototype: { x: 1 } } }), headers: { "content-type": "application/json" } });
+    expect(r.status).toBe(400);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});

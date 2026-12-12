@@ -219,7 +219,10 @@ export function Studio() {
     setStarting(true);
     try {
       await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
-      await api<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "free" } });
+      // human check only when the server asks for one (Turnstile keys configured); loaded on demand
+      const siteKey = me?.features.turnstileSiteKey;
+      const turnstileToken = siteKey ? await import("../lib/turnstile").then((m) => m.turnstileToken(siteKey, locale)).catch(() => undefined) : undefined;
+      await api<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "free", ...(turnstileToken ? { turnstileToken } : {}) } });
       void refresh();
       navigate(`/jobs/${job.id}`);
     } catch (e) {

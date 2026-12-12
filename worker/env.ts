@@ -96,6 +96,25 @@ export interface Env {
   R2_SECRET_ACCESS_KEY?: string;
   R2_S3_ENDPOINT?: string;
 
+  /**
+   * Abuse guards (audit C1 / H1 / M2 / M5). Unset → safe production defaults (relaxed in mock mode);
+   * "0" turns a limit off. Budgets are in US dollars, counts are whole numbers.
+   */
+  FREE_DAILY_BUDGET_USD?: string;
+  FREE_DAILY_JOBS?: string;
+  FREE_JOBS_PER_IP_DAILY?: string;
+  /** "1" (production default): one running free job per network; "0" off */
+  FREE_ACTIVE_PER_IP?: string;
+  AI_EDITS_PER_IP_DAILY?: string;
+  AI_EDITS_PER_IP_MINUTE?: string;
+  /** hard ceiling for one AI revision's worst-case cost (US$) */
+  AI_REVISION_MAX_USD?: string;
+  GUESTS_PER_IP_HOURLY?: string;
+  TIPS_PER_IP_HOURLY?: string;
+  /** Cloudflare Turnstile: both must be set to require a token on free starts (skipped in mock mode) */
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+
   /** test-only: D1 migrations injected by the vitest pool */
   TEST_MIGRATIONS?: unknown;
 }
@@ -143,6 +162,57 @@ export interface Config {
   paymentProvider: PaymentProvider;
   newebpay: { keys: NewebpayKeys; env: NewebpayEnv; gatewayUrl: string; methods: NewebpayMethods } | null;
   googleEnabled: boolean;
+  abuse: AbuseLimits;
+}
+
+/** Abuse guards; 0 means "no limit". */
+export interface AbuseLimits {
+  /** site-wide daily ceiling for reserved free work (generation caps + AI revision caps), µ$ */
+  dailyBudgetMicros: number;
+  /** site-wide free generations per UTC day */
+  dailyFreeJobs: number;
+  /** free generations per network per 24 h window */
+  freeJobsPerIpDaily: number;
+  /** at most one running free job per network */
+  freeActivePerIp: boolean;
+  aiEditsPerIpDaily: number;
+  aiEditsPerIpMinute: number;
+  /** worst-case cost ceiling for one AI revision, µ$ */
+  aiRevisionCapMicros: number;
+  guestsPerIpHourly: number;
+  tipsPerIpHourly: number;
+  turnstile: { siteKey: string; secretKey: string } | null;
+}
+
+function limitVar(raw: string | undefined, fallback: number): number {
+  if (raw == null || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * Production defaults are strict; mock mode (local dev, E2E, integration tests) defaults to off for
+ * the per-network and site-wide limits so shared localhost runs are not throttled. Any explicit
+ * value wins in both modes.
+ */
+export function abuseLimits(env: Env, mock: boolean): AbuseLimits {
+  const usd = (raw: string | undefined, prod: number) => Math.round(limitVar(raw, mock ? 0 : prod) * 1_000_000);
+  const count = (raw: string | undefined, prod: number) => Math.floor(limitVar(raw, mock ? 0 : prod));
+  const site = env.TURNSTILE_SITE_KEY?.trim() ?? "";
+  const secret = env.TURNSTILE_SECRET_KEY?.trim() ?? "";
+  return {
+    dailyBudgetMicros: usd(env.FREE_DAILY_BUDGET_USD, 50),
+    dailyFreeJobs: count(env.FREE_DAILY_JOBS, 200),
+    freeJobsPerIpDaily: count(env.FREE_JOBS_PER_IP_DAILY, 3),
+    freeActivePerIp: (env.FREE_ACTIVE_PER_IP ?? (mock ? "0" : "1")).trim() !== "0",
+    aiEditsPerIpDaily: count(env.AI_EDITS_PER_IP_DAILY, 60),
+    aiEditsPerIpMinute: count(env.AI_EDITS_PER_IP_MINUTE, 12),
+    // the per-turn ceiling applies in every mode (the mock reviser's tiny documents never reach it)
+    aiRevisionCapMicros: Math.round(limitVar(env.AI_REVISION_MAX_USD, 3) * 1_000_000),
+    guestsPerIpHourly: count(env.GUESTS_PER_IP_HOURLY, 120),
+    tipsPerIpHourly: count(env.TIPS_PER_IP_HOURLY, 20),
+    turnstile: !mock && site && secret ? { siteKey: site, secretKey: secret } : null,
+  };
 }
 
 /**
@@ -198,6 +268,8 @@ export function config(env: Env): Config {
   // minutes for every window and stamped them with the window's time), so the default is 4 Hydrogen.
   const sttModel = env.GEMINI_MODEL || "gemini-4-hydrogen";
   const sttRate = geminiRate(sttModel);
+  // L8: mock mode signs fake notifies with the configured keys, so it must never hold live keys
+  if (mock && env.NEWEBPAY_MERCHANT_ID && (env.NEWEBPAY_ENV === "production" || !insecureLocal)) throw new ConfigError("INKSPOOL_MOCK_EXTERNAL=1 is refused together with NewebPay production / public merchant keys");
   const paymentProvider: PaymentProvider = (env.PAYMENT_PROVIDER ?? "newebpay").toLowerCase() === "stripe" ? "stripe" : "newebpay";
   const nwpEnv: NewebpayEnv = env.NEWEBPAY_ENV === "production" ? "production" : "sandbox";
   const nwpKeys: NewebpayKeys | null = env.NEWEBPAY_MERCHANT_ID && env.NEWEBPAY_HASH_KEY && env.NEWEBPAY_HASH_IV ? { merchantId: env.NEWEBPAY_MERCHANT_ID, hashKey: env.NEWEBPAY_HASH_KEY, hashIv: env.NEWEBPAY_HASH_IV } : mock ? MOCK_NEWEBPAY_KEYS : null;
@@ -267,6 +339,7 @@ export function config(env: Env): Config {
     paymentProvider,
     newebpay,
     googleEnabled: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+    abuse: abuseLimits(env, mock),
   };
   cache.set(env, cfg);
   return cfg;

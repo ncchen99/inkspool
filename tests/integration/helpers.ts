@@ -1,5 +1,9 @@
-import { SELF, env } from "cloudflare:test";
+import { SELF, createExecutionContext, env } from "cloudflare:test";
 import { base64url } from "../../worker/lib/security/crypto";
+import { createApp } from "../../worker/app";
+import type { Env } from "../../worker/env";
+
+let app: ReturnType<typeof createApp> | null = null;
 
 export const ORIGIN = "http://localhost:5173";
 
@@ -7,8 +11,15 @@ export const ORIGIN = "http://localhost:5173";
 export class Browser {
   cookies = new Map<string, string>();
   csrf = "";
-  /** optional client IP (sent as cf-connecting-ip, like Cloudflare does) */
-  constructor(public ip?: string) {}
+  private appEnv: Env | null = null;
+  /**
+   * optional client IP (sent as cf-connecting-ip, like Cloudflare does); optional extra vars run the
+   * request through the app with those vars layered over the test bindings (e.g. tighter limits)
+   */
+  constructor(
+    public ip?: string,
+    public vars?: Record<string, string>,
+  ) {}
 
   cookieHeader() {
     return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
@@ -39,7 +50,11 @@ export class Browser {
       headers.set("content-type", "application/json");
       body = JSON.stringify(init.json);
     }
-    const res = await SELF.fetch(`${ORIGIN}${path}`, { ...init, method, headers, body, redirect: "manual" });
+    let res: Response;
+    if (this.vars) {
+      this.appEnv ??= { ...(env as unknown as Env), ...this.vars } as Env;
+      res = await (app ??= createApp()).fetch(new Request(`${ORIGIN}${path}`, { ...init, method, headers, body, redirect: "manual" }), this.appEnv, createExecutionContext());
+    } else res = await SELF.fetch(`${ORIGIN}${path}`, { ...init, method, headers, body, redirect: "manual" });
     this.absorb(res);
     return res;
   }

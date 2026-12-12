@@ -196,21 +196,21 @@ records.delete("/api/records/:id", async (c) => {
 });
 
 records.get("/api/records/:id/download.html", async (c) => {
-  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
+  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c), c.get("recordRow"));
   const obj = row.html_r2_key ? await c.env.STORAGE.get(row.html_r2_key) : null;
   if (!obj) throw notFound("這份記錄沒有 HTML 檔");
   return new Response(obj.body, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Disposition": contentDisposition(`${fileBase(row.title)}.html`), "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });
 });
 
 records.get("/api/records/:id/pack.zip", async (c) => {
-  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
+  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c), c.get("recordRow"));
   const obj = row.pack_r2_key ? await c.env.STORAGE.get(row.pack_r2_key) : null;
   if (!obj) throw notFound("這份記錄沒有素材包");
   return new Response(obj.body, { headers: { "Content-Type": "application/zip", "Content-Disposition": contentDisposition(`${fileBase(row.title)}-素材包.zip`), "Cache-Control": "private, no-store" } });
 });
 
 records.get("/api/records/:id/prompt", async (c) => {
-  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
+  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c), c.get("recordRow"));
   if (!row.pack_r2_key) throw notFound("這份記錄沒有素材包");
   // PROMPT.md is stored beside the pack (a few KB). Packs built before Phase 8 fall back to a
   // streaming scan that stops at PROMPT.md, so the ZIP is never buffered whole.
@@ -222,14 +222,14 @@ records.get("/api/records/:id/prompt", async (c) => {
 });
 
 records.get("/api/records/:id/report", async (c) => {
-  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
+  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c), c.get("recordRow"));
   const obj = row.report_r2_key ? await c.env.STORAGE.get(row.report_r2_key) : null;
   if (!obj) throw notFound("這份記錄沒有比對報告");
   return new Response(obj.body, { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" } });
 });
 
 records.get("/api/records/:id/transcript.md", async (c) => {
-  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
+  const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c), c.get("recordRow"));
   const doc = await loadTranscriptDoc(c.env, row);
   if (!doc) throw notFound("這份記錄沒有逐字稿");
   const md = transcriptMarkdown(doc.primary, new Map(Object.entries(doc.speakers ?? {})), "逐字稿");
@@ -252,7 +252,7 @@ const HostBody = z.object({
 
 records.post("/api/records/:id/host", async (c) => {
   const owner = requireOwner(c);
-  const row = await ownedRecord(c.env, c.req.param("id"), owner);
+  const row = await ownedRecord(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const body = await readJson(c, HostBody, 1_100_000);
   let og: Uint8Array | null = null;
   if (body.ogJpeg) {
@@ -294,15 +294,13 @@ async function ownedFolder(env: Env, id: string, owner: Owner) {
 
 records.get("/api/folders", async (c) => {
   const owner = requireOwner(c);
-  const rows = await all<{ id: string; name: string; color: FolderDTO["color"]; position: number; n: number }>(
-    c.env.DB,
-    `SELECT f.id, f.name, f.color, f.position, (SELECT COUNT(*) FROM records r WHERE r.folder_id = f.id AND r.deleted_at IS NULL) AS n
-       FROM folders f WHERE f.owner_type = ? AND f.owner_id = ? ORDER BY f.position, f.created_at`,
-    owner.type,
-    owner.id,
-  );
-  const unfiled = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM records WHERE owner_type = ? AND owner_id = ? AND folder_id IS NULL AND deleted_at IS NULL", owner.type, owner.id);
-  return c.json({ folders: rows.map((r): FolderDTO => ({ id: r.id, name: r.name, color: r.color, position: r.position, recordCount: r.n })), unfiledCount: unfiled?.n ?? 0 });
+  // one GROUP BY gives every folder's count and the unfiled count (audit P12)
+  const [rows, counts] = await Promise.all([
+    all<{ id: string; name: string; color: FolderDTO["color"]; position: number }>(c.env.DB, "SELECT id, name, color, position FROM folders WHERE owner_type = ? AND owner_id = ? ORDER BY position, created_at", owner.type, owner.id),
+    all<{ folder_id: string | null; n: number }>(c.env.DB, "SELECT folder_id, COUNT(*) AS n FROM records WHERE owner_type = ? AND owner_id = ? AND deleted_at IS NULL GROUP BY folder_id", owner.type, owner.id),
+  ]);
+  const countOf = new Map(counts.map((r) => [r.folder_id, r.n]));
+  return c.json({ folders: rows.map((r): FolderDTO => ({ id: r.id, name: r.name, color: r.color, position: r.position, recordCount: countOf.get(r.id) ?? 0 })), unfiledCount: countOf.get(null) ?? 0 });
 });
 
 const FolderBody = z.object({ name: z.string().min(1).max(100), color: z.enum(FOLDER_COLORS).default("ink") });

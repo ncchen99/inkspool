@@ -11,17 +11,18 @@ import { HttpError, badRequest, conflict, forbidden, notFound, readJson, tooLarg
 import { ensureGuest, requireOwner, type Owner } from "../lib/auth/identity";
 import { validateKind, type DetectedType } from "../lib/assets/magic";
 import { MAX_IMAGES, extractUrls } from "../lib/assets/urlFetch";
-import { audioDurationMs, durationUpperBoundFromSize } from "../lib/assets/audioDuration";
+import { audioDurationDetail, durationUpperBoundFromSize } from "../lib/assets/audioDuration";
 import { MAX_PDF_BYTES } from "../lib/assets/pdf";
 import { imageSize, MAX_IMAGE_EDGE } from "../lib/assets/images";
 import { readRange } from "../lib/storage/r2stream";
 import { s3AbortMultipart, s3CompleteMultipart, s3Config, s3CreateMultipart, s3PresignPart } from "../lib/storage/presign";
 import { base64urlDecode, hmacB64, randomId, timingSafeEqual } from "../lib/security/crypto";
 import { cleanMultiline, cleanText } from "../lib/security/escape";
-import { checkLimit } from "../lib/security/ratelimit";
+import { checkLimit, d1Count, d1Limit } from "../lib/security/ratelimit";
+import { releaseDailyBudget, reserveDailyBudget, verifyTurnstile } from "../lib/security/guards";
 import { canGenerate, canTranscribe } from "../lib/providers";
 import { checkoutCentsForQuote, holdFromWallet, paymentsAvailable, startCheckout, tipsTotalFor } from "../lib/billing/charges";
-import { transition, TERMINAL } from "../lib/jobs/state";
+import { STAGE_PROGRESS, transition, TERMINAL } from "../lib/jobs/state";
 import { dispatchJob } from "../lib/jobs/runner";
 
 export const jobs = new Hono<AppEnv>();
@@ -46,6 +47,7 @@ export interface JobRow {
   payment_method: "wallet" | "checkout" | "free" | null;
   payment_status: string;
   record_id: string | null;
+  preview?: number;
   audio_deleted_at: number | null;
   created_at: number;
   completed_at: number | null;
@@ -112,12 +114,21 @@ function uploadDto(u: UploadRow): UploadDTO {
   return { id: u.id, kind: u.kind, filename: u.filename, sizeBytes: u.size_bytes, contentType: u.detected_type ?? u.content_type, status: u.status, durationMs: u.duration_ms };
 }
 
-export async function jobDto(env: Env, job: JobRow): Promise<JobDTO> {
-  const [uploads, events, tips] = await Promise.all([
-    all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status != 'aborted' ORDER BY kind, position, created_at", job.id),
-    all<{ stage: string; message: string; created_at: number }>(env.DB, "SELECT stage, message, created_at FROM job_events WHERE job_id = ? ORDER BY created_at, rowid", job.id),
-    job.status === "completed" ? tipsTotalFor(env, { recordId: job.record_id, jobId: job.id }) : Promise.resolve(undefined),
-  ]);
+type EventRow = { job_id?: string; stage: string; message: string; created_at: number };
+type Tips = { total: number; currency: "twd" | "usd" };
+
+export async function jobDto(env: Env, job: JobRow, pre?: { uploads: UploadRow[]; events: EventRow[]; tips: Tips | undefined }): Promise<JobDTO> {
+  const [uploads, events, tips] = pre
+    ? [pre.uploads, pre.events, pre.tips]
+    : await Promise.all([
+        all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status != 'aborted' ORDER BY kind, position, created_at", job.id),
+        all<EventRow>(env.DB, "SELECT stage, message, created_at FROM job_events WHERE job_id = ? ORDER BY created_at, rowid", job.id),
+        job.status === "completed" ? tipsTotalFor(env, { recordId: job.record_id, jobId: job.id }) : Promise.resolve(undefined),
+      ]);
+  return buildJobDto(env, job, uploads, events, tips);
+}
+
+function buildJobDto(env: Env, job: JobRow, uploads: UploadRow[], events: EventRow[], tips: Tips | undefined): JobDTO {
   return {
     id: job.id,
     mode: job.mode,
@@ -162,6 +173,8 @@ jobs.post("/api/jobs", async (c) => {
   if ((recent?.n ?? 0) >= 20) throw new HttpError(429, "too_many_drafts", "草稿太多了，先完成或取消一些再新增");
   const id = randomId("job");
   const t = now();
+  const optionsJson = JSON.stringify(body.options);
+  const contextJson = JSON.stringify(cleanContext(body.context));
   await c.env.DB.batch([
     c.env.DB.prepare("INSERT INTO jobs (id, owner_type, owner_id, mode, byoai, options_json, context_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)").bind(
       id,
@@ -169,14 +182,39 @@ jobs.post("/api/jobs", async (c) => {
       owner.id,
       body.mode,
       body.byoai ? 1 : 0,
-      JSON.stringify(body.options),
-      JSON.stringify(cleanContext(body.context)),
+      optionsJson,
+      contextJson,
       t,
       t,
     ),
     auditStmt(c.env.DB, { actorType: owner.type, actorId: owner.id, action: "job.created", targetType: "job", targetId: id, ipHash: c.get("identity").ipHash }),
   ]);
-  return c.json(await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", id))!), 201);
+  // the row we just wrote, with the table's defaults: no read-back (audit P13); a new draft has no uploads or events
+  const row: JobRow = {
+    id,
+    owner_type: owner.type,
+    owner_id: owner.id,
+    mode: body.mode,
+    byoai: body.byoai ? 1 : 0,
+    options_json: optionsJson,
+    context_json: contextJson,
+    status: "draft",
+    progress: 0,
+    stage_detail: null,
+    error_code: null,
+    error_message: null,
+    audio_duration_ms: 0,
+    quote_micros: 0,
+    quote_json: null,
+    receipt_json: null,
+    payment_method: null,
+    payment_status: "unpaid",
+    record_id: null,
+    audio_deleted_at: null,
+    created_at: t,
+    completed_at: null,
+  };
+  return c.json(await jobDto(c.env, row, { uploads: [], events: [], tips: undefined }), 201);
 });
 
 const PatchJob = z.object({ mode: z.enum(["editorial", "minutes", "transcript"]).optional(), byoai: z.boolean().optional(), options: OptionsSchema.partial().optional(), context: ContextSchema.partial().optional() });
@@ -187,10 +225,11 @@ jobs.patch("/api/jobs/:id", async (c) => {
   const body = await readJson(c, PatchJob);
   const options = { ...DEFAULT_JOB_OPTIONS, ...parseJson<Partial<JobOptions>>(job.options_json, {}), ...(body.options ?? {}) };
   const context = cleanContext({ ...EMPTY_CONTEXT, ...parseJson<JobContext>(job.context_json, EMPTY_CONTEXT), ...(body.context ?? {}) } as z.infer<typeof ContextSchema>);
-  await c.env.DB.prepare("UPDATE jobs SET mode = ?, byoai = ?, options_json = ?, context_json = ?, updated_at = ? WHERE id = ? AND status = 'draft'")
+  // RETURNING: the updated row in the same round trip (audit P13)
+  const updated = await c.env.DB.prepare("UPDATE jobs SET mode = ?, byoai = ?, options_json = ?, context_json = ?, updated_at = ? WHERE id = ? AND status = 'draft' RETURNING *")
     .bind(body.mode ?? job.mode, body.byoai === undefined ? job.byoai : body.byoai ? 1 : 0, JSON.stringify(options), JSON.stringify(context), now(), job.id)
-    .run();
-  return c.json(await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!));
+    .first<JobRow>();
+  return c.json(await jobDto(c.env, updated ?? (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!));
 });
 
 jobs.get("/api/jobs/:id", async (c) => {
@@ -199,10 +238,51 @@ jobs.get("/api/jobs/:id", async (c) => {
   return c.json(await jobDto(c.env, job));
 });
 
+/**
+ * Many DTOs in four queries (audit P1): the jobs, then every job's uploads, events and paid tips with
+ * one IN() query each, grouped in memory. Same output as calling jobDto per job.
+ */
+export async function jobDtos(env: Env, rows: JobRow[]): Promise<JobDTO[]> {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const marks = ids.map(() => "?").join(",");
+  const done = rows.filter((r) => r.status === "completed");
+  const currency: "twd" | "usd" = config(env).paymentProvider === "newebpay" ? "twd" : "usd";
+  const doneIds = done.map((r) => r.id);
+  const doneRecs = done.map((r) => r.record_id).filter((x): x is string => !!x);
+  const [uploads, events, tipRows] = await Promise.all([
+    all<UploadRow>(env.DB, `SELECT * FROM uploads WHERE job_id IN (${marks}) AND status != 'aborted' ORDER BY kind, position, created_at`, ...ids),
+    all<EventRow & { job_id: string }>(env.DB, `SELECT job_id, stage, message, created_at FROM job_events WHERE job_id IN (${marks}) ORDER BY created_at, rowid`, ...ids),
+    done.length
+      ? all<{ id: string; job_id: string | null; record_id: string | null; amount_cents: number }>(
+          env.DB,
+          `SELECT id, job_id, record_id, amount_cents FROM payments WHERE kind = 'tip' AND status = 'paid' AND currency = ? AND (job_id IN (${doneIds.map(() => "?").join(",")})${doneRecs.length ? ` OR record_id IN (${doneRecs.map(() => "?").join(",")})` : ""})`,
+          currency,
+          ...doneIds,
+          ...doneRecs,
+        )
+      : Promise.resolve([]),
+  ]);
+  const byJob = <T extends { job_id: string }>(list: T[]) => {
+    const m = new Map<string, T[]>();
+    for (const x of list) (m.get(x.job_id) ?? m.set(x.job_id, []).get(x.job_id)!).push(x);
+    return m;
+  };
+  const up = byJob(uploads);
+  const ev = byJob(events);
+  return rows.map((r) => {
+    const tips =
+      r.status === "completed"
+        ? { total: tipRows.filter((p) => p.job_id === r.id || (!!r.record_id && p.record_id === r.record_id)).reduce((a, p) => a + p.amount_cents, 0), currency }
+        : undefined;
+    return buildJobDto(env, r, up.get(r.id) ?? [], ev.get(r.id) ?? [], tips);
+  });
+}
+
 jobs.get("/api/jobs", async (c) => {
   const owner = requireOwner(c);
   const rows = await all<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE owner_type = ? AND owner_id = ? AND status NOT IN ('draft','cancelled') ORDER BY created_at DESC LIMIT 30", owner.type, owner.id);
-  return c.json({ jobs: await Promise.all(rows.map((r) => jobDto(c.env, r))) });
+  return c.json({ jobs: await jobDtos(c.env, rows) });
 });
 
 export const SSE_TICK_MS = 2000;
@@ -251,15 +331,17 @@ jobs.get("/api/jobs/:id/events", async (c) => {
 
 /** Expire a pending NewebPay payment older than its 15-minute trade limit; returns true if the job is back to draft. */
 async function expireStaleNewebpay(env: Env, jobId: string): Promise<boolean> {
-  const pending = await first<{ id: string; created_at: number }>(env.DB, "SELECT id, created_at FROM payments WHERE job_id = ? AND kind = 'job' AND provider = 'newebpay' AND status = 'pending' ORDER BY created_at DESC LIMIT 1", jobId);
-  const paid = await first<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM payments WHERE job_id = ? AND kind = 'job' AND status IN ('paid','partially_refunded')", jobId);
+  const [pending, paid] = await Promise.all([
+    first<{ id: string; created_at: number }>(env.DB, "SELECT id, created_at FROM payments WHERE job_id = ? AND kind = 'job' AND provider = 'newebpay' AND status = 'pending' ORDER BY created_at DESC LIMIT 1", jobId),
+    first<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM payments WHERE job_id = ? AND kind = 'job' AND status IN ('paid','partially_refunded')", jobId),
+  ]);
   if (!pending || (paid?.n ?? 0) > 0 || now() - pending.created_at < 16 * 60_000) return false;
   await env.DB.prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), pending.id).run();
   return transition(env.DB, jobId, "awaiting_payment", "draft", "付款頁逾時，可以重新付款").then(() => true).catch(() => false);
 }
 
-async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; durationMs: number }> {
-  const uploads = await all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status = 'complete'", job.id);
+async function computeQuote(env: Env, job: JobRow, completeUploads?: UploadRow[]): Promise<{ quote: Quote; durationMs: number }> {
+  const uploads = completeUploads ?? (await all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status = 'complete'", job.id));
   const audio = uploads.filter((u) => u.kind === "audio");
   const options = { ...DEFAULT_JOB_OPTIONS, ...parseJson<Partial<JobOptions>>(job.options_json, {}) };
   const durations = audio.map((u) => u.duration_ms ?? durationUpperBoundFromSize(u.size_bytes));
@@ -307,32 +389,37 @@ jobs.get("/api/jobs/:id/quote", async (c) => {
   return c.json({ quote: q, audioDurationMs: durationMs, usdTwdRate: config(c.env).usdTwdRate, preview: { eligible: !blocked, reason: blocked } });
 });
 
-const StartBody = z.object({ payment: z.enum(["free", "wallet", "checkout", "preview"]).default("free") });
+const StartBody = z.object({ payment: z.enum(["free", "wallet", "checkout", "preview"]).default("free"), turnstileToken: z.string().max(2048).optional() });
+
+const DAY_MS = 24 * 3600_000;
+/** A claimed-but-not-yet-queued free draft blocks a parallel start for this long (crash safety). */
+const FREE_CLAIM_HOLD_MS = 2 * 60_000;
 
 jobs.post("/api/jobs/:id/start", async (c) => {
   const owner = requireOwner(c);
   const job = await ownedJob(c.env, c.req.param("id"), owner);
-  const { payment } = await readJson(c, StartBody);
+  const { payment, turnstileToken } = await readJson(c, StartBody);
   // A NewebPay page that was abandoned (no notify after the 15-minute trade limit) can be retried.
   if (job.status === "awaiting_payment" && (await expireStaleNewebpay(c.env, job.id))) job.status = "draft";
   if (job.status !== "draft") throw conflict("這個工作已經開始了");
-  const pending = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM uploads WHERE job_id = ? AND status IN ('pending','uploading')", job.id);
-  if ((pending?.n ?? 0) > 0) throw conflict("還有檔案沒上傳完", "uploads_pending");
-  const audio = await all<UploadRow>(c.env.DB, "SELECT * FROM uploads WHERE job_id = ? AND kind = 'audio' AND status = 'complete'", job.id);
-  if (audio.length === 0) throw badRequest("至少要上傳一個錄音檔", "no_audio");
+  // one read of the job's uploads serves the pending check, the audio check and the quote (audit P6)
+  const allUploads = await all<UploadRow>(c.env.DB, "SELECT * FROM uploads WHERE job_id = ?", job.id);
+  if (allUploads.some((u) => u.status === "pending" || u.status === "uploading")) throw conflict("還有檔案沒上傳完", "uploads_pending");
+  const completeUploads = allUploads.filter((u) => u.status === "complete");
+  if (!completeUploads.some((u) => u.kind === "audio")) throw badRequest("至少要上傳一個錄音檔", "no_audio");
   if (!canTranscribe(c.env)) throw unavailable("轉錄服務尚未設定", "stt_unconfigured");
   if (!job.byoai && !canGenerate(c.env)) throw unavailable("排版服務尚未設定，可以先改用「自行使用 AI（素材包）」", "generator_unconfigured");
-  const { quote: q, durationMs } = await computeQuote(c.env, job);
+  const { quote: q, durationMs } = await computeQuote(c.env, job, completeUploads);
   if (durationMs > MAX_TOTAL_AUDIO_MS) throw badRequest("錄音總長超過 6 小時，請分成兩份處理", "too_long");
   await c.env.DB.prepare("UPDATE jobs SET quote_json = ?, quote_micros = ?, audio_duration_ms = ?, updated_at = ? WHERE id = ? AND status = 'draft'").bind(JSON.stringify(q), q.capMicros, durationMs, now(), job.id).run();
-  const locked = (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!;
+  const locked: JobRow = { ...job, quote_json: JSON.stringify(q), quote_micros: q.capMicros, audio_duration_ms: durationMs };
+  const queuedRow = (message: string, extra: Partial<JobRow>): JobRow => ({ ...locked, status: "queued", progress: STAGE_PROGRESS.queued, stage_detail: message, ...extra });
 
   if (payment === "free") {
     // Free generation + voluntary tipping: full unlocked record, actual cost shown after completion.
-    await c.env.DB.prepare("UPDATE jobs SET payment_method = 'free', payment_status = 'waived', preview = 0, updated_at = ? WHERE id = ? AND status = 'draft'").bind(now(), job.id).run();
-    await transition(c.env.DB, job.id, "draft", "queued", "免費開始整理");
+    await startFree(c, locked, q.capMicros, turnstileToken);
     await dispatchJob(c.env, c.executionCtx, job.id);
-    return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });
+    return c.json({ status: "queued" as const, job: await jobDto(c.env, queuedRow("免費開始整理", { payment_method: "free", payment_status: "waived", preview: 0 })) });
   }
 
   if (payment === "preview") {
@@ -349,7 +436,7 @@ jobs.post("/api/jobs/:id/start", async (c) => {
     if ((claim.meta.changes ?? 0) !== 1) throw new HttpError(409, "preview_has_unpaid", "你還有一份未付款的預覽，先解鎖或刪除它");
     await transition(c.env.DB, job.id, "draft", "queued", "先整理預覽，完成後付款解鎖");
     await dispatchJob(c.env, c.executionCtx, job.id);
-    return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });
+    return c.json({ status: "queued" as const, job: await jobDto(c.env, queuedRow("先整理預覽，完成後付款解鎖", { preview: 1, payment_status: "unpaid" })) });
   }
 
   if (payment === "wallet") {
@@ -359,7 +446,7 @@ jobs.post("/api/jobs/:id/start", async (c) => {
     if (!ok) throw new HttpError(402, "insufficient_balance", "錢包餘額不足，請先儲值或改用單次付款");
     await transition(c.env.DB, job.id, "draft", "queued", "已從錢包預留費用，開始處理");
     await dispatchJob(c.env, c.executionCtx, job.id);
-    return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });
+    return c.json({ status: "queued" as const, job: await jobDto(c.env, queuedRow("已從錢包預留費用，開始處理", { payment_method: "wallet", payment_status: "held" })) });
   }
 
   if (!paymentsAvailable(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
@@ -380,6 +467,62 @@ jobs.post("/api/jobs/:id/start", async (c) => {
   await transition(c.env.DB, job.id, "draft", "awaiting_payment");
   return c.json({ status: "awaiting_payment" as const, checkoutUrl: checkout.url });
 });
+
+/**
+ * Free start guards (audit C1), cheapest first:
+ *   1. Cloudflare Turnstile, when both keys are configured
+ *   2. this network's free starts today (read-only pre-check)
+ *   3. atomic claim: one running free job per owner and per network
+ *   4. the site-wide daily budget / job breaker (reserves the quote cap)
+ *   5. consume this network's daily allowance
+ * then queue. Anything failing after the claim gives the claim and the reservation back.
+ */
+async function startFree(c: Context<AppEnv>, job: JobRow, capMicros: number, turnstileToken: string | undefined): Promise<void> {
+  const env = c.env;
+  const limits = config(env).abuse;
+  const ipHash = c.get("identity").ipHash;
+  const owner = { type: job.owner_type, id: job.owner_id };
+  if (limits.turnstile && !(await verifyTurnstile(limits.turnstile.secretKey, turnstileToken, c.req.header("cf-connecting-ip")))) {
+    throw new HttpError(403, "turnstile_failed", "請先完成真人驗證再開始整理");
+  }
+  const ipKey = ipHash ? `free-ip:${ipHash}` : null;
+  const dailyLimited = () => new HttpError(429, "free_daily_limit", "這個網路今天的免費整理次數已經用完，明天再來試試");
+  if (ipKey && limits.freeJobsPerIpDaily > 0 && (await d1Count(env.DB, ipKey, DAY_MS)) >= limits.freeJobsPerIpDaily) throw dailyLimited();
+
+  const t = now();
+  const claim = await env.DB.prepare(
+    `UPDATE jobs SET payment_method = 'free', payment_status = 'waived', preview = 0, start_ip_hash = ?1, updated_at = ?2
+      WHERE id = ?3 AND status = 'draft'
+        AND NOT EXISTS (SELECT 1 FROM jobs j2 WHERE j2.owner_type = ?4 AND j2.owner_id = ?5 AND j2.id != ?3 AND j2.payment_method = 'free'
+                          AND j2.status NOT IN ('completed','failed','cancelled','awaiting_payment') AND (j2.status != 'draft' OR j2.updated_at > ?6))
+        AND (?7 = 0 OR ?1 IS NULL OR NOT EXISTS (SELECT 1 FROM jobs j3 WHERE j3.start_ip_hash = ?1 AND j3.id != ?3 AND j3.payment_method = 'free'
+                          AND j3.status NOT IN ('completed','failed','cancelled','awaiting_payment') AND (j3.status != 'draft' OR j3.updated_at > ?6)))`,
+  )
+    .bind(ipHash, t, job.id, owner.type, owner.id, t - FREE_CLAIM_HOLD_MS, limits.freeActivePerIp ? 1 : 0)
+    .run();
+  if ((claim.meta.changes ?? 0) !== 1) {
+    const cur = await first<{ status: string }>(env.DB, "SELECT status FROM jobs WHERE id = ?", job.id);
+    if (cur?.status !== "draft") throw conflict("這個工作已經開始了");
+    throw new HttpError(429, "free_job_active", "已經有一份免費整理正在進行，等它完成再開始下一份");
+  }
+  const unclaim = () =>
+    env.DB.prepare("UPDATE jobs SET payment_method = ?, payment_status = ?, start_ip_hash = NULL, free_reserved_micros = 0, free_reserved_day = NULL WHERE id = ? AND status = 'draft'")
+      .bind(job.payment_method, job.payment_status, job.id)
+      .run();
+  let reservation: Awaited<ReturnType<typeof reserveDailyBudget>> = null;
+  try {
+    reservation = await reserveDailyBudget(env, "job", capMicros);
+    if (!reservation) throw new HttpError(503, "free_budget_exhausted", "今天的免費整理額度已經滿了，明天再來試試");
+    if (ipKey && limits.freeJobsPerIpDaily > 0 && !(await d1Limit(env.DB, ipKey, limits.freeJobsPerIpDaily, DAY_MS))) throw dailyLimited();
+    await env.DB.prepare("UPDATE jobs SET free_reserved_micros = ?, free_reserved_day = ? WHERE id = ?").bind(reservation.micros, reservation.day, job.id).run();
+    if (!(await transition(env.DB, job.id, "draft", "queued", "免費開始整理"))) throw conflict("這個工作已經開始了");
+  } catch (err) {
+    if (reservation) await releaseDailyBudget(env, reservation, reservation.micros).catch(() => undefined);
+    await unclaim().catch(() => undefined);
+    throw err;
+  }
+  await auditStmt(env.DB, { actorType: owner.type, actorId: owner.id, action: "job.free_started", targetType: "job", targetId: job.id, ipHash, meta: { capMicros } }).run();
+}
 
 jobs.post("/api/jobs/:id/cancel", async (c) => {
   const owner = requireOwner(c);
@@ -454,11 +597,14 @@ jobs.post("/api/jobs/:id/uploads", async (c) => {
   )
     .bind(id, job.id, body.kind, filename, sniff.type, sniff.type, body.size, partSize, partCount, r2Key, r2UploadId, position, t)
     .run();
-  const parts = [];
-  for (let n = 1; n <= partCount; n++) {
-    const url = s3 ? await s3PresignPart(s3, r2Key, r2UploadId, n) : `/api/uploads/${id}/parts/${n}?t=${encodeURIComponent(await partToken(c.env, id, n))}`;
-    parts.push({ n, url, size: n < partCount ? partSize : body.size - partSize * (partCount - 1) });
-  }
+  // every part signed in parallel; order is kept by index (audit P2)
+  const parts = await Promise.all(
+    Array.from({ length: partCount }, async (_, i) => {
+      const n = i + 1;
+      const url = s3 ? await s3PresignPart(s3, r2Key, r2UploadId, n) : `/api/uploads/${id}/parts/${n}?t=${encodeURIComponent(await partToken(c.env, id, n))}`;
+      return { n, url, size: n < partCount ? partSize : body.size - partSize * (partCount - 1) };
+    }),
+  );
   return c.json({ uploadId: id, partSize, partCount, direct: !!s3, parts }, 201);
 });
 
@@ -513,7 +659,10 @@ jobs.post("/api/uploads/:uploadId/complete", async (c) => {
   if (!sniff.ok || sniff.type !== upload.detected_type) return reject("檔案內容和開頭宣告的格式不一致", "type_mismatch");
   let durationMs: number | null = null;
   if (upload.kind === "audio") {
-    durationMs = await audioDurationMs(sniff.type as DetectedType, upload.size_bytes, (o, l) => readRange(c.env.STORAGE, upload.r2_key, o, l));
+    const detail = await audioDurationDetail(sniff.type as DetectedType, upload.size_bytes, (o, l) => readRange(c.env.STORAGE, upload.r2_key, o, l));
+    // a header that claims far less audio than the file holds is refused before any STT is paid (audit M4)
+    if (detail.forged) return reject("錄音檔的長度資訊和檔案大小對不起來，請重新匯出後再上傳", "audio_header_mismatch");
+    durationMs = detail.ms;
   } else if (upload.kind === "photo" || upload.kind === "slide_image") {
     const dim = imageSize(sniff.type as DetectedType, first4k);
     if (dim && (dim.width > MAX_IMAGE_EDGE || dim.height > MAX_IMAGE_EDGE)) return reject(`圖片邊長超過 ${MAX_IMAGE_EDGE}px`, "image_too_large");

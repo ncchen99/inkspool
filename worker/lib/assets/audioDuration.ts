@@ -45,11 +45,28 @@ export function plausibleDurationMs(type: DetectedType, size: number, claimedMs:
 }
 
 export async function audioDurationMs(type: DetectedType, size: number, read: RangeReader): Promise<number | null> {
+  return (await audioDurationDetail(type, size, read)).ms;
+}
+
+/**
+ * The quoted duration plus what the header itself claimed. `forged` is true when the header claims
+ * less than half of what the file must hold even at the format's highest bitrate: such a header was
+ * written to shrink the quote, and the real audio would only be discovered after paying for STT
+ * (audit M4). Honest files always claim at least the floor, so they are never flagged.
+ */
+export async function audioDurationDetail(type: DetectedType, size: number, read: RangeReader): Promise<{ ms: number | null; rawMs: number | null; forged: boolean }> {
+  let rawMs: number | null;
+  let ceiling: number | undefined;
   if (type === "audio/mp4") {
     const info = await mp4Info(size, read).catch(() => null);
-    return plausibleDurationMs(type, size, info?.ms ?? null, info?.video ? VIDEO_MAX_BITRATE : undefined);
+    rawMs = info?.ms ?? null;
+    ceiling = info?.video ? VIDEO_MAX_BITRATE : undefined;
+  } else {
+    rawMs = await rawAudioDurationMs(type, size, read);
   }
-  return plausibleDurationMs(type, size, await rawAudioDurationMs(type, size, read));
+  const ms = plausibleDurationMs(type, size, rawMs, ceiling);
+  const floorMs = plausibleDurationMs(type, size, 0, ceiling) ?? 0;
+  return { ms, rawMs, forged: rawMs != null && rawMs > 0 && rawMs * 2 < floorMs };
 }
 
 async function rawAudioDurationMs(type: DetectedType, size: number, read: RangeReader): Promise<number | null> {

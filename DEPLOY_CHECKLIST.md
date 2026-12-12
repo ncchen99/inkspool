@@ -120,6 +120,11 @@ Receipts keep billing Claude at the Anthropic list rate of the underlying model 
 - Observability: Workers Logs is enabled; set a Notification for Workflow failures.
 - Pricing overrides without redeploying code: `PRICE_TIP_USD`, `PRICE_HOSTING_USD`, `PRICE_SONIOX_USD_PER_HOUR`, `PRICE_DEEPGRAM_USD_PER_MIN` vars.
 
+## Abuse guards (free generation, AI edits)
+- Defaults are on in production: US$50/day site-wide budget for free work, 200 free jobs/day, 3 free jobs per network per day, one running free job per guest/user and per network, 60 AI edits per network per day, US$3 ceiling per AI turn. Tune with the vars listed in `.dev.vars.example` (`npx wrangler deploy --var NAME:value`, or `vars` in `wrangler.jsonc`).
+- Turnstile: create a widget for `inkspool.app` in the Cloudflare dashboard, then set `TURNSTILE_SITE_KEY` (var) and `TURNSTILE_SECRET_KEY` (secret). Without both, free starts skip the check.
+- Provider-side budget alerts are still the final backstop (AWS Budgets for Bedrock, Google AI Studio spend cap, Soniox usage limit).
+
 ## Rollback
 `npx wrangler rollback` (Worker versions). D1 migrations are additive; take a backup first with
 `npx wrangler d1 export inkspool-db --remote --output backup.sql`.

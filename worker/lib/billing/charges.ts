@@ -6,6 +6,7 @@ import { log } from "../security/redact";
 import { applyWalletOps } from "./wallet";
 import { twdToMicros } from "./newebpay";
 import { MockStripeGateway, StripeGateway, type PaymentGateway } from "./stripe";
+import { settleFreeReservation } from "../security/guards";
 
 /** Can the active provider take a payment right now? */
 export function paymentsAvailable(env: Env): boolean {
@@ -134,14 +135,29 @@ export async function creditBack(env: Env, owner: { type: "user" | "guest"; id: 
     const [ok] = await applyWalletOps(env.DB, [{ userId: owner.id, type: "refund", amountMicros: micros, description, jobId, paymentId, idempotencyKey }], extra);
     return !!ok;
   }
-  await env.DB.batch([
+  // Same guarded pattern as the wallet (audit H2): the ledger row is unique per idempotency key, and
+  // the balance moves only if this exact row was inserted, so a replayed notify can never credit twice.
+  const ledgerId = randomId("gcl");
+  const t = now();
+  const results = await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO guest_credit_ledger (id, guest_id, amount_micros, idempotency_key, job_id, payment_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(
+      ledgerId,
+      owner.id,
+      micros,
+      idempotencyKey,
+      jobId,
+      paymentId,
+      description,
+      t,
+    ),
     env.DB.prepare(
-      `INSERT INTO owner_balances (owner_type, owner_id, owed_micros, credit_micros, updated_at) VALUES ('guest', ?, 0, ?, ?)
+      `INSERT INTO owner_balances (owner_type, owner_id, owed_micros, credit_micros, updated_at)
+         SELECT 'guest', ?1, 0, ?2, ?3 WHERE EXISTS (SELECT 1 FROM guest_credit_ledger WHERE id = ?4)
        ON CONFLICT(owner_type, owner_id) DO UPDATE SET credit_micros = credit_micros + excluded.credit_micros, updated_at = excluded.updated_at`,
-    ).bind(owner.id, micros, now()),
+    ).bind(owner.id, micros, t, ledgerId),
     ...extra,
   ]);
-  return true;
+  return (results[0]!.meta.changes ?? 0) === 1;
 }
 
 /** Move a guest's credit into the user's wallet (called when the guest's work is claimed). */
@@ -184,6 +200,8 @@ export async function settleJob(env: Env, jobId: string, receipt: Receipt): Prom
   const total = receipt.totalMicros;
   if (job.payment_method === "free") {
     if (job.final_cost_micros != null && job.payment_status === "waived") return;
+    // give back to the daily breaker whatever the cap over-reserved (audit C1)
+    await settleFreeReservation(env, jobId, total).catch((err) => log("warn", "budget.settle_failed", { jobId, error: String(err) }));
     await env.DB.batch([
       env.DB.prepare("UPDATE jobs SET payment_status = 'waived', final_cost_micros = ?, updated_at = ? WHERE id = ?").bind(total, now(), jobId),
       auditStmt(env.DB, { actorType: "system", action: "job.free_settled", targetType: "job", targetId: jobId, meta: { total } }),
@@ -254,6 +272,12 @@ export async function settleJob(env: Env, jobId: string, receipt: Receipt): Prom
 export async function refundJob(env: Env, jobId: string, reason: string): Promise<void> {
   const job = await first<JobPayRow>(env.DB, "SELECT id, owner_type, owner_id, quote_micros, payment_method, payment_status FROM jobs WHERE id = ?", jobId);
   if (!job || job.payment_status === "refunded" || job.payment_status === "settled") return;
+  if (job.payment_method === "free") {
+    // nothing to refund; release the daily reservation except what the failed run already spent
+    const spent = await first<{ micros: number }>(env.DB, "SELECT COALESCE(SUM(amount_micros), 0) AS micros FROM cost_events WHERE job_id = ?", jobId);
+    await settleFreeReservation(env, jobId, spent?.micros ?? 0).catch((err) => log("warn", "budget.settle_failed", { jobId, error: String(err) }));
+    return;
+  }
   if (job.payment_method === "wallet" && job.payment_status === "held" && job.owner_type === "user") {
     await applyWalletOps(
       env.DB,
@@ -311,8 +335,11 @@ export async function unlockPreviewRecord(env: Env, jobId: string, pay: { id: st
   if (!job?.preview || !job.record_id || job.final_cost_micros == null) return "not_ready";
   const total = job.final_cost_micros;
   const paidMicros = pay.currency === "twd" ? twdToMicros(pay.amount_cents, config(env).usdTwdRate) : pay.amount_cents * 10_000;
-  const flip = await env.DB.prepare("UPDATE records SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'unpaid'").bind(now(), job.record_id).run();
+  const flip = await env.DB.prepare("UPDATE records SET payment_status = 'paid', unlocked_by_payment_id = ?, updated_at = ? WHERE id = ? AND payment_status = 'unpaid'").bind(pay.id, now(), job.record_id).run();
   if ((flip.meta.changes ?? 0) !== 1) {
+    // re-entrant fulfil of the very payment that unlocked it (Notify and Return racing): nothing to do (audit H2)
+    const rec = await first<{ unlocked_by_payment_id: string | null }>(env.DB, "SELECT unlocked_by_payment_id FROM records WHERE id = ?", job.record_id);
+    if (rec?.unlocked_by_payment_id === pay.id) return "unlocked";
     // already unlocked (second tab, or wallet + card): this payment bought nothing, credit it back in
     // full — keyed per payment, so a retry of the same notify can never credit twice (audit M1)
     await creditBack(env, { type: job.owner_type, id: job.owner_id }, paidMicros, `紀錄 ${job.record_id.slice(-6)} 已解鎖，重複付款轉為錢包餘額`, `unlock-dup:${pay.id}`, jobId, pay.id, [

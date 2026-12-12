@@ -34,17 +34,20 @@ export function userHtmlCsp({ frameable, modals = true }: UserHtmlCspOptions): s
 /** Cloudflare Web Analytics (zone auto-injection). Allowed on the app shell only, never in user-HTML sandboxes. */
 export const CF_ANALYTICS = { script: "https://static.cloudflareinsights.com", connect: "https://cloudflareinsights.com" } as const;
 
+/** Cloudflare Turnstile (human check before a free start, only when its keys are configured). */
+export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
 export function appCsp(opts: { dev: boolean; stripe: boolean }): string {
-  const connect = ["'self'", "https://*.r2.cloudflarestorage.com", CF_ANALYTICS.connect];
+  const connect = ["'self'", "https://*.r2.cloudflarestorage.com", CF_ANALYTICS.connect, TURNSTILE_ORIGIN];
   if (opts.dev) connect.push("ws:", "wss:");
   return [
     "default-src 'self'",
-    `script-src 'self' ${CF_ANALYTICS.script}${opts.dev ? " 'unsafe-inline'" : ""}${opts.stripe ? " https://js.stripe.com" : ""}`,
+    `script-src 'self' ${CF_ANALYTICS.script} ${TURNSTILE_ORIGIN}${opts.dev ? " 'unsafe-inline'" : ""}${opts.stripe ? " https://js.stripe.com" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     `connect-src ${connect.join(" ")}`,
-    "frame-src 'self'",
+    `frame-src 'self' ${TURNSTILE_ORIGIN}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

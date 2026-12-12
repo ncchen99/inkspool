@@ -134,7 +134,7 @@ export interface MeDTO {
   csrf: string;
   mock: boolean;
   /** `stripe` = payments available with the active provider (name kept for compatibility) */
-  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine; paymentProvider?: PaymentProvider; /** enabled NewebPay methods, e.g. ["Apple Pay","card"] */ payMethods?: string[] };
+  features: { google: boolean; stripe: boolean; secondary: SecondaryEngine; paymentProvider?: PaymentProvider; /** enabled NewebPay methods, e.g. ["Apple Pay","card"] */ payMethods?: string[]; /** Cloudflare Turnstile site key when free starts need a human check */ turnstileSiteKey?: string };
   usdTwdRate: number;
   /** Phase 23: this session's jobs still running in the background (newest first, at most 5) */
   activeJobs?: ActiveJobDTO[];

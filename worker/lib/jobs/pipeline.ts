@@ -1,4 +1,5 @@
 import { blueprintTailGap, normalizeChapterClocks } from "../generation/blueprint";
+import { MAX_TOTAL_AUDIO_MS } from "../../../shared/files";
 import { config, ConfigError, type Env } from "../../env";
 import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET, designModels, isGeminiModel } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
@@ -405,6 +406,8 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     // Phase 17 §2.4: no glossary form — bias Soniox with names and jargon from the slides and file names
     opts.terms = await step.do("auto-terms", async () => autoTerms({ userTerms: opts.terms, slidesText: await slidesTextForTerms(env, uploads), filenames: uploads.map((u) => u.filename) }));
 
+    // last cheap check before the first paid STT call (audit M4): never send more than the product allows
+    if (job.audio_duration_ms > MAX_TOTAL_AUDIO_MS) throw new PipelineError(`quoted ${job.audio_duration_ms} ms over the limit`, "duration_mismatch", false);
     const primary = primaryProvider(env);
     const primaryDurationsMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
     const transcribedMs = primaryDurationsMs.reduce((a, b) => a + b, 0);

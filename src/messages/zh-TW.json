@@ -607,7 +607,16 @@
     "preview_too_long": "超過 30 分鐘的錄音要先付款",
     "preview_byoai": "素材包要先付款",
     "already_paid": "已經解鎖了",
-    "bad_amount": "金額不正確，請重新輸入"
+    "bad_amount": "金額不正確，請重新輸入",
+    "free_daily_limit": "這個網路今天的免費整理次數已經用完，明天再來試試",
+    "free_job_active": "已經有一份免費整理正在進行，等它完成再開始下一份",
+    "free_budget_exhausted": "今天的免費整理額度已經滿了，明天再來試試",
+    "turnstile_failed": "請先完成真人驗證再開始整理",
+    "ai_daily_limit": "今天的 AI 修改次數已經用完，明天再來試試；手動編輯可以照常使用",
+    "ai_budget_exhausted": "今天的 AI 修改額度已經滿了，明天再來試試；手動編輯可以照常使用",
+    "document_too_large": "整份文件太長，無法一次交給 AI 修改；請選取一個段落再請 AI 修改",
+    "revision_too_large": "這次修改的範圍太大，請選取一個段落再請 AI 修改",
+    "audio_header_mismatch": "錄音檔的長度資訊和檔案大小對不起來，請重新匯出後再上傳"
   },
   "mascot": {
     "idle": "Moku 在等你的錄音",

@@ -84,8 +84,8 @@ describe("config guards", () => {
   it("static assets ship a strict CSP without inline scripts", async () => {
     const { readFileSync } = await import("node:fs");
     const headers = readFileSync("public/_headers", "utf8");
-    // only 'self' plus Cloudflare Web Analytics: no inline scripts, no other third parties
-    expect(headers).toMatch(/script-src 'self' https:\/\/static\.cloudflareinsights\.com;/);
+    // only 'self' plus Cloudflare Web Analytics and Turnstile: no inline scripts, no other third parties
+    expect(headers).toMatch(/script-src 'self' https:\/\/static\.cloudflareinsights\.com https:\/\/challenges\.cloudflare\.com;/);
     expect(headers).toMatch(/connect-src [^;]*https:\/\/cloudflareinsights\.com/);
     expect(headers).toContain("frame-ancestors 'none'");
     expect(readFileSync("index.html", "utf8")).not.toMatch(/<script>(?!\s*<\/script>)/);

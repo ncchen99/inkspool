@@ -10,7 +10,7 @@ import type { WaitUntil } from "../lib/jobs/runner";
 import { escapeHtml } from "../lib/security/escape";
 import { randomId, timingSafeEqual } from "../lib/security/crypto";
 import { log } from "../lib/security/redact";
-import { fulfillPayment, paidButUnfulfilled } from "./billing";
+import { claimFulfilment, fulfillPayment, paidButUnfulfilled } from "./billing";
 
 /**
  * NewebPay（藍新金流）MPG 2.0 routes (docs/PHASE9_UI_DISTILL_AND_HYBRID_WRITER_SPEC.md §8):
@@ -99,31 +99,73 @@ export async function handleNewebpayNotify(env: Env, ctx: WaitUntil | null, form
   const marked = await env.DB.prepare("UPDATE payments SET status = 'paid', provider_trade_no = ?, updated_at = ? WHERE id = ? AND status IN ('pending','expired','failed')").bind(r.TradeNo.slice(0, 40), now(), pay.id).run();
   if ((marked.meta.changes ?? 0) !== 1) {
     // already paid: if the first attempt crashed before fulfilment, finish it now (audit M3)
+    // claimFulfilment: Notify and Return arrive together, so only one of them may fulfil (audit H2)
     const cur = await first<PayRow>(env.DB, "SELECT * FROM payments WHERE id = ?", pay.id);
-    if (cur?.status === "paid" && (await paidButUnfulfilled(env, cur))) {
+    if (cur?.status === "paid" && (await paidButUnfulfilled(env, cur)) && (await claimFulfilment(env, cur.id))) {
       const result = await fulfillPayment(env, ctx, cur);
       await audit(`refulfilled: ${result}`).run();
       return { status: 200, result, pay: cur };
     }
     return { status: 200, result: "duplicate", pay };
   }
+  if (!(await claimFulfilment(env, pay.id))) return { status: 200, result: "duplicate", pay };
   const result = await fulfillPayment(env, ctx, { ...pay, stripe_checkout_session_id: pay.stripe_checkout_session_id });
   await audit(result).run();
   return { status: 200, result, pay };
 }
 
-async function readForm(req: Request): Promise<Record<string, string>> {
+const FORM_MAX_BYTES = 128 * 1024;
+/** The only fields a NewebPay notify carries that we read. */
+const FORM_FIELDS = ["MerchantID", "TradeInfo", "TradeSha", "Status", "Version"] as const;
+
+/** Body as text, capped by actual bytes read (Content-Length can be absent with chunked encoding). */
+async function readCappedText(req: Request): Promise<string> {
   const len = Number(req.headers.get("content-length") ?? "0");
-  if (len > 128 * 1024) throw new HttpError(413, "too_large", "payload too large");
+  if (len > FORM_MAX_BYTES) throw new HttpError(413, "too_large", "payload too large");
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > FORM_MAX_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new HttpError(413, "too_large", "payload too large");
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total);
+  let o = 0;
+  for (const ch of chunks) {
+    buf.set(ch, o);
+    o += ch.byteLength;
+  }
+  return new TextDecoder().decode(buf);
+}
+
+/** Null-prototype record of the known string fields only (no __proto__ games, no non-string values; audit L2). */
+export async function readForm(req: Request): Promise<Record<string, string>> {
   const ct = req.headers.get("content-type") ?? "";
-  const out: Record<string, string> = {};
+  const out = Object.create(null) as Record<string, string>;
+  const take = (k: string, v: unknown) => {
+    if (typeof v === "string" && (FORM_FIELDS as readonly string[]).includes(k)) out[k] = v;
+  };
   if (ct.includes("application/x-www-form-urlencoded")) {
-    for (const [k, v] of new URLSearchParams(await req.text())) out[k] = v;
+    for (const [k, v] of new URLSearchParams(await readCappedText(req))) take(k, v);
   } else if (ct.includes("multipart/form-data")) {
-    const fd = await req.formData();
-    for (const [k, v] of fd) if (typeof v === "string") out[k] = v;
+    const fd = await new Response(await readCappedText(req), { headers: { "content-type": ct } }).formData();
+    for (const [k, v] of fd) take(k, v);
   } else if (ct.includes("application/json")) {
-    Object.assign(out, (await req.json()) as Record<string, string>);
+    const text = await readCappedText(req);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) for (const k of FORM_FIELDS) if (Object.prototype.hasOwnProperty.call(parsed, k)) take(k, (parsed as Record<string, unknown>)[k]);
   }
   return out;
 }

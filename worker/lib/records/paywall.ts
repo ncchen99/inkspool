@@ -5,6 +5,7 @@ import { first, now } from "../db";
 import { ownerOf } from "../auth/identity";
 import { d1Limit } from "../security/ratelimit";
 import { escapeHtml } from "../security/escape";
+import type { RecordRow } from "./store";
 
 /**
  * Generate-then-pay preview (docs/PHASE9B_PAY_AFTER_PREVIEW_AND_UI_REFINEMENTS.md §3, §4.2).
@@ -58,7 +59,9 @@ export const paywallMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (m[2] === "host" && c.req.method === "DELETE") return next(); // unsharing is always allowed
   const owner = ownerOf(c.get("identity"));
   if (!owner) return next();
-  const row = await first<{ payment_status: string; owner_type: string; owner_id: string }>(c.env.DB, "SELECT payment_status, owner_type, owner_id FROM records WHERE id = ? AND deleted_at IS NULL", m[1]);
+  // the whole row: the route reuses it instead of reading the record again (audit P7)
+  const row = await first<RecordRow>(c.env.DB, "SELECT * FROM records WHERE id = ? AND deleted_at IS NULL", m[1]);
+  if (row) c.set("recordRow", row);
   if (!row || row.owner_type !== owner.type || row.owner_id !== owner.id || row.payment_status === "paid") return next();
   if (path.startsWith("/r/")) {
     return new Response(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>付款後解鎖・墨軸</title><body style="font:16px/1.7 -apple-system,'PingFang TC',sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#FAF7F2;color:#171614"><p>付款後就能下載與編輯這份紀錄。<a href="/records/${escapeHtml(m[1]!)}">回到紀錄</a></p></body></html>`, {

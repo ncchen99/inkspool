@@ -69,8 +69,9 @@ export async function getRecordRow(env: Env, id: string): Promise<RecordRow | nu
 }
 
 /** Load a record owned by `owner`; 404 (not 403) for other owners so ids can't be probed. */
-export async function ownedRecord(env: Env, id: string, owner: { type: OwnerType; id: string }): Promise<RecordRow> {
-  const row = await getRecordRow(env, id);
+export async function ownedRecord(env: Env, id: string, owner: { type: OwnerType; id: string }, prefetched?: RecordRow | null): Promise<RecordRow> {
+  // the paywall middleware already read this row for gated paths (audit P7); same owner rules apply
+  const row = prefetched && prefetched.id === id && prefetched.deleted_at == null ? prefetched : await getRecordRow(env, id);
   if (!row || row.owner_type !== owner.type || row.owner_id !== owner.id) throw notFound("找不到這份記錄");
   return row;
 }
@@ -85,19 +86,24 @@ export async function saveSource(env: Env, id: string, source: RecordSource): Pr
   await env.STORAGE.put(keys.source(id), JSON.stringify(source), { httpMetadata: { contentType: "application/json" } });
 }
 
-/** Fetch the used assets from R2 in parallel (batches of 6) and inline them as data URIs. */
+/**
+ * Fetch the used assets from R2 and inline them as data URIs: a pool of 6 workers, each taking the
+ * next asset as soon as it is free, so one slow image no longer holds back a whole batch (audit P8).
+ */
 export async function assetDataUris(env: Env, source: RecordSource, onlyIds?: Set<string>): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   const wanted = Object.entries(source.assets).filter(([id]) => !onlyIds || onlyIds.has(id));
-  for (let i = 0; i < wanted.length; i += 6) {
-    await Promise.all(
-      wanted.slice(i, i + 6).map(async ([id, a]) => {
-        const obj = await env.STORAGE.get(a.key);
-        if (obj) out[id] = dataUri(a.mime, await readAll(obj.body, 12 * 1024 * 1024));
-      }),
-    );
-  }
-  return out;
+  let next = 0;
+  const worker = async () => {
+    while (next < wanted.length) {
+      const [id, a] = wanted[next++]!;
+      const obj = await env.STORAGE.get(a.key);
+      if (obj) out[id] = dataUri(a.mime, await readAll(obj.body, 12 * 1024 * 1024));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, wanted.length) }, worker));
+  // same key order as the source (callers only look up by id, but keep output deterministic)
+  return Object.fromEntries(wanted.filter(([id]) => id in out).map(([id]) => [id, out[id]!]));
 }
 
 /** UTF-8 byte length without allocating an encoded copy of a multi-MB string. */

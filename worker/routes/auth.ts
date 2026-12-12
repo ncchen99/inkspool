@@ -7,7 +7,7 @@ import { config } from "../env";
 import { ACTIVE_JOB_STATUSES, type ActiveJobDTO, type JobStatus, type MeDTO } from "../../shared/types";
 import type { Env } from "../env";
 import { all, auditStmt, first, now, parseJson } from "../lib/db";
-import { badRequest, readJson, tooMany, unavailable } from "../lib/http";
+import { HttpError, badRequest, readJson, tooMany, unavailable } from "../lib/http";
 import { claimGuest, createSession, csrfToken, destroySession, ensureGuest, findOrCreateUser } from "../lib/auth/identity";
 import { emailSender, magicLinkEmail } from "../lib/auth/email";
 import { authorizeUrl, exchangeCode, newOAuthState, type OAuthState } from "../lib/auth/google";
@@ -43,14 +43,18 @@ async function activeJobsFor(env: Env, owner: { type: "user" | "guest"; id: stri
 
 auth.get("/api/me", async (c) => {
   // Establish the guest identity here so the CSRF token returned stays valid for later requests.
-  const id = await ensureGuest(c);
+  // Past the per-network guest ceiling (audit M2) the page still loads, anonymously.
+  const id = await ensureGuest(c).catch((err: unknown) => {
+    if (err instanceof HttpError && err.status === 429) return c.get("identity");
+    throw err;
+  });
   const cfg = config(c.env);
   const body: MeDTO = {
     user: id.user ? { id: id.user.id, email: id.user.email, displayName: id.user.display_name, walletBalanceMicros: id.user.wallet_balance_micros } : null,
     guest: id.guestId ? { id: id.guestId } : null,
     csrf: await csrfToken(c.env, id),
     mock: cfg.mock,
-    features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary, paymentProvider: cfg.paymentProvider, payMethods: cfg.newebpay ? methodLabels(cfg.newebpay.methods) : [] },
+    features: { google: cfg.googleEnabled, stripe: cfg.stripeEnabled, secondary: cfg.secondary, paymentProvider: cfg.paymentProvider, payMethods: cfg.newebpay ? methodLabels(cfg.newebpay.methods) : [], ...(cfg.abuse.turnstile ? { turnstileSiteKey: cfg.abuse.turnstile.siteKey } : {}) },
     usdTwdRate: cfg.usdTwdRate,
     activeJobs: await activeJobsFor(c.env, id.user ? { type: "user", id: id.user.id } : id.guestId ? { type: "guest", id: id.guestId } : null),
   };

@@ -8,7 +8,7 @@ import type { LedgerEntryDTO } from "../../shared/types";
 import { all, auditStmt, first, now } from "../lib/db";
 import { HttpError, badRequest, readJson, unavailable } from "../lib/http";
 import { ensureGuest, requireOwner, requireUser } from "../lib/auth/identity";
-import { checkLimit } from "../lib/security/ratelimit";
+import { checkLimit, d1Limit } from "../lib/security/ratelimit";
 import { ownedRecord } from "../lib/records/store";
 import { ownedJob } from "./jobs";
 import { verifyStripeSignature } from "../lib/billing/stripe";
@@ -93,6 +93,10 @@ const TipBody = z.object({
 
 /** Voluntary tip (自由打賞): one click straight into NewebPay (or Stripe), works for guests and users alike. */
 billing.post("/api/tips", async (c) => {
+  // per-network ceiling first: a fresh guest per request must not mint unlimited pending payments (audit M5)
+  const ipHash = c.get("identity").ipHash;
+  const perIp = config(c.env).abuse.tipsPerIpHourly;
+  if (ipHash && perIp > 0 && !(await d1Limit(c.env.DB, `tip-ip:${ipHash}`, perIp, 3600_000))) throw new HttpError(429, "rate_limited", "操作太頻繁，請稍後再試");
   await ensureGuest(c);
   const owner = requireOwner(c);
   if (!(await checkLimit(c, "auth", `tip:${owner.id}`))) throw new HttpError(429, "rate_limited", "操作太頻繁，請稍後再試");
@@ -157,16 +161,18 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
   if (!paymentId) return "ignored: no payment id";
   const pay = await first<PaymentRow>(env.DB, "SELECT * FROM payments WHERE id = ?", paymentId);
   if (!pay || pay.stripe_checkout_session_id !== s.id) return "ignored: unknown session";
-  if (pay.status === "paid" && (await paidButUnfulfilled(env, pay))) return fulfillPayment(env, ctx, { ...pay, currency: "usd" }); // crashed after marking (audit M3)
+  // crashed after marking (audit M3): finish it, but only one request may (audit H2)
+  if (pay.status === "paid" && (await paidButUnfulfilled(env, pay))) return (await claimFulfilment(env, pay.id)) ? fulfillPayment(env, ctx, { ...pay, currency: "usd" }) : "duplicate";
   if (pay.status !== "pending") return "duplicate";
   // Never trust amounts from anywhere but our own record.
   if (s.amount_total !== pay.amount_cents || (s.currency ?? "").toLowerCase() !== "usd") {
     log("error", "stripe.amount_mismatch", { paymentId, expected: pay.amount_cents, got: s.amount_total });
-    await env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = ? WHERE id = ?").bind(now(), pay.id).run();
+    await env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), pay.id).run();
     return "amount mismatch";
   }
   const marked = await env.DB.prepare("UPDATE payments SET status = 'paid', stripe_payment_intent_id = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(s.payment_intent, now(), pay.id).run();
   if ((marked.meta.changes ?? 0) !== 1) return "duplicate";
+  if (!(await claimFulfilment(env, pay.id))) return "duplicate";
   return fulfillPayment(env, ctx, { ...pay, currency: "usd" });
 }
 
@@ -178,6 +184,19 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
  * A payment already marked paid whose fulfilment never landed (the worker crashed after marking it):
  * safe to fulfil again only where fulfilment is idempotent or provably not done (audit M3).
  */
+/** A fulfilment claim older than this is treated as a crashed attempt and may be taken over. */
+export const FULFIL_LEASE_MS = 2 * 60_000;
+
+/**
+ * Compare-and-set lock on payments.fulfilled_at (audit H2): NewebPay sends NotifyURL and ReturnURL at
+ * nearly the same moment, and a payer can replay their signed Return form. Exactly one request wins
+ * the right to fulfil; a stale claim (the winner crashed) can be taken over after FULFIL_LEASE_MS.
+ */
+export async function claimFulfilment(env: Env, paymentId: string, t = now()): Promise<boolean> {
+  const r = await env.DB.prepare("UPDATE payments SET fulfilled_at = ?1 WHERE id = ?2 AND (fulfilled_at IS NULL OR fulfilled_at < ?3)").bind(t, paymentId, t - FULFIL_LEASE_MS).run();
+  return (r.meta.changes ?? 0) === 1;
+}
+
 export async function paidButUnfulfilled(env: Env, pay: PaymentRow): Promise<boolean> {
   if (pay.kind === "tip") return false;
   if (pay.kind === "topup") return true; // credit() is idempotent on topup:<id>

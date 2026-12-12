@@ -9,7 +9,8 @@ import { ownerOf, requireOwner, type Owner } from "../lib/auth/identity";
 import { cleanText } from "../lib/security/escape";
 import { randomId } from "../lib/security/crypto";
 import { userHtmlHeaders } from "../lib/security/csp";
-import { checkLimit } from "../lib/security/ratelimit";
+import { checkLimit, d1Limit } from "../lib/security/ratelimit";
+import { releaseDailyBudget, reserveDailyBudget } from "../lib/security/guards";
 import { sniff } from "../lib/assets/magic";
 import { dataUri } from "../lib/assets/images";
 import { imageSize, MAX_IMAGE_EDGE } from "../lib/assets/images";
@@ -29,6 +30,9 @@ import type { Transcript } from "../lib/stt/types";
 
 export const editor = new Hono<AppEnv>();
 
+/** Whole-document AI revisions read the entire article; above this the editor asks for a block (audit H1). */
+export const MAX_DOCUMENT_REVISION_CHARS = 600_000;
+
 interface EditorRow extends RecordRow {
   current_version: number;
   published_version: number | null;
@@ -37,8 +41,8 @@ interface EditorRow extends RecordRow {
   dirty: number;
 }
 
-async function editable(env: Env, id: string, owner: Owner): Promise<EditorRow> {
-  const row = (await ownedRecord(env, id, owner)) as EditorRow;
+async function editable(env: Env, id: string, owner: Owner, prefetched?: RecordRow | null): Promise<EditorRow> {
+  const row = (await ownedRecord(env, id, owner, prefetched)) as EditorRow;
   if (row.kind !== "html") throw badRequest("素材包沒有可編輯的內容");
   return row;
 }
@@ -51,8 +55,14 @@ function reviser(env: Env): Reviser {
 }
 
 async function editorState(env: Env, row: EditorRow, owner: Owner) {
-  const fresh = (await first<EditorRow>(env.DB, "SELECT * FROM records WHERE id = ?", row.id))!;
-  const wallet = owner.type === "user" ? ((await first<{ wallet_balance_micros: number }>(env.DB, "SELECT wallet_balance_micros FROM users WHERE id = ?", owner.id))?.wallet_balance_micros ?? 0) : 0;
+  // three independent reads in parallel (audit P3)
+  const [freshRow, walletRow, owed] = await Promise.all([
+    first<EditorRow>(env.DB, "SELECT * FROM records WHERE id = ?", row.id),
+    owner.type === "user" ? first<{ wallet_balance_micros: number }>(env.DB, "SELECT wallet_balance_micros FROM users WHERE id = ?", owner.id) : Promise.resolve(null),
+    owedMicros(env, owner),
+  ]);
+  const fresh = freshRow!;
+  const wallet = walletRow?.wallet_balance_micros ?? 0;
   return {
     record: await recordDto(env, fresh),
     rev: fresh.content_rev,
@@ -60,14 +70,14 @@ async function editorState(env: Env, row: EditorRow, owner: Owner) {
     publishedVersion: fresh.published_version,
     dirty: !!fresh.dirty,
     unpublished: !!fresh.hosted_slug && (fresh.dirty === 1 || (fresh.published_version ?? 0) < fresh.current_version),
-    owedMicros: await owedMicros(env, owner),
+    owedMicros: owed,
     walletMicros: wallet,
   };
 }
 
 editor.get("/api/records/:id/editor", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   await ensureInitialRevision(c.env, row.id);
   return c.json(await editorState(c.env, row, owner));
 });
@@ -75,7 +85,7 @@ editor.get("/api/records/:id/editor", async (c) => {
 /** The editable document, sandboxed exactly like the viewer, plus the editor bridge. */
 editor.get("/r/:id/edit", async (c) => {
   const owner = ownerOf(c.get("identity"));
-  const row = owner ? await editable(c.env, c.req.param("id"), owner).catch(() => null) : null;
+  const row = owner ? await editable(c.env, c.req.param("id"), owner, c.get("recordRow")).catch(() => null) : null;
   if (!row) return c.text("Not found", 404);
   const source = await loadSource(c.env, row.id);
   if (!source) return c.text("Not found", 404);
@@ -94,7 +104,7 @@ const ContentBody = z.object({
 
 editor.put("/api/records/:id/content", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const body = await readJson(c, ContentBody, 7_200_000);
   if (body.baseRev !== row.content_rev) throw conflict("這份記錄在別的分頁被修改過了，請重新載入後再編輯", "stale_rev");
   const source = await loadSource(c.env, row.id);
@@ -116,7 +126,7 @@ editor.put("/api/records/:id/content", async (c) => {
 
 editor.post("/api/records/:id/checkpoint", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const body = await readJson(c, z.object({ summary: z.string().max(200).optional() }));
   let revision: RevisionRow | null = null;
   if (row.dirty) {
@@ -129,7 +139,7 @@ editor.post("/api/records/:id/checkpoint", async (c) => {
 /** Inline image from the editor toolbar: raw image body, magic-byte checked, ≤ 8 MB, ≤ 6000 px. */
 editor.post("/api/records/:id/assets", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   if (!(await checkLimit(c, "upload", `asset:${owner.id}`))) throw new HttpError(429, "rate_limited", "上傳太頻繁");
   const len = Number(c.req.header("content-length") ?? "0");
   if (!len || len > 8 * 1024 * 1024) throw tooLarge("圖片上限 8 MB");
@@ -153,7 +163,7 @@ editor.post("/api/records/:id/assets", async (c) => {
 
 editor.get("/api/records/:id/revisions", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   await ensureInitialRevision(c.env, row.id);
   const rows = await all<RevisionRow>(c.env.DB, "SELECT * FROM record_revisions WHERE record_id = ? ORDER BY version_number DESC LIMIT 200", row.id);
   const fresh = (await first<EditorRow>(c.env.DB, "SELECT * FROM records WHERE id = ?", row.id))!;
@@ -167,7 +177,7 @@ editor.get("/api/records/:id/revisions", async (c) => {
 
 editor.post("/api/records/:id/revisions/:version/restore", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const version = Number(c.req.param("version"));
   if (!Number.isInteger(version) || version < 1) throw badRequest("版本號碼不正確");
   const exists = await first<{ id: string }>(c.env.DB, "SELECT id FROM record_revisions WHERE record_id = ? AND version_number = ?", row.id, version);
@@ -191,7 +201,7 @@ async function transcriptFor(env: Env, row: RecordRow): Promise<string> {
 
 editor.get("/api/records/:id/chat", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const rows = await all<{ id: string; role: string; scope: string; target_block_id: string | null; selected_text: string | null; content: string; revision_id: string | null; cost_micro_usd: number; status: string; created_at: number; version_number: number | null }>(
     c.env.DB,
     `SELECT m.*, r.version_number FROM record_chat_messages m LEFT JOIN record_revisions r ON r.id = m.revision_id
@@ -205,7 +215,7 @@ editor.get("/api/records/:id/chat", async (c) => {
 
 editor.get("/api/records/:id/chat/estimate", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const scope: RevisionScope = c.req.query("scope") === "block" ? "block" : "document";
   const source = await loadSource(c.env, row.id);
   if (!source) throw notFound();
@@ -222,31 +232,49 @@ const ChatBody = z.object({
 
 editor.post("/api/records/:id/chat", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   const body = await readJson(c, ChatBody);
   if (body.scope === "block" && !body.targetBlockId) throw badRequest("請先選取要修改的段落", "no_target");
   if (!(await checkLimit(c, "auth", `ai:${owner.id}`))) throw new HttpError(429, "rate_limited", "AI 修改太頻繁，請稍等一下");
   const cfg = config(c.env);
+  const limits = cfg.abuse;
+  // per-network ceilings (audit H1): a fresh guest per request no longer resets the AI budget
+  const ipHash = c.get("identity").ipHash;
+  if (ipHash && limits.aiEditsPerIpMinute > 0 && !(await d1Limit(c.env.DB, `ai-ip-min:${ipHash}`, limits.aiEditsPerIpMinute, 60_000))) throw new HttpError(429, "rate_limited", "AI 修改太頻繁，請稍等一下");
+  if (ipHash && limits.aiEditsPerIpDaily > 0 && !(await d1Limit(c.env.DB, `ai-ip-day:${ipHash}`, limits.aiEditsPerIpDaily, 24 * 3600_000))) throw new HttpError(429, "ai_daily_limit", "今天的 AI 修改次數已經用完，明天再來試試；手動編輯可以照常使用");
   const rev = reviser(c.env);
   await ensureInitialRevision(c.env, row.id);
-  let source = await loadSource(c.env, row.id);
+  // the source, the transcript (R2) and the chat history are independent: fetch them together (audit P4)
+  const [loaded, transcript, historyDesc] = await Promise.all([
+    loadSource(c.env, row.id),
+    transcriptFor(c.env, row),
+    all<{ role: "user" | "assistant"; content: string }>(c.env.DB, "SELECT role, content FROM record_chat_messages WHERE record_id = ? AND status = 'ok' ORDER BY created_at DESC, rowid DESC LIMIT 8", row.id),
+  ]);
+  let source = loaded;
   if (!source) throw notFound();
   if (body.targetBlockId && !listBlocks(source.article).some((b) => b.id === body.targetBlockId)) throw badRequest("找不到選取的段落，請重新選取", "bad_target");
+  if (body.scope === "document" && source.article.length > MAX_DOCUMENT_REVISION_CHARS) throw new HttpError(413, "document_too_large", "整份文件太長，無法一次交給 AI 修改；請選取一個段落再請 AI 修改");
+  const est = estimateRevision({ scope: body.scope, article: source.article, transcript, targetBlockId: body.targetBlockId ?? null, model: cfg.claudeModel }, cfg.rates);
+  // worst-case cost ceiling per turn (audit H1)
+  if (limits.aiRevisionCapMicros > 0 && est.capMicros > limits.aiRevisionCapMicros) throw new HttpError(413, "revision_too_large", "這次修改的範圍太大，請選取一個段落再請 AI 修改");
   // checkpoint unsaved manual edits so「還原此修改」returns exactly to them
   if (row.dirty) await createRevision(c.env, row.id, source, "manual", "AI 修改前的手動修改");
   const before = (await first<{ current_version: number }>(c.env.DB, "SELECT current_version FROM records WHERE id = ?", row.id))!.current_version;
 
-  const transcript = await transcriptFor(c.env, row);
-  const est = estimateRevision({ scope: body.scope, article: source.article, transcript, targetBlockId: body.targetBlockId ?? null, model: cfg.claudeModel }, cfg.rates);
+  // site-wide daily breaker shared with free generation (audit C1 / H1)
+  const reservation = await reserveDailyBudget(c.env, "edit", est.capMicros);
+  if (!reservation) throw new HttpError(503, "ai_budget_exhausted", "今天的 AI 修改額度已經滿了，明天再來試試；手動編輯可以照常使用");
+  const releaseBudget = (spentMicros: number) => releaseDailyBudget(c.env, reservation, reservation.micros - Math.max(0, spentMicros)).catch(() => undefined);
   const funding = await preflight(c.env, owner, est.capMicros, est.estimateMicros);
-  const history = (await all<{ role: "user" | "assistant"; content: string }>(c.env.DB, "SELECT role, content FROM record_chat_messages WHERE record_id = ? AND status = 'ok' ORDER BY created_at DESC, rowid DESC LIMIT 8", row.id)).reverse();
+  const history = historyDesc.reverse();
   const userMsgId = randomId("msg");
   await c.env.DB.prepare("INSERT INTO record_chat_messages (id, record_id, role, scope, target_block_id, selected_text, content, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?, ?)")
     .bind(userMsgId, row.id, body.scope, body.targetBlockId ?? null, body.selectedText ?? null, cleanText(body.instruction, 2000), now())
     .run();
 
-  const fail = async (message: string, status: 402 | 422 | 503 = 422) => {
+  const fail = async (message: string, status: 402 | 422 | 503 = 422, spentMicros = 0) => {
     await releaseReservation(c.env, owner, funding);
+    await releaseBudget(spentMicros);
     await c.env.DB.prepare("INSERT INTO record_chat_messages (id, record_id, role, scope, target_block_id, content, status, created_at) VALUES (?, ?, 'assistant', ?, ?, ?, 'failed', ?)")
       .bind(randomId("msg"), row.id, body.scope, body.targetBlockId ?? null, message, now())
       .run();
@@ -257,8 +285,9 @@ editor.post("/api/records/:id/chat", async (c) => {
   try {
     result = await rev.revise({ scope: body.scope, instruction: body.instruction, article: source.article, targetBlockId: body.targetBlockId ?? null, selectedText: body.selectedText ?? null, transcript, history, model: cfg.claudeModel, title: source.title });
   } catch (e) {
-    if (e instanceof RevisionError) return fail(e.message);
+    if (e instanceof RevisionError) return fail(e.message, 422, (e.usage ?? []).reduce((a, u) => a + claudeCostMicros(u.usage, u.model, cfg.rates), 0));
     await releaseReservation(c.env, owner, funding);
+    await releaseBudget(0);
     throw e;
   }
 
@@ -268,12 +297,15 @@ editor.post("/api/records/:id/chat", async (c) => {
     const patched = result.documentHtml ? result.documentHtml : applyBlockOps(source.article, ops);
     article = normaliseEditedArticle(patched, new Set(Object.keys(source.assets)));
   } catch (e) {
-    if (e instanceof PatchError || e instanceof ContentError) return fail(`AI 的修改無法套用：${e.message}`);
+    const spent = result.usage.reduce((a, u) => a + claudeCostMicros(u.usage, u.model, cfg.rates), 0);
+    if (e instanceof PatchError || e instanceof ContentError) return fail(`AI 的修改無法套用：${e.message}`, 422, spent);
     await releaseReservation(c.env, owner, funding);
+    await releaseBudget(spent);
     throw e;
   }
 
   const costMicros = result.usage.reduce((a, u) => a + claudeCostMicros(u.usage, u.model, cfg.rates), 0);
+  await releaseBudget(costMicros);
   source = { ...source, article };
   await saveContent(c.env, row.id, source, { dirty: false });
   const revision = await createRevision(c.env, row.id, source, "ai", result.summary, costMicros);
@@ -308,7 +340,7 @@ editor.post("/api/records/:id/chat", async (c) => {
 
 editor.post("/api/records/:id/republish", async (c) => {
   const owner = requireOwner(c);
-  const row = await editable(c.env, c.req.param("id"), owner);
+  const row = await editable(c.env, c.req.param("id"), owner, c.get("recordRow"));
   if (!row.hosted_slug) throw badRequest("這份記錄還沒有分享網址", "not_hosted");
   if (row.dirty) {
     const src = await loadSource(c.env, row.id);

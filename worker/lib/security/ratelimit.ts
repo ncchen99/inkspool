@@ -14,14 +14,16 @@ const FALLBACK: Record<Bucket, { limit: number; windowMs: number }> = {
 /** D1 fixed-window counter used when the Workers Rate Limiting binding is unavailable. */
 export async function d1Limit(db: D1Database, key: string, limit: number, windowMs: number, t = Date.now()): Promise<boolean> {
   const windowStart = Math.floor(t / windowMs) * windowMs;
+  // expires_at lets the sweep keep long (24 h) windows alive while it clears the short ones (audit M1)
   const row = await db
     .prepare(
-      `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
+      `INSERT INTO rate_limits (key, window_start, count, expires_at) VALUES (?, ?, 1, ?)
        ON CONFLICT(key) DO UPDATE SET count = CASE WHEN window_start = excluded.window_start THEN count + 1 ELSE 1 END,
-                                      window_start = excluded.window_start
+                                      window_start = excluded.window_start,
+                                      expires_at = excluded.expires_at
        RETURNING count`,
     )
-    .bind(key, windowStart)
+    .bind(key, windowStart, windowStart + windowMs)
     .first<{ count: number }>();
   return (row?.count ?? 0) <= limit;
 }
@@ -63,4 +65,11 @@ export function shareLimit(): MiddlewareHandler<AppEnv> {
     if (!(await checkLimit(c, "share", ip))) return c.text("Too many requests", 429, { "Retry-After": "60", "Cache-Control": "no-store" });
     await next();
   };
+}
+
+/** Read-only look at a D1 window: how many hits the current window already has (0 when none). */
+export async function d1Count(db: D1Database, key: string, windowMs: number, t = Date.now()): Promise<number> {
+  const windowStart = Math.floor(t / windowMs) * windowMs;
+  const row = await db.prepare("SELECT count, window_start FROM rate_limits WHERE key = ?").bind(key).first<{ count: number; window_start: number }>();
+  return row && row.window_start === windowStart ? row.count : 0;
 }
