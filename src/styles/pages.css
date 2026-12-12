@@ -1428,6 +1428,170 @@
   border-radius: 999px;
 }
 
+/* subtle voluntary tipping strip (record sub-bar + job/drawer card) */
+.tip-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+.tip-bar {
+  padding: 7px clamp(var(--s-4), 3vw, var(--s-6));
+  border-bottom: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--surface) 45%, var(--paper));
+}
+.tip-card {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-2);
+  background: color-mix(in srgb, var(--surface) 45%, var(--paper));
+}
+.tip-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--s-2);
+}
+.tip-cost,
+.tip-cost-btn {
+  color: var(--ink);
+  font-weight: 500;
+}
+.tip-cost-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.tip-cost-btn:hover {
+  text-decoration-color: var(--ink-muted);
+}
+.tip-prompt::before,
+.tip-thanks::before {
+  content: "·";
+  margin-right: var(--s-2);
+  color: var(--rule);
+}
+.tip-thanks {
+  color: var(--sage);
+  font-weight: 500;
+}
+.tip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tip-bar .tip-actions {
+  margin-left: auto;
+}
+.tip-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.tip-pill:hover:not(:disabled) {
+  border-color: var(--action);
+  color: var(--action);
+  background: color-mix(in srgb, var(--action) 6%, var(--paper));
+}
+.tip-pill:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.tip-pill-quiet {
+  background: transparent;
+  color: var(--ink-muted);
+}
+.tip-pill-go {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+.tip-pill-go:hover:not(:disabled) {
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+.tip-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tip-prefix {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+.tip-input {
+  width: 66px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.tip-input:focus {
+  outline: none;
+  border-color: var(--action);
+}
+.tip-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.tip-close:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.receipt-drawer {
+  display: grid;
+  gap: var(--s-4);
+}
+@media (max-width: 640px) {
+  .tip-bar {
+    gap: 6px var(--s-2);
+    padding: 6px var(--s-3);
+  }
+  .tip-bar .tip-actions {
+    margin-left: 0;
+  }
+  .tip-close {
+    margin-left: auto;
+  }
+}
+
 /* quote card diet (Phase 9B §4.3) */
 .ledger-total {
   align-items: baseline;

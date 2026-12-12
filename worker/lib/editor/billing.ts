@@ -1,18 +1,13 @@
 import type { Env } from "../../env";
-import { config } from "../../env";
-import { formatUsd } from "../../../shared/pricing";
 import { first, now } from "../db";
-import { HttpError } from "../http";
 import { applyWalletOps } from "../billing/wallet";
 
 /**
- * AI revisions are billed at exact pass-through Claude cost (no tip). Funding order:
- *  1. wallet balance (signed-in users) — debited after the turn with the exact amount;
- *  2. otherwise the charge accrues on the owner (owner_balances), capped at Stripe's $0.50 floor,
- *     and is deducted automatically from the next wallet top-up.
+ * AI revisions are free in voluntary-tipping mode: costs are still tracked in cost_events and
+ * returned to the UI for transparency, without blocking on wallet balance or accruing debt.
  */
 export interface Funding {
-  mode: "wallet" | "owe";
+  mode: "free" | "wallet" | "owe";
   /** owe mode: estimate already added to owed_micros at preflight (atomic, so parallel turns can't pass the cap) */
   reservedMicros?: number;
 }
@@ -22,38 +17,12 @@ export async function owedMicros(env: Env, owner: { type: "user" | "guest"; id: 
   return row?.owed_micros ?? 0;
 }
 
-/**
- * Wallet funding needs the full cap available. Accrual is gated on the estimate: a single turn can
- * overshoot by at most its max_tokens bound, after which further accrual is refused until settled.
- */
-export async function preflight(env: Env, owner: { type: "user" | "guest"; id: string }, capMicros: number, estimateMicros = capMicros): Promise<Funding> {
-  if (owner.type === "user") {
-    const u = await first<{ wallet_balance_micros: number }>(env.DB, "SELECT wallet_balance_micros FROM users WHERE id = ?", owner.id);
-    if ((u?.wallet_balance_micros ?? 0) >= capMicros) return { mode: "wallet" };
-  }
-  const floor = config(env).rates.stripeFloor;
-  // Reserve the estimate in one conditional upsert: check and add happen together, so N parallel
-  // turns can't all read the same low balance and overshoot the floor.
-  const reserved = await env.DB.prepare(
-    `INSERT INTO owner_balances (owner_type, owner_id, owed_micros, updated_at) SELECT ?, ?, ?, ? WHERE ? <= ?
-     ON CONFLICT(owner_type, owner_id) DO UPDATE SET owed_micros = owed_micros + excluded.owed_micros, updated_at = excluded.updated_at
-     WHERE owner_balances.owed_micros + excluded.owed_micros <= ?
-     RETURNING owed_micros`,
-  )
-    .bind(owner.type, owner.id, estimateMicros, now(), estimateMicros, floor, floor)
-    .first<{ owed_micros: number }>();
-  if (reserved) return { mode: "owe", reservedMicros: estimateMicros };
-  const owed = await owedMicros(env, owner);
-  throw new HttpError(
-    402,
-    owner.type === "user" ? "topup_required" : "login_required",
-    owner.type === "user"
-      ? `這次修改最多 ${formatUsd(capMicros)}，錢包餘額不夠。儲值後未付的 ${formatUsd(owed)} 會自動扣除。`
-      : `AI 修改累積的費用已接近 ${formatUsd(floor)}，請登入並儲值錢包後繼續（手動編輯一直免費）。`,
-  );
+export async function preflight(_env: Env, _owner: { type: "user" | "guest"; id: string }, _capMicros: number, _estimateMicros = _capMicros): Promise<Funding> {
+  return { mode: "free" };
 }
 
 export async function chargeRevision(env: Env, owner: { type: "user" | "guest"; id: string }, funding: Funding, amountMicros: number, recordId: string, messageId: string): Promise<"wallet" | "owe" | "free"> {
+  if (funding.mode === "free") return "free";
   const reserved = funding.reservedMicros ?? 0;
   if (amountMicros <= 0) {
     if (reserved) await releaseReservation(env, owner, funding);

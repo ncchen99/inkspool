@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Shell } from "../components/Shell";
 import { Moku, type MokuState } from "../components/mascot/Moku";
 import { ReceiptLedger } from "../components/CostLedger";
+import { TipStrip } from "../components/TipStrip";
 import { Badge, Button, Empty, Spinner, useToast } from "../components/ui";
 import { IconAlert, IconArrowRight, IconCheck } from "../components/icons";
 import { api, ApiError, errorText } from "../lib/api";
@@ -9,6 +10,7 @@ import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { hasKey, useI18n } from "../lib/i18n";
 import { formatDuration } from "../../shared/files";
+import { formatPayAmount } from "../../shared/pricing";
 import { ACTIVE_JOB_STATUSES, type JobDTO, type JobStatus } from "../../shared/types";
 
 const STAGES: { key: string; status: JobStatus }[] = [
@@ -151,7 +153,13 @@ export function JobPage({ id }: { id: string }) {
 
   useEffect(() => {
     if (search.get("cancelled")) toast({ tone: "info", text: t("job.payCancelled") });
-  }, [search, toast, t]);
+    const tipped = Number(search.get("tipped") ?? "0");
+    if (tipped > 0) {
+      const currency = me?.features.paymentProvider === "stripe" ? "usd" : "twd";
+      toast({ tone: "success", text: t("tip.thanksToast", { amount: formatPayAmount(currency, tipped) }) });
+      navigate(`/jobs/${id}`, { replace: true });
+    }
+  }, [search, toast, t, navigate, id, me?.features.paymentProvider]);
 
   if (error)
     return (
@@ -236,10 +244,21 @@ export function JobPage({ id }: { id: string }) {
         </ol>
 
         <div className="job-side">
+          {job.status === "completed" && job.receipt && (
+            <TipStrip
+              variant="card"
+              costMicros={job.receipt.totalMicros}
+              rate={me?.usdTwdRate ?? 32}
+              recordId={job.recordId ?? undefined}
+              jobId={job.id}
+              tippedTotal={job.tips?.total ?? 0}
+              tippedCurrency={job.tips?.currency}
+            />
+          )}
           {job.receipt && (
             <section aria-labelledby="receipt-title">
               <h2 id="receipt-title" className="section-title">
-                {t("job.receiptTitle")}
+                {job.paymentMethod === "free" ? t("job.costTitle") : t("job.receiptTitle")}
               </h2>
               <ReceiptLedger receipt={job.receipt} rate={me?.usdTwdRate ?? 32} paidVia={job.paymentMethod} />
             </section>

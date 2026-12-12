@@ -214,7 +214,7 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
           {me?.user ? (
             <Link to="/wallet" className={`wallet-chip${path.startsWith("/wallet") ? " is-active" : ""}`} aria-label={t("nav.walletAria", { amount: formatUsd(me.user.walletBalanceMicros) })}>
               <IconWallet size={18} />
-              <span className="mono">{formatUsd(me.user.walletBalanceMicros)}</span>
+              {me.user.walletBalanceMicros > 0 && <span className="mono">{formatUsd(me.user.walletBalanceMicros)}</span>}
             </Link>
           ) : (
             <Link to={`/login?redirect=${encodeURIComponent(path)}`} className="topnav-link">

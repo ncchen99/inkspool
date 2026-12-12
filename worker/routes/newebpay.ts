@@ -25,8 +25,9 @@ interface PayRow {
   id: string;
   owner_type: "user" | "guest";
   owner_id: string;
-  kind: "job" | "topup";
+  kind: "job" | "topup" | "tip";
   job_id: string | null;
+  record_id: string | null;
   amount_cents: number;
   currency: string;
   status: string;
@@ -37,13 +38,28 @@ interface PayRow {
 
 const ID = /^pay_[a-z2-9]{20}$/;
 
-/** Where the payer lands after success: the unlocked record for a preview, the job, or the wallet. */
+/** Where the payer lands after success: back to the record for a tip, the unlocked record for a preview, the job, or the wallet. */
 async function successPath(env: Env, pay: PayRow): Promise<string> {
+  if (pay.kind === "tip") {
+    let recordId = pay.record_id;
+    if (!recordId && pay.job_id) {
+      const job = await first<{ record_id: string | null }>(env.DB, "SELECT record_id FROM jobs WHERE id = ?", pay.job_id);
+      recordId = job?.record_id ?? null;
+    }
+    if (recordId) return `/records/${recordId}?tipped=${pay.amount_cents}`;
+    if (pay.job_id) return `/jobs/${pay.job_id}?tipped=${pay.amount_cents}`;
+    return `/?tipped=${pay.amount_cents}`;
+  }
   if (pay.kind !== "job" || !pay.job_id) return "/wallet?topup=success";
   const job = await first<{ preview: number; record_id: string | null }>(env.DB, "SELECT preview, record_id FROM jobs WHERE id = ?", pay.job_id);
   return job?.preview && job.record_id ? `/records/${job.record_id}?unlocked=1` : `/jobs/${pay.job_id}?paid=1`;
 }
 function cancelPath(pay: PayRow): string {
+  if (pay.kind === "tip") {
+    if (pay.record_id) return `/records/${pay.record_id}`;
+    if (pay.job_id) return `/jobs/${pay.job_id}`;
+    return "/";
+  }
   return pay.kind === "job" && pay.job_id ? `/jobs/${pay.job_id}?cancelled=1` : "/wallet?topup=cancelled";
 }
 
@@ -68,7 +84,7 @@ export async function handleNewebpayNotify(env: Env, ctx: WaitUntil | null, form
   if (check.status !== "SUCCESS") {
     if (pay.status === "pending") {
       await env.DB.batch([env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), pay.id), audit("failed")]);
-      if (pay.job_id) await transition(env.DB, pay.job_id, "awaiting_payment", "draft", "付款沒有完成，可以重新付款").catch(() => false);
+      if (pay.kind === "job" && pay.job_id) await transition(env.DB, pay.job_id, "awaiting_payment", "draft", "付款沒有完成，可以重新付款").catch(() => false);
     }
     return { status: 200, result: "payment failed", pay };
   }
@@ -128,7 +144,7 @@ newebpay.get("/api/billing/newebpay/checkout/:paymentId", async (c) => {
     {
       merchantOrderNo: pay.id,
       amountTwd: pay.amount_cents,
-      itemDesc: pay.kind === "topup" ? `墨軸錢包儲值 NT$${pay.amount_cents}` : "墨軸 Inkspool 紀錄整理",
+      itemDesc: pay.kind === "tip" ? `墨軸 Inkspool 隨喜打賞 NT$${pay.amount_cents}` : pay.kind === "topup" ? `墨軸錢包儲值 NT$${pay.amount_cents}` : "墨軸 Inkspool 紀錄整理",
       email: c.get("identity").user?.email ?? null,
       notifyUrl: new URL("/api/webhooks/newebpay", app).toString(),
       returnUrl: new URL("/api/billing/newebpay/return", app).toString(),

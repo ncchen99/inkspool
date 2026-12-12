@@ -56,7 +56,7 @@ export interface CheckoutStart {
 
 export async function startCheckout(
   env: Env,
-  opts: { owner: { type: "user" | "guest"; id: string }; kind: "job" | "topup"; jobId?: string; amountCents: number; email?: string | null; productName: string; description: string; successPath: string; cancelPath: string },
+  opts: { owner: { type: "user" | "guest"; id: string }; kind: "job" | "topup" | "tip"; jobId?: string; recordId?: string; amountCents: number; email?: string | null; productName: string; description: string; successPath: string; cancelPath: string },
 ): Promise<CheckoutStart> {
   if (config(env).paymentProvider === "newebpay") return startNewebpayCheckout(env, opts);
   const gw = paymentGateway(env);
@@ -64,8 +64,8 @@ export async function startCheckout(
   const cfg = config(env);
   const paymentId = randomId("pay");
   const t = now();
-  await env.DB.prepare("INSERT INTO payments (id, owner_type, owner_id, kind, job_id, amount_cents, currency, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'usd', 'pending', ?, ?)")
-    .bind(paymentId, opts.owner.type, opts.owner.id, opts.kind, opts.jobId ?? null, opts.amountCents, t, t)
+  await env.DB.prepare("INSERT INTO payments (id, owner_type, owner_id, kind, job_id, record_id, amount_cents, currency, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'usd', 'pending', ?, ?)")
+    .bind(paymentId, opts.owner.type, opts.owner.id, opts.kind, opts.jobId ?? null, opts.recordId ?? null, opts.amountCents, t, t)
     .run();
   const session = await gw.createCheckout({
     paymentId,
@@ -75,10 +75,10 @@ export async function startCheckout(
     successUrl: new URL(opts.successPath, cfg.appUrl).toString(),
     cancelUrl: new URL(opts.cancelPath, cfg.appUrl).toString(),
     customerEmail: opts.email ?? null,
-    metadata: { paymentId, kind: opts.kind, ...(opts.jobId ? { jobId: opts.jobId } : {}) },
+    metadata: { paymentId, kind: opts.kind, ...(opts.jobId ? { jobId: opts.jobId } : {}), ...(opts.recordId ? { recordId: opts.recordId } : {}) },
   });
   await env.DB.prepare("UPDATE payments SET stripe_checkout_session_id = ?, updated_at = ? WHERE id = ?").bind(session.id, now(), paymentId).run();
-  if (opts.jobId) await env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'pending', updated_at = ? WHERE id = ?").bind(now(), opts.jobId).run();
+  if (opts.kind === "job" && opts.jobId) await env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'pending', updated_at = ? WHERE id = ?").bind(now(), opts.jobId).run();
   return { paymentId, url: session.url };
 }
 
@@ -89,18 +89,36 @@ export async function startCheckout(
  */
 async function startNewebpayCheckout(
   env: Env,
-  opts: { owner: { type: "user" | "guest"; id: string }; kind: "job" | "topup"; jobId?: string; amountCents: number },
+  opts: { owner: { type: "user" | "guest"; id: string }; kind: "job" | "topup" | "tip"; jobId?: string; recordId?: string; amountCents: number },
 ): Promise<CheckoutStart> {
   if (!config(env).newebpay) throw new Error("payments not configured");
   const paymentId = randomId("pay");
   const t = now();
   await env.DB.prepare(
-    "INSERT INTO payments (id, owner_type, owner_id, kind, job_id, amount_cents, currency, provider, provider_order_no, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'twd', 'newebpay', ?, 'pending', ?, ?)",
+    "INSERT INTO payments (id, owner_type, owner_id, kind, job_id, record_id, amount_cents, currency, provider, provider_order_no, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'twd', 'newebpay', ?, 'pending', ?, ?)",
   )
-    .bind(paymentId, opts.owner.type, opts.owner.id, opts.kind, opts.jobId ?? null, opts.amountCents, paymentId, t, t)
+    .bind(paymentId, opts.owner.type, opts.owner.id, opts.kind, opts.jobId ?? null, opts.recordId ?? null, opts.amountCents, paymentId, t, t)
     .run();
-  if (opts.jobId) await env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'pending', updated_at = ? WHERE id = ?").bind(now(), opts.jobId).run();
+  if (opts.kind === "job" && opts.jobId) await env.DB.prepare("UPDATE jobs SET payment_method = 'checkout', payment_status = 'pending', updated_at = ? WHERE id = ?").bind(now(), opts.jobId).run();
   return { paymentId, url: new URL(`/api/billing/newebpay/checkout/${paymentId}`, config(env).appUrl).toString() };
+}
+
+/** Total paid voluntary tips for a record or its job, in the active payment provider's currency. */
+export async function tipsTotalFor(env: Env, ref: { recordId?: string | null; jobId?: string | null }): Promise<{ total: number; currency: "twd" | "usd" }> {
+  const currency: "twd" | "usd" = config(env).paymentProvider === "newebpay" ? "twd" : "usd";
+  const conds: string[] = [];
+  const params: unknown[] = [currency];
+  if (ref.recordId) {
+    conds.push("record_id = ?");
+    params.push(ref.recordId);
+  }
+  if (ref.jobId) {
+    conds.push("job_id = ?");
+    params.push(ref.jobId);
+  }
+  if (!conds.length) return { total: 0, currency };
+  const row = await first<{ total: number | null }>(env.DB, `SELECT COALESCE(SUM(amount_cents), 0) AS total FROM payments WHERE kind = 'tip' AND status = 'paid' AND currency = ? AND (${conds.join(" OR ")})`, ...params);
+  return { total: row?.total ?? 0, currency };
 }
 
 /**
@@ -143,8 +161,9 @@ interface PaymentRow {
   id: string;
   owner_type: "user" | "guest";
   owner_id: string;
-  kind: "job" | "topup";
+  kind: "job" | "topup" | "tip";
   job_id: string | null;
+  record_id?: string | null;
   amount_cents: number;
   stripe_payment_intent_id: string | null;
   status: string;
@@ -155,13 +174,22 @@ interface PaymentRow {
 
 /**
  * Settle a completed job at its exact cost (never above the quote cap).
+ * Free: record the actual cost for display and keep payment_status = 'waived'.
  * Wallet: release the hold and debit the exact amount (one transaction).
  * Checkout: refund what was paid above the exact cost (but not below Stripe's floor).
  */
 export async function settleJob(env: Env, jobId: string, receipt: Receipt): Promise<void> {
-  const job = await first<JobPayRow & { preview: number }>(env.DB, "SELECT id, owner_type, owner_id, quote_micros, payment_method, payment_status, preview FROM jobs WHERE id = ?", jobId);
+  const job = await first<JobPayRow & { preview: number; final_cost_micros: number | null }>(env.DB, "SELECT id, owner_type, owner_id, quote_micros, payment_method, payment_status, preview, final_cost_micros FROM jobs WHERE id = ?", jobId);
   if (!job || job.payment_status === "settled") return;
   const total = receipt.totalMicros;
+  if (job.payment_method === "free") {
+    if (job.final_cost_micros != null && job.payment_status === "waived") return;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET payment_status = 'waived', final_cost_micros = ?, updated_at = ? WHERE id = ?").bind(total, now(), jobId),
+      auditStmt(env.DB, { actorType: "system", action: "job.free_settled", targetType: "job", targetId: jobId, meta: { total } }),
+    ]);
+    return;
+  }
   if (job.preview) {
     // generate-then-pay: remember the exact cost; the record unlocks when it is paid
     await env.DB.batch([

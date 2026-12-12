@@ -85,6 +85,7 @@ export interface JobDTO {
   paymentMethod: "wallet" | "checkout" | "free" | null;
   paymentStatus: string;
   recordId: string | null;
+  tips?: { total: number; currency: "twd" | "usd" };
   audioDeletedAt: number | null;
   uploads: UploadDTO[];
   events: JobEventDTO[];

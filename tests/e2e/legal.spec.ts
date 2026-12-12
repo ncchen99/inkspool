@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 /** NewebPay store review: TWD pricing, refund policy, privacy and support contacts are public. */
 test("pricing, terms, privacy and support contacts are visible without signing in or uploading", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("pricing-strip")).toContainText("新台幣計價");
+  await expect(page.getByTestId("pricing-strip")).toContainText("免費使用");
   await expect(page.locator("body")).not.toContainText("最低 NT$30");
   const footer = page.getByTestId("site-footer");
   await expect(footer).toContainText("support@inkspool.app");

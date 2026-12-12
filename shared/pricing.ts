@@ -835,6 +835,14 @@ export type PaymentProvider = "newebpay" | "stripe";
 /** NewebPay（藍新金流）: flat 2.8 %, no fixed fee, so no minimum beyond the smallest whole amount (NT$1). */
 export const NEWEBPAY_PRICING = { minChargeTwd: 1, topupOptionsTwd: [100, 300, 500] as const };
 
+/** Voluntary tipping presets and bounds (whole TWD for NewebPay; USD cents for Stripe). */
+export const TIP_PRESETS_TWD = [10, 20, 50, 100] as const;
+export const TIP_MIN_TWD = 1;
+export const TIP_MAX_TWD = 50_000;
+export const TIP_PRESETS_USD_CENTS = [100, 300, 500] as const;
+export const TIP_MIN_USD_CENTS = 50;
+export const TIP_MAX_USD_CENTS = 500_000;
+
 /** What a one-off checkout charges, in the provider's currency (TWD whole dollars or USD cents). */
 export interface PayAdvice {
   provider: PaymentProvider;
@@ -1009,6 +1017,14 @@ export function formatUsd(micros: number, opts: { precise?: boolean } = {}): str
 export function formatTwd(micros: number, rate: number): string {
   const twd = (micros / MICROS_PER_USD) * rate;
   return `≈ NT$${twd < 10 ? twd.toFixed(1) : Math.round(twd).toLocaleString("en-US")}`;
+}
+
+/** Compact TWD cost display without the leading "≈ " (e.g. "NT$4.5" or "NT$32"). */
+export function formatTwdAmount(micros: number, rate: number): string {
+  const twd = (micros / MICROS_PER_USD) * rate;
+  if (twd <= 0) return "NT$0";
+  if (twd < 10) return `NT$${Math.max(0.1, Math.round(twd * 10) / 10).toFixed(1)}`;
+  return `NT$${Math.round(twd).toLocaleString("en-US")}`;
 }
 
 export function formatMinutes(minutes: number): string {

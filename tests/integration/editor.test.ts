@@ -91,7 +91,7 @@ describe("inline editor & AI revisions", () => {
     expect(html).not.toContain("{{asset:");
   });
 
-  it("block-scoped AI revision patches only the selected block, bills exactly, and can be undone", async () => {
+  it("block-scoped AI revision patches only the selected block, tracks cost for free, and can be undone", async () => {
     const article = await getArticle(id);
     const target = /<p data-block-id="(b-[a-z2-9]{8})"/.exec(article)![1]!;
     const others = article.replace(new RegExp(`<p data-block-id="${target}">[\\s\\S]*?</p>`), "");
@@ -102,8 +102,8 @@ describe("inline editor & AI revisions", () => {
     });
     expect(r.status).toBe(200);
     expect(r.body.message.costMicros).toBeGreaterThan(0);
-    expect(r.body.chargedVia).toBe("owe"); // guest without wallet: accrues under the Stripe floor
-    expect(r.body.owedMicros).toBe(r.body.message.costMicros);
+    expect(r.body.chargedVia).toBe("free");
+    expect(r.body.owedMicros).toBe(0);
     expect(r.body.tokens.cacheWrite).toBeGreaterThan(0);
     const after = await getArticle(id);
     expect(after).toContain("已依指示修改：精簡這段文字");
@@ -130,11 +130,11 @@ describe("inline editor & AI revisions", () => {
     expect(await getArticle(id)).toContain("會後補充（不在錄音裡）");
   });
 
-  it("refuses AI turns once the unpaid balance would pass the Stripe floor (guests)", async () => {
-    await env.DB.prepare("UPDATE owner_balances SET owed_micros = 499000 WHERE owner_id = ?").bind((await b.me()).guest!.id).run();
-    const r = await b.json<{ error: { code: string } }>(`/api/records/${id}/chat`, { json: { scope: "document", instruction: "整理成待辦清單" } });
-    expect(r.status).toBe(402);
-    expect(r.body.error.code).toBe("login_required");
+  it("does not block guest AI turns on unpaid balance in free tipping mode", async () => {
+    const r = await b.json<{ chargedVia: string; message: { costMicros: number } }>(`/api/records/${id}/chat`, { json: { scope: "document", instruction: "整理成待辦清單" } });
+    expect(r.status).toBe(200);
+    expect(r.body.chargedVia).toBe("free");
+    expect(r.body.message.costMicros).toBeGreaterThan(0);
   });
 
   it("republishes the current version to the same short link", async () => {
@@ -163,7 +163,7 @@ describe("inline editor & AI revisions", () => {
     expect((await b.json(`/api/records/${id}/content`, { method: "PUT", json: { article: await getArticle(id), baseRev: st.body.rev }, noCsrf: true })).status).toBe(403);
   });
 
-  it("wallet users are debited exactly and owed balances settle on top-up", async () => {
+  it("wallet users keep their balance on free AI turns while legacy owed balances settle on top-up", async () => {
     const u = new Browser();
     await u.me();
     await u.json("/api/auth/email/start", { json: { email: "editor@example.edu" } });
@@ -178,8 +178,9 @@ describe("inline editor & AI revisions", () => {
     let w = await u.json<{ balanceMicros: number }>("/api/wallet");
     expect(w.body.balanceMicros).toBe(3_000_000 - 12_345);
     const r = await u.json<{ chargedVia: string; message: { costMicros: number } }>(`/api/records/${rid}/chat`, { json: { scope: "document", instruction: "把結論寫得更精簡" } });
-    expect(r.body.chargedVia).toBe("wallet");
+    expect(r.body.chargedVia).toBe("free");
+    expect(r.body.message.costMicros).toBeGreaterThan(0);
     w = await u.json("/api/wallet");
-    expect(w.body.balanceMicros).toBe(3_000_000 - 12_345 - r.body.message.costMicros);
+    expect(w.body.balanceMicros).toBe(3_000_000 - 12_345);
   });
 });

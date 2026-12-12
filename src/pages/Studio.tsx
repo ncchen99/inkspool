@@ -12,7 +12,7 @@ import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDuration, PICKER_ACCEPT } from "../../shared/files";
-import { formatPayAmount, formatUsd, type Mode, type Quote } from "../../shared/pricing";
+import { formatPayAmount, type Mode, type Quote } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type UploadKind } from "../../shared/types";
 
 type ItemState = "preparing" | "uploading" | "done" | "error";
@@ -47,9 +47,17 @@ const KIND_LABEL = { audio: "studio.kindAudio", slides: "studio.kindSlides", pho
 
 export function Studio() {
   const { me, refresh } = useSession();
-  const { navigate } = useRouter();
+  const { navigate, search } = useRouter();
   const { t, locale } = useI18n();
   const toast = useToast();
+  useEffect(() => {
+    const tipped = Number(search.get("tipped") ?? "0");
+    if (tipped > 0) {
+      const currency = me?.features.paymentProvider === "stripe" ? "usd" : "twd";
+      toast({ tone: "success", text: t("tip.thanksToast", { amount: formatPayAmount(currency, tipped) }) });
+      navigate("/", { replace: true });
+    }
+  }, [search, navigate, toast, t, me?.features.paymentProvider]);
   const [job, setJob] = useState<JobDTO | null>(null);
   const jobRef = useRef<Promise<JobDTO> | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -64,10 +72,8 @@ export function Studio() {
   const [altOpen, setAltOpen] = useState(false);
   const reduced = !!useReducedMotion();
   const [quote, setQuote] = useState<Quote | null>(null);
-  const [preview, setPreview] = useState<{ eligible: boolean; reason: string | null } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [paymentChoice, setPayment] = useState<"preview" | "wallet" | "checkout" | null>(null);
   /** bumps when uploads that are not file rows (PDF page images) finish, so the quote refreshes */
   const [assetRev, setAssetRev] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -193,9 +199,8 @@ export function Studio() {
     const timer = setTimeout(async () => {
       try {
         await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
-        const q = await api<{ quote: Quote; preview?: { eligible: boolean; reason: string | null } }>(`/api/jobs/${job.id}/quote`);
+        const q = await api<{ quote: Quote }>(`/api/jobs/${job.id}/quote`);
         setQuote(q.quote);
-        setPreview(q.preview ?? null);
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) return;
         toast({ tone: "error", text: errorText(e, tRef.current) });
@@ -204,31 +209,19 @@ export function Studio() {
     return () => clearTimeout(timer);
   }, [job, mode, byoai, options, context, uploadedCount, assetRev, toast]);
 
-  const balance = me?.user?.walletBalanceMicros ?? 0;
-  const walletOk = !!(quote && me?.user && balance >= quote.capMicros);
-  const previewOk = !!preview?.eligible;
-  // default: preview first when allowed, else the wallet when it covers the cap, else one-off checkout
-  const payment: "preview" | "wallet" | "checkout" =
-    paymentChoice === "preview" && previewOk ? "preview" : paymentChoice === "wallet" && walletOk ? "wallet" : paymentChoice === "checkout" ? "checkout" : previewOk ? "preview" : walletOk ? "wallet" : "checkout";
-  const paymentsOff = payment === "checkout" && me != null && !me.features.stripe;
-  const twd = quote?.pay?.currency === "twd";
-
   const hasAudio = items.some((i) => i.kind === "audio");
   const busy = items.some((i) => i.state === "uploading" || i.state === "preparing");
   const audioDone = items.some((i) => i.kind === "audio" && i.state === "done");
   const totalAudioMs = items.filter((i) => i.kind === "audio").reduce((a, i) => a + (i.durationMs ?? 0), 0);
 
-  const start = async (method: "preview" | "wallet" | "checkout") => {
+  const start = async () => {
     if (!job) return;
     setStarting(true);
     try {
       await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
-      const r = await api<{ status: string; checkoutUrl?: string }>(`/api/jobs/${job.id}/start`, { json: { payment: method } });
-      if (r.checkoutUrl) window.location.assign(r.checkoutUrl);
-      else {
-        void refresh();
-        navigate(`/jobs/${job.id}`);
-      }
+      await api<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "free" } });
+      void refresh();
+      navigate(`/jobs/${job.id}`);
     } catch (e) {
       toast({ tone: "error", text: errorText(e, t) });
       setStarting(false);
@@ -439,55 +432,12 @@ export function Studio() {
           <aside className="studio-side" aria-label={t("studio.optionsAria")}>
             <div className="side-card">
               <h2 className="section-title">{t("studio.costTitle")}</h2>
-              {quote && audioDone ? <QuoteLedger quote={quote} rate={me?.usdTwdRate ?? 32} transcriptMode={mode === "transcript" && !byoai} /> : <p className="muted">{t("studio.costPending")}</p>}
+              {quote && audioDone ? <QuoteLedger quote={quote} rate={me?.usdTwdRate ?? 32} transcriptMode={mode === "transcript" && !byoai} free /> : <p className="muted">{t("studio.costPending")}</p>}
               {quote && audioDone && (
                 <div className="pay">
-                  {previewOk || me?.user ? (
-                    <div className="pay-choice" role="radiogroup" aria-label={t("pay.methodAria")}>
-                      {previewOk && (
-                        <label className={payment === "preview" ? "is-on" : ""} data-testid="pay-preview">
-                          <input type="radio" name="pay" checked={payment === "preview"} onChange={() => setPayment("preview")} />
-                          <span>
-                            {t("pay.preview")} <small>{t("pay.previewShort")}</small>
-                          </span>
-                        </label>
-                      )}
-                      {me?.user && (
-                      <label className={payment === "wallet" ? "is-on" : ""} data-testid="pay-wallet">
-                        <input type="radio" name="pay" checked={payment === "wallet"} disabled={balance < quote.capMicros} onChange={() => setPayment("wallet")} />
-                        <span>
-                          {t("pay.wallet")} <span className="mono">{formatUsd(balance)}</span>
-                          {balance < quote.capMicros && <small>{t("pay.walletShort")}</small>}
-                        </span>
-                      </label>
-                      )}
-                      <label className={payment === "checkout" ? "is-on" : ""} data-testid="pay-checkout">
-                        <input type="radio" name="pay" checked={payment === "checkout"} onChange={() => setPayment("checkout")} />
-                        <span>
-                          {t("pay.checkout")} <span className="mono">{quote.pay ? formatPayAmount(quote.pay.currency, quote.pay.amount) : formatUsd(quote.stripe.checkoutCents * 10_000)}</span>
-                        </span>
-                      </label>
-                    </div>
-                  ) : null}
-                  {payment === "checkout" && (quote.pay?.belowFloor ?? quote.stripe.belowFloor) && !paymentsOff && (
-                    <p className="pay-line">{t("pay.minShort", { min: quote.pay ? formatPayAmount(quote.pay.currency, quote.pay.floor) : "US$0.50" })}</p>
-                  )}
-                  {!previewOk && preview?.reason && preview.reason !== "byoai" && <p className="pay-line">{t(`pay.previewOff.${preview.reason}`)}</p>}
-                  {paymentsOff && (
-                    <p className="alert alert-info" role="note" data-testid="payments-off">
-                      {t("unavailable.payments")}
-                    </p>
-                  )}
-                  <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy || paymentsOff} onClick={() => void start(payment)} data-testid="start-job">
-                    {busy ? t("studio.waitUploads") : payment === "preview" ? t("studio.startPreview") : payment === "wallet" ? t("studio.startWallet") : t("studio.startCheckout")}
+                  <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy} onClick={() => void start()} data-testid="start-job">
+                    {busy ? t("studio.waitUploads") : t("studio.startFree")}
                   </Button>
-                  {twd && payment !== "wallet" && (
-                    <ul className="pay-methods" aria-label={t("pay.methodsAria")}>
-                      {(me?.features.payMethods ?? ["card"]).map((m) => (m === "card" ? t("pay.card") : m === "atm" ? "ATM" : m)).map((m) => (
-                        <li key={m}>{m}</li>
-                      ))}
-                    </ul>
-                  )}
                   <p className="start-note">
                     <IconShield size={15} /> {t("studio.trustLine")}
                   </p>

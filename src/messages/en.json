@@ -62,7 +62,7 @@
     "storyCheck": "Check",
     "storyOffline": "Offline",
     "sample": "See a sample record",
-    "pricing": "Priced in New Taiwan dollars, pay for what you use"
+    "pricing": "Free to use · Tip if it helped"
   },
   "drop": {
     "title": "Add recordings and slides",
@@ -82,6 +82,7 @@
     "costPending": "The itemised cost appears once the audio is uploaded",
     "startWallet": "Reserve from wallet and start",
     "startCheckout": "Pay and start",
+    "startFree": "Start",
     "waitUploads": "Waiting for uploads",
     "privacyNote": "Audio deleted after transcription",
     "removeFile": "Remove {name}",
@@ -104,7 +105,7 @@
     "optionsAria": "Cost and start",
     "compactTitle": "New record",
     "startPreview": "Make a preview",
-    "trustLine": "Audio deleted after transcription · Failed jobs are free",
+    "trustLine": "Audio deleted after transcription · Free to use, tip if it helped",
     "intentAria": "This record",
     "noteLabel": "Anything to pay attention to? (optional)",
     "notePh": "Anything to pay attention to? (optional)",
@@ -195,8 +196,14 @@
     "capLong": "At most (quote cap)",
     "capOf": "cap {amount}",
     "note": "Billed at actual cost; failures are free.",
+    "noteFree": "Free to use right now. Actual AI cost is shown after the run; tipping is optional.",
+    "free": "Free",
+    "freeCostAside": "Est. AI cost {amount}",
     "actual": "Actual cost",
+    "actualCost": "Actual AI cost",
     "twd": "In TWD",
+    "usdRef": "In USD",
+    "paidFree": "Generated for free. If it helped, feel free to leave a tip.",
     "absorbed": "Usage went {amount} over the cap; Inkspool covered it.",
     "refundedCheckout": "The overpayment went back to your card (the US$0.50 Stripe minimum isn’t refundable).",
     "paidWallet": "The actual cost was taken from your wallet and the rest of the hold released.",
@@ -263,6 +270,7 @@
     "sectionWriting": "Writing part {n} of {total}",
     "sectionDesigning": "Laying out part {n} of {total}",
     "receiptTitle": "Receipt",
+    "costTitle": "Cost breakdown",
     "payClosed": "Closed the payment window? Start again from New; you won’t be charged for this one.",
     "logTitle": "Activity ({n})",
     "cancel": "Cancel this job",
@@ -300,6 +308,7 @@
     "more": "More",
     "verify": "Cross-check report",
     "receipt": "Receipt",
+    "costAndTip": "Cost & tip",
     "moveTo": "Move to folder",
     "moveOut": "Remove from folder",
     "moved": "Moved to “{name}”",
@@ -445,6 +454,7 @@
     "inputAria": "Revision instruction",
     "send": "Send",
     "estimate": "About {est} (at most {cap}); you pay Claude’s actual cost only",
+    "estimateFree": "AI edits are free (est. cost {est})",
     "owed": "Unpaid {amount}",
     "chips": {
       "shorten": "Shorten",
@@ -596,7 +606,8 @@
     "preview_daily_limit": "Today's free preview is used. You can pay upfront",
     "preview_too_long": "Recordings over 30 minutes are paid upfront",
     "preview_byoai": "Asset packs are paid upfront",
-    "already_paid": "Already unlocked"
+    "already_paid": "Already unlocked",
+    "bad_amount": "Invalid amount, please try again"
   },
   "mascot": {
     "idle": "Moku is waiting for your recording",
@@ -629,13 +640,13 @@
   "faq": {
     "title": "Questions",
     "q1": "Do I need an account?",
-    "a1": "No. Pay once and go; sign in with email when you want a wallet or a library",
-    "q2": "What does a record cost?",
-    "a2": "A one-hour recording costs about NT$15 (transcript) to NT$100 (crafted record), with no minimum. You see a cap before each run and are never charged above it",
+    "a1": "No. Drop in a recording and start for free; sign in with email to keep your library across devices",
+    "q2": "Is it really free? What does a run cost?",
+    "a2": "Yes, generation, downloads, editing and sharing are free right now. We show our actual AI cost after each run (about NT$25–105 per hour of audio); tipping is completely optional",
     "q3": "Is my audio used for training?",
     "a3": "No. Original audio is deleted after transcription, and the paid APIs we use don't train on customer data under their terms",
     "q4": "I already pay for Claude or ChatGPT",
-    "a4": "Pick Bring your own AI: pay only for transcription and paste the bundle and prompt into your own assistant"
+    "a4": "Pick AI pack: we transcribe and cross-check for free, and you paste the bundle and prompt into your own assistant"
   },
   "jobErrors": {
     "generation_refused": "Claude declined to process this content. Nothing was charged",
@@ -680,5 +691,17 @@
   "jobPill": {
     "label": "{n} in progress",
     "go": "View →"
+  },
+  "tip": {
+    "aria": "Cost and optional tip",
+    "cost": "This run cost ~{amount}",
+    "prompt": "Free to use · Leave a tip",
+    "custom": "Other",
+    "customAria": "Custom tip amount",
+    "send": "Tip",
+    "badAmount": "Enter a valid tip amount",
+    "thanked": "Thanks for your {amount} tip",
+    "again": "Tip again",
+    "thanksToast": "Thank you for your {amount} tip!"
   }
 }

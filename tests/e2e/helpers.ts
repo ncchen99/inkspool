@@ -28,13 +28,10 @@ export function wavFile(seconds = 3, rate = 16000): string {
   return p;
 }
 
-/** Pick "pay now" explicitly: the free preview is the default while this browser/IP is eligible. */
-export async function choosePayNow(page: Page): Promise<void> {
-  const radio = page.getByTestId("pay-checkout");
-  if (await radio.count()) await radio.click();
-}
+/** Start flow is now free by default; kept as a no-op helper for call-site compatibility. */
+export async function choosePayNow(_page: Page): Promise<void> {}
 
-/** Guest flow: upload → pay (mock checkout) → wait for the record. Returns the record URL path. */
+/** Guest flow: upload → free start → wait for the record. Returns the record URL path. */
 export async function createRecord(page: Page, opts: { title?: string; file?: string } = {}): Promise<string> {
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', opts.file ?? wavFile(3));
@@ -44,10 +41,7 @@ export async function createRecord(page: Page, opts: { title?: string; file?: st
     await page.getByTestId("studio-note").fill(opts.title);
   }
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
-  await choosePayNow(page);
   await page.getByTestId("start-job").click();
-  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
-  await page.getByTestId("mock-pay").click();
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("stage-delete")).toHaveClass(/is-done/);

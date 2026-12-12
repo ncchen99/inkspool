@@ -20,7 +20,7 @@ import { base64urlDecode, hmacB64, randomId, timingSafeEqual } from "../lib/secu
 import { cleanMultiline, cleanText } from "../lib/security/escape";
 import { checkLimit } from "../lib/security/ratelimit";
 import { canGenerate, canTranscribe } from "../lib/providers";
-import { checkoutCentsForQuote, holdFromWallet, paymentsAvailable, startCheckout } from "../lib/billing/charges";
+import { checkoutCentsForQuote, holdFromWallet, paymentsAvailable, startCheckout, tipsTotalFor } from "../lib/billing/charges";
 import { transition, TERMINAL } from "../lib/jobs/state";
 import { dispatchJob } from "../lib/jobs/runner";
 
@@ -113,9 +113,10 @@ function uploadDto(u: UploadRow): UploadDTO {
 }
 
 export async function jobDto(env: Env, job: JobRow): Promise<JobDTO> {
-  const [uploads, events] = await Promise.all([
+  const [uploads, events, tips] = await Promise.all([
     all<UploadRow>(env.DB, "SELECT * FROM uploads WHERE job_id = ? AND status != 'aborted' ORDER BY kind, position, created_at", job.id),
     all<{ stage: string; message: string; created_at: number }>(env.DB, "SELECT stage, message, created_at FROM job_events WHERE job_id = ? ORDER BY created_at, rowid", job.id),
+    job.status === "completed" ? tipsTotalFor(env, { recordId: job.record_id, jobId: job.id }) : Promise.resolve(undefined),
   ]);
   return {
     id: job.id,
@@ -134,6 +135,7 @@ export async function jobDto(env: Env, job: JobRow): Promise<JobDTO> {
     paymentMethod: job.payment_method,
     paymentStatus: job.payment_status,
     recordId: job.status === "completed" ? job.record_id : null,
+    ...(tips ? { tips } : {}),
     audioDeletedAt: job.audio_deleted_at,
     uploads: uploads.map(uploadDto),
     events: events.map((e) => ({ stage: e.stage, message: e.message, createdAt: e.created_at })),
@@ -249,8 +251,8 @@ jobs.get("/api/jobs/:id/events", async (c) => {
 
 /** Expire a pending NewebPay payment older than its 15-minute trade limit; returns true if the job is back to draft. */
 async function expireStaleNewebpay(env: Env, jobId: string): Promise<boolean> {
-  const pending = await first<{ id: string; created_at: number }>(env.DB, "SELECT id, created_at FROM payments WHERE job_id = ? AND provider = 'newebpay' AND status = 'pending' ORDER BY created_at DESC LIMIT 1", jobId);
-  const paid = await first<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM payments WHERE job_id = ? AND status IN ('paid','partially_refunded')", jobId);
+  const pending = await first<{ id: string; created_at: number }>(env.DB, "SELECT id, created_at FROM payments WHERE job_id = ? AND kind = 'job' AND provider = 'newebpay' AND status = 'pending' ORDER BY created_at DESC LIMIT 1", jobId);
+  const paid = await first<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM payments WHERE job_id = ? AND kind = 'job' AND status IN ('paid','partially_refunded')", jobId);
   if (!pending || (paid?.n ?? 0) > 0 || now() - pending.created_at < 16 * 60_000) return false;
   await env.DB.prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), pending.id).run();
   return transition(env.DB, jobId, "awaiting_payment", "draft", "付款頁逾時，可以重新付款").then(() => true).catch(() => false);
@@ -305,7 +307,7 @@ jobs.get("/api/jobs/:id/quote", async (c) => {
   return c.json({ quote: q, audioDurationMs: durationMs, usdTwdRate: config(c.env).usdTwdRate, preview: { eligible: !blocked, reason: blocked } });
 });
 
-const StartBody = z.object({ payment: z.enum(["wallet", "checkout", "preview"]) });
+const StartBody = z.object({ payment: z.enum(["free", "wallet", "checkout", "preview"]).default("free") });
 
 jobs.post("/api/jobs/:id/start", async (c) => {
   const owner = requireOwner(c);
@@ -324,6 +326,14 @@ jobs.post("/api/jobs/:id/start", async (c) => {
   if (durationMs > MAX_TOTAL_AUDIO_MS) throw badRequest("錄音總長超過 6 小時，請分成兩份處理", "too_long");
   await c.env.DB.prepare("UPDATE jobs SET quote_json = ?, quote_micros = ?, audio_duration_ms = ?, updated_at = ? WHERE id = ? AND status = 'draft'").bind(JSON.stringify(q), q.capMicros, durationMs, now(), job.id).run();
   const locked = (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!;
+
+  if (payment === "free") {
+    // Free generation + voluntary tipping: full unlocked record, actual cost shown after completion.
+    await c.env.DB.prepare("UPDATE jobs SET payment_method = 'free', payment_status = 'waived', preview = 0, updated_at = ? WHERE id = ? AND status = 'draft'").bind(now(), job.id).run();
+    await transition(c.env.DB, job.id, "draft", "queued", "免費開始整理");
+    await dispatchJob(c.env, c.executionCtx, job.id);
+    return c.json({ status: "queued" as const, job: await jobDto(c.env, (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!) });
+  }
 
   if (payment === "preview") {
     // generate first, pay to unlock: ≤ 30 min, one unpaid record at a time, one preview per IP per 24 h

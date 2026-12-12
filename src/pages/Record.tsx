@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Shell } from "../components/Shell";
 import { Moku } from "../components/mascot/Moku";
 import { ReceiptLedger } from "../components/CostLedger";
+import { TipStrip } from "../components/TipStrip";
 import { ShareDrawer } from "../components/ShareDrawer";
 import { ReportDrawer } from "../components/ReportDrawer";
 import { Button, Confirm, Drawer, Empty, Spinner, useToast } from "../components/ui";
@@ -19,6 +20,7 @@ interface RecordResponse {
   record: RecordDTO;
   receipt: Receipt | null;
   paymentMethod: string | null;
+  tips?: { total: number; currency: "twd" | "usd" };
   audioDeletion: { at: number; verified?: boolean } | null;
   /** present while the record is an unpaid generate-then-pay preview */
   unlock?: { totalMicros: number; pay: PayAdvice } | null;
@@ -99,6 +101,7 @@ export function Menu({ label, icon, children, testId, iconOnly = false }: { labe
 export interface EditorSlots {
   meta: ReactNode;
   actions: ReactNode;
+  tipBar?: ReactNode;
   openShare: () => void;
   openReport: () => void;
 }
@@ -119,12 +122,33 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   const dateFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
 
   const [rev, setRev] = useState(0);
+  const [tipDismissed, setTipDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(`inkspool-tip-dismissed:${id}`) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const dismissTip = () => {
+    setTipDismissed(true);
+    try {
+      sessionStorage.setItem(`inkspool-tip-dismissed:${id}`, "1");
+    } catch {
+      /* private mode */
+    }
+  };
   useEffect(() => {
     if (search.get("unlocked") === "1") {
       toast({ tone: "success", text: t("unlock.done") });
       navigate(`/records/${id}`, { replace: true });
     }
-  }, [search, id, navigate, toast, t]);
+    const tipped = Number(search.get("tipped") ?? "0");
+    if (tipped > 0) {
+      const currency = me?.features.paymentProvider === "stripe" ? "usd" : "twd";
+      toast({ tone: "success", text: t("tip.thanksToast", { amount: formatPayAmount(currency, tipped) }) });
+      navigate(`/records/${id}`, { replace: true });
+    }
+  }, [search, id, navigate, toast, t, me?.features.paymentProvider]);
   useEffect(() => {
     api<RecordResponse>(`/api/records/${id}`)
       .then(setData)
@@ -200,6 +224,19 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   );
 
   const unpaid = r.paymentStatus === "unpaid" && !!data.unlock;
+  const tipBar = !unpaid && !tipDismissed && data.receipt ? (
+    <TipStrip
+      variant="bar"
+      costMicros={data.receipt.totalMicros}
+      rate={me?.usdTwdRate ?? 32}
+      recordId={r.id}
+      jobId={r.jobId ?? undefined}
+      tippedTotal={data.tips?.total ?? 0}
+      tippedCurrency={data.tips?.currency}
+      onOpenReceipt={() => setReceipt(true)}
+      onDismiss={dismissTip}
+    />
+  ) : null;
   const actions = unpaid ? null : (
     <>
       <Menu label={t("record.download")} icon={<IconDownload size={18} />} testId="download-menu" iconOnly>
@@ -240,7 +277,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
             </button>
             {data.receipt && (
               <button role="menuitem" className="menu-item" onClick={() => (close(), setReceipt(true))}>
-                <IconDownload size={18} /> {t("record.receipt")}
+                <IconDownload size={18} /> {data.paymentMethod === "free" ? t("record.costAndTip") : t("record.receipt")}
               </button>
             )}
             <div className="menu-sep" role="separator" />
@@ -283,7 +320,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
           <UnlockBar recordId={r.id} unlock={data.unlock!} onUnlocked={() => setRev((n) => n + 1)} />
         </div>
       ) : editor && r.kind === "html" ? (
-        editor(r, setRecord, { meta, actions, openShare: () => setShare(true), openReport: () => setReport(true) })
+        editor(r, setRecord, { meta, actions, tipBar, openShare: () => setShare(true), openReport: () => setReport(true) })
       ) : (
         <div className="doc">
           <header className="doc-bar">
@@ -295,6 +332,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
             </div>
             <div className="doc-bar-end">{actions}</div>
           </header>
+          {tipBar}
           {r.kind === "html" ? (
             <iframe className="doc-frame" title={r.title} src={`/r/${r.id}/view`} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" data-testid="record-frame" />
           ) : (
@@ -323,8 +361,21 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
       )}
       <ShareDrawer record={r} open={share} onClose={() => setShare(false)} onChange={setRecord} />
       <ReportDrawer recordId={r.id} open={report} onClose={() => setReport(false)} />
-      <Drawer open={receipt} onClose={() => setReceipt(false)} title={t("record.receipt")}>
-        {data.receipt && <ReceiptLedger receipt={data.receipt} rate={me?.usdTwdRate ?? 32} paidVia={data.paymentMethod} />}
+      <Drawer open={receipt} onClose={() => setReceipt(false)} title={data.paymentMethod === "free" ? t("record.costAndTip") : t("record.receipt")}>
+        {data.receipt && (
+          <div className="receipt-drawer">
+            <ReceiptLedger receipt={data.receipt} rate={me?.usdTwdRate ?? 32} paidVia={data.paymentMethod} />
+            <TipStrip
+              variant="card"
+              costMicros={data.receipt.totalMicros}
+              rate={me?.usdTwdRate ?? 32}
+              recordId={r.id}
+              jobId={r.jobId ?? undefined}
+              tippedTotal={data.tips?.total ?? 0}
+              tippedCurrency={data.tips?.currency}
+            />
+          </div>
+        )}
       </Drawer>
       <Confirm open={confirmDelete} title={t("record.deleteTitle")} body={t("record.deleteBody")} confirmLabel={t("record.delete")} danger onConfirm={() => (setConfirmDelete(false), void del())} onCancel={() => setConfirmDelete(false)} />
     </Shell>

@@ -62,7 +62,7 @@
     "storyCheck": "需確認",
     "storyOffline": "離線 HTML",
     "sample": "看成品範例",
-    "pricing": "新台幣計價，用多少付多少"
+    "pricing": "免費使用・喜歡再隨喜打賞"
   },
   "drop": {
     "title": "放進錄音與簡報",
@@ -82,6 +82,7 @@
     "costPending": "錄音上傳完就會算出費用",
     "startWallet": "從錢包預留並開始",
     "startCheckout": "付款並開始",
+    "startFree": "開始整理",
     "waitUploads": "等檔案上傳完",
     "privacyNote": "原始錄音轉完即刪",
     "removeFile": "移除 {name}",
@@ -104,7 +105,7 @@
     "optionsAria": "費用與開始",
     "compactTitle": "新紀錄",
     "startPreview": "先整理預覽",
-    "trustLine": "音檔轉完即刪・失敗不收費",
+    "trustLine": "音檔轉完即刪・免費使用，喜歡再隨喜打賞",
     "intentAria": "這份紀錄",
     "noteLabel": "有什麼想特別留意的？（選填）",
     "notePh": "有什麼想特別留意的？（選填）",
@@ -195,8 +196,14 @@
     "capLong": "最多（報價上限）",
     "capOf": "上限 {amount}",
     "note": "只收實際用量，失敗不收費",
+    "noteFree": "目前免費使用，完成後會顯示實際 AI 成本，歡迎隨喜打賞",
+    "free": "免費",
+    "freeCostAside": "本次 AI 成本約 {amount}",
     "actual": "實際費用",
+    "actualCost": "本次 AI 成本",
     "twd": "台幣參考",
+    "usdRef": "美元明細",
+    "paidFree": "這份紀錄免費生成。覺得有幫助的話，歡迎隨喜打賞支持我們。",
     "absorbed": "實際用量超過上限 {amount}，這部分由墨軸吸收。",
     "refundedCheckout": "多付的部分已退回原付款方式（Stripe 最低 US$0.50 的部分不退）。",
     "paidWallet": "已從錢包扣除實際金額，其餘預留已釋放。",
@@ -263,6 +270,7 @@
     "sectionWriting": "撰寫第 {n}／{total} 段",
     "sectionDesigning": "排版第 {n}／{total} 章",
     "receiptTitle": "收據",
+    "costTitle": "本次成本明細",
     "payClosed": "付款視窗關掉了？回到新紀錄重新開始就好，這筆不會收費。",
     "logTitle": "處理紀錄（{n}）",
     "cancel": "取消這個工作",
@@ -300,6 +308,7 @@
     "more": "更多",
     "verify": "比對與查證",
     "receipt": "收據",
+    "costAndTip": "成本與打賞",
     "moveTo": "移到資料夾",
     "moveOut": "移出資料夾",
     "moved": "已移到「{name}」",
@@ -445,6 +454,7 @@
     "inputAria": "修改指示",
     "send": "送出",
     "estimate": "這次約 {est}（最多 {cap}），只收 Claude 實際費用",
+    "estimateFree": "AI 修改免費（本次估算約 {est}）",
     "owed": "未付 {amount}",
     "chips": {
       "shorten": "精簡這段",
@@ -596,7 +606,8 @@
     "preview_daily_limit": "今天的免費預覽用完了，可以先付款",
     "preview_too_long": "超過 30 分鐘的錄音要先付款",
     "preview_byoai": "素材包要先付款",
-    "already_paid": "已經解鎖了"
+    "already_paid": "已經解鎖了",
+    "bad_amount": "金額不正確，請重新輸入"
   },
   "mascot": {
     "idle": "Moku 在等你的錄音",
@@ -629,13 +640,13 @@
   "faq": {
     "title": "常見問題",
     "q1": "要先註冊嗎？",
-    "a1": "不用。單次付款就能開始；想用錢包或保存紀錄再用 Email 登入",
-    "q2": "一份大概多少錢？",
-    "a2": "一小時錄音約 NT$15（逐字稿）到 NT$100（精緻圖文紀錄），沒有最低消費。開始前會列出上限，實際收費不會超過",
+    "a1": "不用。丟進錄音就能免費開始；想跨裝置保存紀錄再用 Email 登入",
+    "q2": "真的免費嗎？一份成本大概多少？",
+    "a2": "目前免費生成，完整結果可直接看、下載、編輯與分享。完成後會顯示這次的實際 AI 成本（一小時錄音約 NT$25–105），覺得好用再隨喜打賞就好",
     "q3": "錄音會被拿去訓練模型嗎？",
     "a3": "不會。原始音檔轉錄完立即刪除，我們用的付費 API 依各家條款不拿客戶資料訓練",
     "q4": "我已經有 Claude 或 ChatGPT 訂閱",
-    "a4": "選「自行使用 AI」，只付轉錄費，下載素材包和提示詞自己貼給 AI"
+    "a4": "選「AI 素材包」，一樣免費幫你轉錄比對，下載素材包和提示詞自己貼給 AI"
   },
   "jobErrors": {
     "generation_refused": "Claude 拒絕處理這段內容，沒有扣款",
@@ -680,5 +691,17 @@
   "jobPill": {
     "label": "{n} 份整理中",
     "go": "查看 →"
+  },
+  "tip": {
+    "aria": "本次成本與自由打賞",
+    "cost": "這次花了約 {amount}",
+    "prompt": "免費使用・隨喜打賞",
+    "custom": "其他",
+    "customAria": "自訂打賞金額",
+    "send": "打賞",
+    "badAmount": "請輸入正確的打賞金額",
+    "thanked": "謝謝打賞 {amount}",
+    "again": "再打賞",
+    "thanksToast": "謝謝你的 {amount} 打賞！"
   }
 }

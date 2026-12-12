@@ -193,4 +193,69 @@ describe("NewebPay MPG 2.0", () => {
     expect(res.status).toBe(200);
     expect((await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(paymentId).first<{ status: string }>())!.status).toBe("paid");
   });
+
+  it("free generation unlocks immediately, records actual cost, and accepts voluntary TWD tips via NewebPay", async () => {
+    const b = new Browser("203.0.113.90");
+    await b.me();
+    const { body: job } = await b.json<{ id: string }>("/api/jobs", { json: { mode: "editorial", context: { title: "自由打賞測試" } } });
+    await uploadFile(b, job.id, "audio", "a.wav", wavBytes(2));
+    // default payment is "free" — starts immediately with zero paywall
+    const started = await b.json<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "free" } });
+    expect(started.status).toBe(200);
+    expect(started.body.status).toBe("queued");
+    const done = await waitForJob(b, job.id);
+    expect(done.status, done.errorMessage ?? "").toBe("completed");
+    const recordId = done.recordId!;
+
+    // job recorded actual cost and stayed waived; record is immediately full & unlocked
+    const jobRow = await env.DB.prepare("SELECT payment_method, payment_status, final_cost_micros FROM jobs WHERE id = ?").bind(job.id).first<{ payment_method: string; payment_status: string; final_cost_micros: number }>();
+    expect(jobRow!.payment_method).toBe("free");
+    expect(jobRow!.payment_status).toBe("waived");
+    expect(jobRow!.final_cost_micros).toBeGreaterThan(0);
+    const rec0 = await b.json<{ record: { paymentStatus: string }; receipt: { totalMicros: number }; tips: { total: number; currency: string }; unlock: null }>(`/api/records/${recordId}`);
+    expect(rec0.body.record.paymentStatus).toBe("paid");
+    expect(rec0.body.unlock).toBeNull();
+    expect(rec0.body.receipt.totalMicros).toBeGreaterThan(0);
+    expect(rec0.body.tips).toEqual({ total: 0, currency: "twd" });
+    expect((await b.fetch(`/api/records/${recordId}/download.html`)).status).toBe(200);
+    expect((await b.fetch(`/api/records/${recordId}/editor`)).status).toBe(200);
+
+    // validation: reject bad amounts and foreign record ids
+    expect((await b.json("/api/tips", { json: { amount: 0, recordId } })).status).toBe(400);
+    expect((await b.json("/api/tips", { json: { amount: 100_000, recordId } })).status).toBe(400);
+    const stranger = new Browser("203.0.113.91");
+    await stranger.me();
+    expect((await stranger.json("/api/tips", { json: { amount: 10, recordId } })).status).toBe(404);
+
+    // 1-click NT$10 tip → NewebPay MPG → redirects back to the record with ?tipped=10
+    const t1 = await b.json<{ checkoutUrl: string; paymentId: string }>("/api/tips", { json: { amount: 10, recordId } });
+    expect(t1.status).toBe(200);
+    const { paymentId: p1, fields: f1 } = await throughGateway(b, t1.body.checkoutUrl);
+    const order1 = new URLSearchParams(await decryptTradeInfo(f1.TradeInfo!, K));
+    expect(order1.get("Amt")).toBe("10");
+    expect(order1.get("ItemDesc")).toContain("NT$10");
+    const paid1 = await b.fetch(`/dev/newebpay/${p1}/pay`, { method: "POST" });
+    expect(paid1.status).toBe(303);
+    expect(paid1.headers.get("location")).toBe(`/records/${recordId}?tipped=10`);
+
+    // duplicate notify is idempotent; job payment_method/status remain untouched
+    const dup = await signNotify({ Status: "SUCCESS", Result: { MerchantID: K.merchantId, Amt: 10, TradeNo: "TDUP10", MerchantOrderNo: p1 } }, K);
+    expect((await b.fetch("/api/webhooks/newebpay", form(dup))).status).toBe(200);
+    const jobAfterTip = await env.DB.prepare("SELECT status, payment_method, payment_status FROM jobs WHERE id = ?").bind(job.id).first<{ status: string; payment_method: string; payment_status: string }>();
+    expect(jobAfterTip).toEqual({ status: "completed", payment_method: "free", payment_status: "waived" });
+
+    // second tip (NT$20) accumulates; cancelled tip returns cleanly to /records/:id
+    const t2 = await b.json<{ checkoutUrl: string }>("/api/tips", { json: { amount: 20, recordId } });
+    const { paymentId: p2 } = await throughGateway(b, t2.body.checkoutUrl);
+    await b.fetch(`/dev/newebpay/${p2}/pay`, { method: "POST" });
+    const t3 = await b.json<{ checkoutUrl: string }>("/api/tips", { json: { amount: 50, recordId } });
+    const { paymentId: p3 } = await throughGateway(b, t3.body.checkoutUrl);
+    const cancelled = await b.fetch(`/dev/newebpay/${p3}/cancel`, { method: "POST" });
+    expect(cancelled.headers.get("location")).toBe(`/records/${recordId}`);
+
+    const rec1 = await b.json<{ tips: { total: number; currency: string } }>(`/api/records/${recordId}`);
+    expect(rec1.body.tips).toEqual({ total: 30, currency: "twd" });
+    const jobDtoRes = await b.json<{ tips: { total: number; currency: string } }>(`/api/jobs/${job.id}`);
+    expect(jobDtoRes.body.tips).toEqual({ total: 30, currency: "twd" });
+  });
 });

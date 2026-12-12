@@ -9,7 +9,7 @@ import { HttpError, badRequest, conflict, notFound, readJson, unavailable } from
 import { payAdvice } from "../../shared/pricing";
 import { applyWalletOps } from "../lib/billing/wallet";
 import { checkLimit } from "../lib/security/ratelimit";
-import { paymentsAvailable, startCheckout } from "../lib/billing/charges";
+import { paymentsAvailable, startCheckout, tipsTotalFor } from "../lib/billing/charges";
 import { requireOwner, type Owner } from "../lib/auth/identity";
 import { cleanText } from "../lib/security/escape";
 import { randomId, base64urlDecode } from "../lib/security/crypto";
@@ -77,17 +77,21 @@ records.get("/api/records", async (c) => {
 
 records.get("/api/records/:id", async (c) => {
   const row = await ownedRecord(c.env, c.req.param("id"), requireOwner(c));
-  // one jobs read (shared with the DTO) and an indexed audit lookup, in parallel
-  const [job, audit] = row.job_id
-    ? await Promise.all([
-        first<{ receipt_json: string | null; payment_method: string | null; audio_deleted_at: number | null; final_cost_micros: number | null }>(c.env.DB, "SELECT receipt_json, payment_method, audio_deleted_at, final_cost_micros FROM jobs WHERE id = ?", row.job_id),
-        first<{ meta_json: string; created_at: number }>(c.env.DB, "SELECT meta_json, created_at FROM audit_logs WHERE target_type = 'job' AND target_id = ? AND action = 'audio.deleted' ORDER BY created_at DESC LIMIT 1", row.job_id),
-      ])
-    : [null, null];
+  // one jobs read (shared with the DTO), indexed audit lookup, and paid tips total, in parallel
+  const [job, audit, tips] = await Promise.all([
+    row.job_id
+      ? first<{ receipt_json: string | null; payment_method: string | null; audio_deleted_at: number | null; final_cost_micros: number | null }>(c.env.DB, "SELECT receipt_json, payment_method, audio_deleted_at, final_cost_micros FROM jobs WHERE id = ?", row.job_id)
+      : Promise.resolve(null),
+    row.job_id
+      ? first<{ meta_json: string; created_at: number }>(c.env.DB, "SELECT meta_json, created_at FROM audit_logs WHERE target_type = 'job' AND target_id = ? AND action = 'audio.deleted' ORDER BY created_at DESC LIMIT 1", row.job_id)
+      : Promise.resolve(null),
+    tipsTotalFor(c.env, { recordId: row.id, jobId: row.job_id }),
+  ]);
   return c.json({
     record: await recordDto(c.env, { ...row, audio_deleted_at: job?.audio_deleted_at ?? null }),
     receipt: parseJson(job?.receipt_json, null),
     paymentMethod: job?.payment_method ?? null,
+    tips,
     audioDeletion: audit ? { at: audit.created_at, ...parseJson<{ keys?: string[]; verified?: boolean }>(audit.meta_json, {}), keys: undefined } : null,
     unlock: row.payment_status === "unpaid" ? unlockInfo(c.env, job?.final_cost_micros ?? 0) : null,
   });

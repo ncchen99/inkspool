@@ -1,15 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { choosePayNow, createRecord, wavFile } from "./helpers";
+import { createRecord, wavFile } from "./helpers";
 
-/** Start a paid job in mock mode and land on its job page; returns the job id. */
+/** Start a free job in mock mode and land on its job page; returns the job id. */
 async function startPaidJob(page: Page): Promise<string> {
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', wavFile(2));
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
-  await choosePayNow(page);
   await page.getByTestId("start-job").click();
-  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
-  await page.getByTestId("mock-pay").click();
   // "commit": a routed, long-lived event stream can hold back the load event
   await page.waitForURL(/\/jobs\//, { waitUntil: "commit" });
   return new URL(page.url()).pathname.split("/").pop()!.split("?")[0]!;

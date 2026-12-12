@@ -287,6 +287,7 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           </button>
         </div>
       </header>
+      {slots.tipBar}
 
       {mode === "edit" && (
         <div className="format-bar" role="toolbar" aria-label={t("editor.formatAria")} title={t("editor.hint")}>
@@ -680,7 +681,7 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
         </form>
         {estimate && (
           <p className="ai-estimate mono">
-            {t("ai.estimate", { est: formatUsd(followUp ? estimate.cachedEstimateMicros : estimate.estimateMicros, { precise: true }), cap: formatUsd(estimate.capMicros, { precise: true }) })}
+            {t("ai.estimateFree", { est: formatUsd(followUp ? estimate.cachedEstimateMicros : estimate.estimateMicros, { precise: true }) })}
             {state && state.owedMicros > 0 && <Badge tone="amber">{t("ai.owed", { amount: formatUsd(state.owedMicros, { precise: true }) })}</Badge>}
           </p>
         )}

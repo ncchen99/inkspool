@@ -30,18 +30,21 @@ export const TOPUP_PACKS_TWD = [100, 300, 500] as const;
 const PRICING: Record<Locale, LegalDoc> = {
   "zh-TW": {
     title: "收費標準（新台幣）",
-    lede: "用多少付多少。每次開始前先列出預估和上限，收費不會超過上限。",
+    lede: "目前免費生成、自由打賞。每次完成後會公開該次實際 AI 成本，你可以依心意隨喜支持。",
     updated: "2026 年 12 月 12 日更新",
     sections: [
       {
-        heading: "單次付款",
-        body: ["沒有最低消費。開始時先付上限金額，完成後依實際用量結算，沒用到的部分轉入錢包。工作失敗不收費，已付金額全數退回或轉入錢包。"],
+        heading: "免費使用與自由打賞",
+        body: [
+          "目前所有錄音整理、下載、編輯與分享皆免費使用，沒有最低消費，也不會自動續扣。",
+          "紀錄完成後會顯示該次的實際 AI 成本；如果你覺得好用，可以直接點選 NT$10、NT$20、NT$50、NT$100 或自訂金額打賞支持我們。",
+        ],
       },
       {
-        heading: "一小時錄音的參考價",
-        body: ["標準篇幅、不附簡報和照片的預估。實際金額依長度與附件而定，以開始前顯示的預估與上限為準。"],
+        heading: "一小時錄音的實際 AI 成本參考",
+        body: ["標準篇幅、不附簡報和照片的估算，讓你了解我們實際支出的 API 成本。實際金額依長度與附件而定。"],
         table: {
-          head: ["版型", "約略金額"],
+          head: ["版型", "約略成本"],
           rows: [
             ["完整逐字稿", "約 NT$25–30"],
             ["圖文紀錄・樸素", "約 NT$60–70"],
@@ -50,26 +53,29 @@ const PRICING: Record<Locale, LegalDoc> = {
         },
       },
       {
-        heading: "錢包儲值",
-        body: [`- ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join("、")} 三種方案`, "- 餘額沒有使用期限", "- 不會自動續扣或自動儲值", "用錢包付款只扣實際用量。"],
+        heading: "錢包儲值（既有餘額）",
+        body: [`- 提供 ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join("、")} 方案`, "- 餘額沒有使用期限", "- 不會自動續扣或自動儲值", "目前免費期間不會扣款，先前儲值的餘額隨時可申請退還。"],
       },
       { heading: "付款方式", body: ["透過藍新金流（NewebPay）付款，可用方式以結帳頁為準。墨軸不經手、不保存卡號。"] },
     ],
   },
   en: {
     title: "Pricing (New Taiwan dollars)",
-    lede: "Pay for what you use. Each run shows an estimate and a cap first; you are never charged above the cap.",
+    lede: "Free to use with voluntary tipping. We show the actual AI cost after every run; tip whatever you like if it helped.",
     updated: "Updated 12 December 2026",
     sections: [
       {
-        heading: "One-off payment",
-        body: ["No minimum. You pay the cap up front; after the run we settle the actual usage and add the rest to your wallet. Failed jobs are free: the full amount is refunded or credited to your wallet."],
+        heading: "Free generation & voluntary tipping",
+        body: [
+          "Generation, downloads, editing and sharing are free right now. No minimum, no subscription, and no automatic renewal.",
+          "After each run we show our actual AI cost. If it was useful, you can tip NT$10, NT$20, NT$50, NT$100 or any custom amount.",
+        ],
       },
       {
-        heading: "Typical price for a one-hour recording",
-        body: ["Standard length, no slides or photos. The estimate and cap shown before each run are what apply."],
+        heading: "Typical AI cost for a one-hour recording",
+        body: ["Standard length, no slides or photos. Shared for transparency so you can see what each run costs us."],
         table: {
-          head: ["Edition", "Approximate price"],
+          head: ["Edition", "Approximate cost"],
           rows: [
             ["Full transcript", "about NT$25–30"],
             ["Illustrated record, clean", "about NT$60–70"],
@@ -78,8 +84,8 @@ const PRICING: Record<Locale, LegalDoc> = {
         },
       },
       {
-        heading: "Wallet top-ups",
-        body: [`- Packs of ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join(" / ")}`, "- The balance never expires", "- No automatic renewal or automatic top-up", "Wallet payments deduct only the actual usage."],
+        heading: "Wallet top-ups (existing balances)",
+        body: [`- Packs of ${TOPUP_PACKS_TWD.map((n) => `NT$${n}`).join(" / ")}`, "- The balance never expires", "- No automatic renewal or automatic top-up", "Nothing is deducted while generation is free; existing balances can be refunded any time."],
       },
       { heading: "Payment methods", body: ["Processed by NewebPay (藍新金流); available methods are shown at checkout. Inkspool never handles or stores card numbers."] },
     ],

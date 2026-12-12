@@ -2,12 +2,15 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
 import { config, type Env } from "../env";
-import { NEWEBPAY_PRICING, TOPUP_OPTIONS_CENTS } from "../../shared/pricing";
+import { NEWEBPAY_PRICING, TIP_MAX_TWD, TIP_MAX_USD_CENTS, TIP_MIN_TWD, TIP_MIN_USD_CENTS, TOPUP_OPTIONS_CENTS } from "../../shared/pricing";
 import { twdToMicros } from "../lib/billing/newebpay";
 import type { LedgerEntryDTO } from "../../shared/types";
 import { all, auditStmt, first, now } from "../lib/db";
 import { HttpError, badRequest, readJson, unavailable } from "../lib/http";
-import { requireUser } from "../lib/auth/identity";
+import { ensureGuest, requireOwner, requireUser } from "../lib/auth/identity";
+import { checkLimit } from "../lib/security/ratelimit";
+import { ownedRecord } from "../lib/records/store";
+import { ownedJob } from "./jobs";
 import { verifyStripeSignature } from "../lib/billing/stripe";
 import { paymentsAvailable, refundJob, startCheckout, unlockPreviewRecord, webhookSecret } from "../lib/billing/charges";
 import { credit } from "../lib/billing/wallet";
@@ -82,6 +85,51 @@ billing.post("/api/wallet/topup", async (c) => {
   return c.json({ checkoutUrl: checkout.url });
 });
 
+const TipBody = z.object({
+  amount: z.number().int().positive(),
+  recordId: z.string().regex(/^rec_[a-z2-9]{20}$/).optional(),
+  jobId: z.string().regex(/^job_[a-z2-9]{20}$/).optional(),
+});
+
+/** Voluntary tip (自由打賞): one click straight into NewebPay (or Stripe), works for guests and users alike. */
+billing.post("/api/tips", async (c) => {
+  await ensureGuest(c);
+  const owner = requireOwner(c);
+  if (!(await checkLimit(c, "auth", `tip:${owner.id}`))) throw new HttpError(429, "rate_limited", "操作太頻繁，請稍後再試");
+  const { amount, recordId: rawRecordId, jobId: rawJobId } = await readJson(c, TipBody);
+  const cfg = config(c.env);
+  const twd = cfg.paymentProvider === "newebpay";
+  const min = twd ? TIP_MIN_TWD : TIP_MIN_USD_CENTS;
+  const max = twd ? TIP_MAX_TWD : TIP_MAX_USD_CENTS;
+  if (amount < min || amount > max) {
+    throw badRequest(twd ? `打賞金額需介於 NT$${min} 到 NT$${max.toLocaleString("en-US")} 之間` : `Tip must be between US$${(min / 100).toFixed(2)} and US$${(max / 100).toFixed(0)}`, "bad_amount");
+  }
+  if (!paymentsAvailable(c.env)) throw unavailable("付款服務尚未設定", "payments_unconfigured");
+  let recordId = rawRecordId;
+  let jobId = rawJobId;
+  if (recordId) {
+    const rec = await ownedRecord(c.env, recordId, owner);
+    jobId = rec.job_id ?? jobId;
+  } else if (jobId) {
+    const job = await ownedJob(c.env, jobId, owner);
+    if (job.record_id) recordId = job.record_id;
+  }
+  const basePath = recordId ? `/records/${recordId}` : jobId ? `/jobs/${jobId}` : "/";
+  const checkout = await startCheckout(c.env, {
+    owner,
+    kind: "tip",
+    recordId,
+    jobId,
+    amountCents: amount,
+    email: c.get("identity").user?.email ?? null,
+    productName: twd ? `墨軸 Inkspool 隨喜打賞 NT$${amount}` : `Inkspool Tip US$${(amount / 100).toFixed(2)}`,
+    description: "感謝支持墨軸 Inkspool",
+    successPath: `${basePath}?tipped=${amount}`,
+    cancelPath: basePath,
+  });
+  return c.json({ checkoutUrl: checkout.url, paymentId: checkout.paymentId });
+});
+
 interface StripeSession {
   id: string;
   object: string;
@@ -96,8 +144,9 @@ interface PaymentRow {
   id: string;
   owner_type: "user" | "guest";
   owner_id: string;
-  kind: "job" | "topup";
+  kind: "job" | "topup" | "tip";
   job_id: string | null;
+  record_id?: string | null;
   amount_cents: number;
   status: string;
   stripe_checkout_session_id: string | null;
@@ -130,6 +179,7 @@ async function onCheckoutPaid(env: Env, ctx: WaitUntil | null, s: StripeSession)
  * safe to fulfil again only where fulfilment is idempotent or provably not done (audit M3).
  */
 export async function paidButUnfulfilled(env: Env, pay: PaymentRow): Promise<boolean> {
+  if (pay.kind === "tip") return false;
   if (pay.kind === "topup") return true; // credit() is idempotent on topup:<id>
   if (!pay.job_id) return false;
   const job = await first<{ status: string; preview: number; record_id: string | null }>(env.DB, "SELECT status, preview, record_id FROM jobs WHERE id = ?", pay.job_id);
@@ -143,6 +193,7 @@ export async function paidButUnfulfilled(env: Env, pay: PaymentRow): Promise<boo
 }
 
 export async function fulfillPayment(env: Env, ctx: WaitUntil | null, pay: PaymentRow & { currency: string }): Promise<string> {
+  if (pay.kind === "tip") return "tip received";
   if (pay.kind === "topup") {
     if (pay.owner_type !== "user") return "ignored: guest topup";
     const twd = pay.currency === "twd";
@@ -201,7 +252,7 @@ export async function handleStripeWebhook(env: Env, ctx: WaitUntil | null, raw: 
       const pay = await first<PaymentRow>(env.DB, "SELECT * FROM payments WHERE stripe_checkout_session_id = ?", obj.id);
       if (pay && pay.status === "pending") {
         await env.DB.prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ?").bind(now(), pay.id).run();
-        if (pay.job_id) await transition(env.DB, pay.job_id, "awaiting_payment", "draft", "付款未完成，可以重新選擇付款方式").catch(() => false);
+        if (pay.kind === "job" && pay.job_id) await transition(env.DB, pay.job_id, "awaiting_payment", "draft", "付款未完成，可以重新選擇付款方式").catch(() => false);
         result = "expired";
       }
     }

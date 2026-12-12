@@ -180,7 +180,7 @@ publicRoutes.post("/dev/checkout/:session/:action", async (c) => {
   const cfg = config(c.env);
   if (!cfg.mock) return notFoundPage("Not found");
   const session = c.req.param("session");
-  const pay = await first<{ id: string; amount_cents: number; kind: string; job_id: string | null }>(c.env.DB, "SELECT id, amount_cents, kind, job_id FROM payments WHERE stripe_checkout_session_id = ?", session);
+  const pay = await first<{ id: string; amount_cents: number; kind: string; job_id: string | null; record_id: string | null }>(c.env.DB, "SELECT id, amount_cents, kind, job_id, record_id FROM payments WHERE stripe_checkout_session_id = ?", session);
   if (!pay) return notFoundPage("找不到這筆付款");
   const paid = c.req.param("action") === "pay";
   const event = {
@@ -188,11 +188,17 @@ publicRoutes.post("/dev/checkout/:session/:action", async (c) => {
     object: "event",
     type: paid ? "checkout.session.completed" : "checkout.session.expired",
     created: Math.floor(now() / 1000),
-    data: { object: { id: session, object: "checkout.session", amount_total: pay.amount_cents, currency: "usd", payment_status: paid ? "paid" : "unpaid", payment_intent: paid ? `pi_mock_${randomId("", 16)}` : null, metadata: { paymentId: pay.id, kind: pay.kind, ...(pay.job_id ? { jobId: pay.job_id } : {}) } } },
+    data: { object: { id: session, object: "checkout.session", amount_total: pay.amount_cents, currency: "usd", payment_status: paid ? "paid" : "unpaid", payment_intent: paid ? `pi_mock_${randomId("", 16)}` : null, metadata: { paymentId: pay.id, kind: pay.kind, ...(pay.job_id ? { jobId: pay.job_id } : {}), ...(pay.record_id ? { recordId: pay.record_id } : {}) } } },
   };
   const raw = JSON.stringify(event);
   const sig = await signStripePayload(raw, webhookSecret(c.env)!);
   await handleStripeWebhook(c.env, c.executionCtx, raw, sig);
-  const back = pay.job_id ? `/jobs/${pay.job_id}?${paid ? "paid=1" : "cancelled=1"}` : `/wallet?topup=${paid ? "success" : "cancelled"}`;
+  let back: string;
+  if (pay.kind === "tip") {
+    const base = pay.record_id ? `/records/${pay.record_id}` : pay.job_id ? `/jobs/${pay.job_id}` : "/";
+    back = paid ? `${base}?tipped=${pay.amount_cents}` : base;
+  } else {
+    back = pay.job_id ? `/jobs/${pay.job_id}?${paid ? "paid=1" : "cancelled=1"}` : `/wallet?topup=${paid ? "success" : "cancelled"}`;
+  }
   return c.redirect(back, 303);
 });

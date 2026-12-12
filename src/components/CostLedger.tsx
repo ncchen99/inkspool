@@ -1,5 +1,5 @@
 import type { LineItem, Quote, Receipt } from "../../shared/pricing";
-import { canonicalClaudeModel, formatTokens, formatTwd, formatUsd } from "../../shared/pricing";
+import { canonicalClaudeModel, formatTokens, formatTwd, formatTwdAmount, formatUsd } from "../../shared/pricing";
 import { formatMinutesL, useI18n } from "../lib/i18n";
 import { CropMarks } from "./ui";
 
@@ -17,17 +17,26 @@ function useLineText() {
 }
 
 /** Itemised bill in the voice of a printshop receipt: two columns, mono numbers, totals rule. */
-export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Quote; rate: number; transcriptMode?: boolean }) {
+export function QuoteLedger({ quote, rate, transcriptMode = false, free = false }: { quote: Quote; rate: number; transcriptMode?: boolean; free?: boolean }) {
   const { t, locale } = useI18n();
   const text = useLineText();
   const twd = quote.pay ? quote.pay.currency === "twd" : locale === "zh-TW";
   const twdCeil = (micros: number) => Math.ceil(Math.round((micros / 1_000_000) * rate * 100) / 100);
   return (
     <div className="ledger" aria-label={t("ledger.aria")}>
-      {/* one number: the estimate in the currency people pay in; the cap is a small aside */}
+      {/* one number: free in tipping mode (with transparent AI cost aside), else the estimate */}
       <div className="ledger-total">
-        <span className="num ledger-big">{twd ? t("ledger.approx", { amount: `NT$${twdCeil(quote.estimateMicros)}` }) : formatUsd(quote.estimateMicros)}</span>
-        <small className="num ledger-cap">{t("ledger.capShort", { amount: twd ? `NT$${twdCeil(quote.capMicros)}` : formatUsd(quote.capMicros) })}</small>
+        {free ? (
+          <>
+            <span className="ledger-big">{t("ledger.free")}</span>
+            <small className="num ledger-cap">{t("ledger.freeCostAside", { amount: twd ? formatTwdAmount(quote.estimateMicros, rate) : formatUsd(quote.estimateMicros) })}</small>
+          </>
+        ) : (
+          <>
+            <span className="num ledger-big">{twd ? t("ledger.approx", { amount: `NT$${twdCeil(quote.estimateMicros)}` }) : formatUsd(quote.estimateMicros)}</span>
+            <small className="num ledger-cap">{t("ledger.capShort", { amount: twd ? `NT$${twdCeil(quote.capMicros)}` : formatUsd(quote.capMicros) })}</small>
+          </>
+        )}
       </div>
       <details className="ledger-details" data-testid="ledger-details">
         <summary>{t("ledger.details")}</summary>
@@ -35,12 +44,14 @@ export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Qu
           <span>{t("ledger.estimate")}</span>
           <span className="num">{formatUsd(quote.estimateMicros)}</span>
         </div>
-        <div className="ledger-sub">
-          <span>{t("ledger.capLong")}</span>
-          <span className="num">
-            {formatUsd(quote.capMicros)} {locale === "zh-TW" && <small>{formatTwd(quote.capMicros, rate)}</small>}
-          </span>
-        </div>
+        {!free && (
+          <div className="ledger-sub">
+            <span>{t("ledger.capLong")}</span>
+            <span className="num">
+              {formatUsd(quote.capMicros)} {locale === "zh-TW" && <small>{formatTwd(quote.capMicros, rate)}</small>}
+            </span>
+          </div>
+        )}
         <ul className="ledger-lines">
           {quote.lines.map((l) => {
             const meta = l.item === "claude" ? { inputTokens: quote.claude?.inputTokens, outputTokens: quote.claude?.outputEstimate } : l.item === "writer" ? { inputTokens: quote.writer?.inputTokens, outputTokens: quote.writer?.outputEstimate } : l.item === "architect" ? { inputTokens: quote.architect?.inputTokens, outputTokens: quote.architect?.outputEstimate } : { minutes: quote.audioMinutes };
@@ -53,13 +64,13 @@ export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Qu
                 </span>
                 <span className="ledger-amount">
                   <span className="num">{formatUsd(l.estimateMicros)}</span>
-                  {formatUsd(l.capMicros) !== formatUsd(l.estimateMicros) && <small className="num">{t("ledger.capOf", { amount: formatUsd(l.capMicros) })}</small>}
+                  {!free && formatUsd(l.capMicros) !== formatUsd(l.estimateMicros) && <small className="num">{t("ledger.capOf", { amount: formatUsd(l.capMicros) })}</small>}
                 </span>
               </li>
             );
           })}
         </ul>
-        <p className="ledger-note">{t("ledger.note")}</p>
+        <p className="ledger-note">{free ? t("ledger.noteFree") : t("ledger.note")}</p>
       </details>
     </div>
   );
@@ -68,6 +79,7 @@ export function QuoteLedger({ quote, rate, transcriptMode = false }: { quote: Qu
 export function ReceiptLedger({ receipt, rate, paidVia }: { receipt: Receipt; rate: number; paidVia?: string | null }) {
   const { t } = useI18n();
   const text = useLineText();
+  const isFree = paidVia === "free";
   return (
     <div className="ledger receipt">
       <CropMarks />
@@ -86,14 +98,15 @@ export function ReceiptLedger({ receipt, rate, paidVia }: { receipt: Receipt; ra
         })}
       </ul>
       <div className="ledger-total">
-        <span>{t("ledger.actual")}</span>
-        <span className="num ledger-big">{formatUsd(receipt.totalMicros)}</span>
+        <span>{isFree ? t("ledger.actualCost") : t("ledger.actual")}</span>
+        <span className="num ledger-big">{isFree ? formatTwdAmount(receipt.totalMicros, rate) : formatUsd(receipt.totalMicros)}</span>
       </div>
       <div className="ledger-sub">
-        <span>{t("ledger.twd")}</span>
-        <span className="num">{formatTwd(receipt.totalMicros, rate)}</span>
+        <span>{isFree ? t("ledger.usdRef") : t("ledger.twd")}</span>
+        <span className="num">{isFree ? formatUsd(receipt.totalMicros) : formatTwd(receipt.totalMicros, rate)}</span>
       </div>
-      {receipt.absorbedMicros > 0 && <p className="ledger-note">{t("ledger.absorbed", { amount: formatUsd(receipt.absorbedMicros) })}</p>}
+      {!isFree && receipt.absorbedMicros > 0 && <p className="ledger-note">{t("ledger.absorbed", { amount: formatUsd(receipt.absorbedMicros) })}</p>}
+      {paidVia === "free" && <p className="ledger-note">{t("ledger.paidFree")}</p>}
       {paidVia === "checkout" && <p className="ledger-note">{t("ledger.refundedCheckout")}</p>}
       {paidVia === "wallet" && <p className="ledger-note">{t("ledger.paidWallet")}</p>}
     </div>

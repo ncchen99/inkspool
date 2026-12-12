@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { choosePayNow, createRecord, wavFile } from "./helpers";
+import { createRecord, wavFile } from "./helpers";
 
 test("home: five whole documents drift in columns, never the same record twice on screen; any document opens its record", async ({ page }) => {
   await page.goto("/");
@@ -58,16 +58,15 @@ test("guest: upload → mode → mock pipeline → preview → download HTML →
   await page.getByTestId("alt-toggle").click();
   await page.getByTestId("studio-note").fill("講者是方方和念誠");
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
-  await expect(page.locator(".ledger")).toContainText("雜支");
-  await choosePayNow(page);
+  await expect(page.locator(".ledger")).toContainText("免費");
   await page.getByTestId("start-job").click();
-  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
-  await page.getByTestId("mock-pay").click();
+  await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
   // Phase 23: no separate banner; the deletion step checks off in the progress list
   await expect(page.getByTestId("stage-delete")).toHaveClass(/is-done/);
   await expect(page.getByTestId("audio-deleted")).toHaveCount(0);
-  await expect(page.locator(".receipt")).toContainText("實際費用");
+  await expect(page.locator(".receipt")).toContainText("本次 AI 成本");
+  await expect(page.getByTestId("tip-strip")).toBeVisible();
   await page.getByTestId("open-record").click();
 
   const frame = page.frameLocator('[data-testid="record-frame"]');
@@ -187,14 +186,9 @@ test("account: OTP login claims guest work, wallet top-up, wallet-paid job", asy
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', wavFile(2));
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
-  // the free preview is the default whenever this browser/IP is eligible; this test pays from the wallet
-  await page.getByTestId("pay-wallet").click(); // signed-in users always get the wallet option once the quote loads
-  await expect(page.getByTestId("start-job")).toHaveText(/從錢包預留並開始/);
+  await expect(page.getByTestId("start-job")).toHaveText(/開始整理/);
   await page.getByTestId("start-job").click();
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator(".receipt")).toContainText("已從錢包扣除實際金額");
-  await page.goto("/wallet");
-  await expect(page.locator(".ledger-table")).toContainText("扣款");
-  await expect(page.locator(".ledger-table")).toContainText("釋放預留");
+  await expect(page.locator(".receipt")).toContainText("這份紀錄免費生成");
 });

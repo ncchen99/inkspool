@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
 import { expect, test, type Page } from "@playwright/test";
-import { choosePayNow, wavFile } from "./helpers";
+import { wavFile } from "./helpers";
 
 /**
  * Phase 7 §5 PM feature reality audit: real multi-page PDF, real PPTX with speaker notes and an
@@ -25,10 +25,7 @@ async function uploadAll(page: Page) {
 
 async function payAndOpen(page: Page) {
   await expect(page.getByTestId("start-job")).toBeEnabled({ timeout: 30_000 });
-  await choosePayNow(page);
   await page.getByTestId("start-job").click();
-  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
-  await page.getByTestId("mock-pay").click();
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 90_000 });
   await page.getByTestId("open-record").click();
@@ -43,13 +40,13 @@ test("editorial record uses PDF pages, PPTX text + speaker notes + picture, and 
   // two-stage pipeline: Gemini writes, Claude designs, each billed on its own line
   await expect(page.locator(".ledger")).toContainText("文字撰寫");
   await expect(page.locator(".ledger")).toContainText("排版設計");
-  // craft tier: 樸素一點 lowers the estimate shown on the card
+  // craft tier: 樸素一點 lowers the estimated AI cost shown on the card
   await page.waitForTimeout(1200); // let the quote settle after the PDF page images
-  const crafted = await page.locator(".ledger-big").innerText();
+  const crafted = await page.locator(".ledger-cap").innerText();
   await page.getByTestId("craft-clean").click();
-  await expect(page.locator(".ledger-big")).not.toHaveText(crafted, { timeout: 10_000 });
+  await expect(page.locator(".ledger-cap")).not.toHaveText(crafted, { timeout: 10_000 });
   await page.getByTestId("craft-crafted").click();
-  await expect(page.locator(".ledger-big")).toHaveText(crafted, { timeout: 10_000 });
+  await expect(page.locator(".ledger-cap")).toHaveText(crafted, { timeout: 10_000 });
   await payAndOpen(page);
 
   const article = page.frameLocator('[data-testid="record-frame"]').locator("article.ink-record");
