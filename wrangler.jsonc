@@ -81,6 +81,9 @@
     "NEWEBPAY_ENABLE_SAMSUNGPAY": "1",
     "NEWEBPAY_ENABLE_TAIWANPAY": "0",
     "NEWEBPAY_ENABLE_LINEPAY": "0",
-    "NEWEBPAY_ENABLE_ATM": "0"
+    "NEWEBPAY_ENABLE_ATM": "0",
+    // Cloudflare Turnstile widget "Inkspool" (managed, domain inkspool.app). The site key is public;
+    // TURNSTILE_SECRET_KEY is a Worker secret (`wrangler secret put`). Both set = free starts need a token.
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGsDCtsjLJZ4oBzK"
   }
 }

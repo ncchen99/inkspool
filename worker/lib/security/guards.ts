@@ -75,7 +75,13 @@ export async function settleFreeReservation(env: Env, jobId: string, spentMicros
 }
 
 /** Cloudflare Turnstile server-side check. Only called when both keys are configured (never in mock mode). */
-export async function verifyTurnstile(secret: string, token: string | undefined | null, ip: string | undefined | null, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function verifyTurnstile(
+  secret: string,
+  token: string | undefined | null,
+  ip: string | undefined | null,
+  fetchImpl: typeof fetch = fetch,
+  expected?: { action: string; hostname: string },
+): Promise<boolean> {
   if (!token || token.length > 2048) return false;
   const body = new FormData();
   body.append("secret", secret);
@@ -84,8 +90,14 @@ export async function verifyTurnstile(secret: string, token: string | undefined 
   try {
     const res = await fetchImpl("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body });
     if (!res.ok) return false;
-    const data = (await res.json()) as { success?: boolean };
-    return data.success === true;
+    const data = (await res.json()) as { success?: boolean; action?: string; hostname?: string };
+    if (data.success !== true) return false;
+    // a token minted for another action or on another site (same widget) is not accepted here
+    if (expected && (data.action !== expected.action || data.hostname !== expected.hostname)) {
+      log("warn", "turnstile.mismatch", { action: data.action, hostname: data.hostname });
+      return false;
+    }
+    return true;
   } catch (err) {
     log("warn", "turnstile.verify_failed", { error: String(err) });
     return false;

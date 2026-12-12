@@ -20,6 +20,14 @@ describe("Turnstile, env guards and the CSP", () => {
     expect(await verifyTurnstile("sec", "tok", null, (async () => Promise.reject(new Error("net"))) as typeof fetch)).toBe(false);
   });
 
+  it("verifyTurnstile rejects a valid token minted for another action or hostname", async () => {
+    const reply = (body: object) => (async () => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })) as typeof fetch;
+    const want = { action: "free_start", hostname: "inkspool.app" };
+    expect(await verifyTurnstile("sec", "tok", null, reply({ success: true, action: "free_start", hostname: "inkspool.app" }), want)).toBe(true);
+    expect(await verifyTurnstile("sec", "tok", null, reply({ success: true, action: "login", hostname: "inkspool.app" }), want)).toBe(false);
+    expect(await verifyTurnstile("sec", "tok", null, reply({ success: true, action: "free_start", hostname: "evil.example" }), want)).toBe(false);
+  });
+
   it("L8: mock mode refuses NewebPay production keys (and any merchant keys on a public URL)", () => {
     const base = { SESSION_SECRET: "s".repeat(40), INKSPOOL_MOCK_EXTERNAL: "1", NEWEBPAY_MERCHANT_ID: "MS1", NEWEBPAY_HASH_KEY: "k".repeat(32), NEWEBPAY_HASH_IV: "i".repeat(16) };
     expect(() => config({ ...base, APP_URL: "http://localhost:5173", NEWEBPAY_ENV: "production" } as unknown as Env)).toThrow(ConfigError);
