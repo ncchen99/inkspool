@@ -149,13 +149,22 @@ function transcribeOptions(ctx: JobContext): TranscribeOptions {
 }
 
 /** Run one engine over every audio file through submit → poll (durable sleeps) → collect → cleanup. */
-async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "primary" | "secondary", provider: STTProvider, audio: UploadRow[], opts: TranscribeOptions): Promise<number> {
+/**
+ * Runs one engine over every file and returns each file's transcribed duration. `knownDurationsMs`
+ * (the primary engine's durations) fills in a length the upload's container did not give: Gemini splits
+ * the recording into 15-minute windows by that length and, without it, transcribed only the first one.
+ */
+async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "primary" | "secondary", provider: STTProvider, audio: UploadRow[], opts: TranscribeOptions, knownDurationsMs: number[] = []): Promise<number[]> {
   const mock = config(env).mock;
   const handles: ProviderHandle[] = [];
   for (let n = 0; n < audio.length; n++) {
     handles[n] = await step.do(`${role}-submit-${n}`, async () => provider.submit(await audioSource(env, audio[n]!), opts));
   }
-  let total = 0;
+  const durations: number[] = [];
+  const source = async (n: number) => {
+    const src = await audioSource(env, audio[n]!);
+    return src.durationMs || !knownDurationsMs[n] ? src : { ...src, durationMs: knownDurationsMs[n]! };
+  };
   for (let n = 0; n < audio.length; n++) {
     const h = handles[n]!;
     for (let i = 0; ; i++) {
@@ -165,8 +174,8 @@ async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "p
       if (r.state === "error") throw new PipelineError(r.message, `${role}_stt_error`, r.retryable);
       await step.sleep(`${role}-wait-${n}-${i}`, pollDelay(i, mock));
     }
-    total += await step.do(`${role}-collect-${n}`, async () => {
-      const t = await provider.collect(h, await audioSource(env, audio[n]!), opts);
+    durations[n] = await step.do(`${role}-collect-${n}`, async () => {
+      const t = await provider.collect(h, await source(n), opts);
       await putJson(env, work(jobId, `${role}-${n}.json`), t);
       return t.durationMs;
     });
@@ -176,7 +185,7 @@ async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "p
     });
     if (role === "primary") await progress(env.DB, jobId, 15 + (25 * (n + 1)) / audio.length, `主轉錄完成 ${n + 1}/${audio.length}`);
   }
-  return total;
+  return durations;
 }
 
 async function loadMerged(env: Env, jobId: string, role: "primary" | "secondary", count: number): Promise<Transcript | null> {
@@ -397,7 +406,8 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     opts.terms = await step.do("auto-terms", async () => autoTerms({ userTerms: opts.terms, slidesText: await slidesTextForTerms(env, uploads), filenames: uploads.map((u) => u.filename) }));
 
     const primary = primaryProvider(env);
-    const transcribedMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
+    const primaryDurationsMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
+    const transcribedMs = primaryDurationsMs.reduce((a, b) => a + b, 0);
     // The quote came from container metadata. If the real audio is much longer (forged or broken
     // headers), stop before the secondary engine and Claude: the job fails and is fully refunded.
     if (exceedsQuotedDuration(transcribedMs, job.audio_duration_ms)) throw new PipelineError(`audio ${transcribedMs} ms vs quoted ${job.audio_duration_ms} ms`, "duration_mismatch", false);
@@ -405,7 +415,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     let secondaryOk = false;
     if (secondary) {
       try {
-        await transcribeAll(env, step, jobId, "secondary", secondary, audio, opts);
+        await transcribeAll(env, step, jobId, "secondary", secondary, audio, opts, primaryDurationsMs);
         secondaryOk = true;
       } catch (err) {
         log("warn", "secondary.failed", { jobId, error: String(err) });

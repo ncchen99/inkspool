@@ -36,12 +36,12 @@ describe("unit costs", () => {
     expect(sonioxCostMicros(60 * 60_000)).toBe(100_000);
     expect(sonioxCostMicros(30_000)).toBe(833);
   });
-  it("Gemini (3.5 Flash-Lite) charges the whole file's audio per 15-minute window plus output", () => {
+  it("Gemini (4 Hydrogen) charges the whole file's audio per 30-minute window plus output", () => {
     const tenMin = geminiCostMicros(600_000, DEFAULT_RATES, 0);
-    expect(tenMin).toBe(Math.round(600 * 32 * 0.3 + 600 * 0.3));
+    expect(tenMin).toBe(Math.round(600 * 32 * 1.5 + 600 * 1.5));
     const oneHour = geminiCostMicros(3_600_000, DEFAULT_RATES, 0);
-    // four windows → the hour of audio is billed four times
-    expect(oneHour).toBe(Math.round(4 * (3600 * 32 * 0.3 + 600 * 0.3)));
+    // two windows → the hour of audio is billed twice
+    expect(oneHour).toBe(Math.round(2 * (3600 * 32 * 1.5 + 600 * 1.5)));
   });
   it("Claude cost uses per-token list prices including cache", () => {
     expect(claudeCostMicros({ input_tokens: 1_000_000, output_tokens: 100_000 }, "claude-opus-5-5")).toBe(4_000_000 + 2_000_000);

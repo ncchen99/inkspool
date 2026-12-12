@@ -108,16 +108,19 @@ describe("GeminiProvider", () => {
     await p.cleanup(h);
   });
 
-  it("splits long audio into 15-minute windows (Phase 18: one 120-minute response stopped at 0:02)", async () => {
-    expect(GEMINI_WINDOW_MS).toBe(15 * 60 * 1000);
-    expect(geminiWindows(68 * 60_000)).toEqual([[0, 900_000], [900_000, 1_800_000], [1_800_000, 2_700_000], [2_700_000, 3_600_000], [3_600_000, 4_080_000]]);
+  it("splits long audio into 30-minute windows and folds a short tail into the last one", async () => {
+    expect(GEMINI_WINDOW_MS).toBe(30 * 60 * 1000);
+    expect(geminiWindows(68 * 60_000)).toEqual([[0, 1_800_000], [1_800_000, 3_600_000], [3_600_000, 4_080_000]]);
+    // a 9-second tail would bill the whole file's audio again for one line
+    expect(geminiWindows(3_609_000)).toEqual([[0, 1_800_000], [1_800_000, 3_609_000]]);
+    expect(geminiWindows(2 * 60_000)).toEqual([[0, 120_000]]);
     expect(geminiWindows(0)).toEqual([[0, GEMINI_WINDOW_MS]]);
     let calls = 0;
     const stub = fetchStub([[/:generateContent$/, () => (calls++, json({ candidates: [{ content: { parts: [{ text: '{"segments":[]}' }] } }], usageMetadata: {} }))]]);
     const p = new GeminiProvider(KEY, undefined, stub.fetch);
     await p.collect({ engine: "gemini", id: "files/x", data: { uri: "u", mimeType: "audio/mpeg" } }, src({ durationMs: 4.5 * 3600_000 }), opts);
-    expect(calls).toBe(18);
-    expect(windowPrompt(900_000, 1_800_000, opts)).toContain("從 0:15:00 到 0:30:00");
+    expect(calls).toBe(9);
+    expect(windowPrompt(1_800_000, 3_600_000, opts)).toContain("從 0:30:00 到 1:00:00");
   });
 
   it("reuses one file URI for every window, merges in time order, drops boundary duplicates and sums usage", async () => {
@@ -133,25 +136,25 @@ describe("GeminiProvider", () => {
           inFlight--;
           const prompt = JSON.parse(req.body!).contents[0].parts[1].text as string;
           const segs = prompt.includes("從 0:00:00")
-            ? [{ start: "0:00:05", speaker: "A", text: "開場" }, { start: "0:14:58", speaker: "B", text: "跨過邊界的這一句話" }]
-            : prompt.includes("從 0:15:00")
-              ? [{ start: "0:15:01", speaker: "B", text: "跨過邊界的這一句話。" }, { start: "0:20:00", speaker: "A", text: "第二段" }]
-              : [{ start: "0:31:00", speaker: "A", text: "收尾" }];
+            ? [{ start: "0:00:05", speaker: "A", text: "開場" }, { start: "0:29:58", speaker: "B", text: "跨過邊界的這一句話" }]
+            : prompt.includes("從 0:30:00")
+              ? [{ start: "0:30:01", speaker: "B", text: "跨過邊界的這一句話。" }, { start: "0:40:00", speaker: "A", text: "第二段" }]
+              : [{ start: "1:01:00", speaker: "A", text: "收尾" }];
           return json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ segments: segs }) }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1100, candidatesTokenCount: 50, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 1000 }] } });
         },
       ],
     ]);
     const p = new GeminiProvider(KEY, "gemini-3.5-flash-lite", stub.fetch);
-    const t = await p.collect({ engine: "gemini", id: "files/x", data: { uri: "https://g/files/x", mimeType: "audio/mpeg" } }, src({ durationMs: 33 * 60_000 }), opts);
+    const t = await p.collect({ engine: "gemini", id: "files/x", data: { uri: "https://g/files/x", mimeType: "audio/mpeg" } }, src({ durationMs: 63 * 60_000 }), opts);
     const gens = stub.calls.filter((c) => c.url.endsWith(":generateContent"));
     expect(gens).toHaveLength(3);
     expect(gens.every((c) => JSON.parse(c.body!).contents[0].parts[0].file_data.file_uri === "https://g/files/x")).toBe(true);
     expect(peak).toBeLessThanOrEqual(GEMINI_WINDOW_CONCURRENCY);
     expect(t.segments.map((x) => x.text)).toEqual(["開場", "跨過邊界的這一句話", "第二段", "收尾"]);
-    expect(t.segments.map((x) => x.endMs)).toEqual([898_000, 1_200_000, 1_860_000, 1_980_000]);
+    expect(t.segments.map((x) => x.endMs)).toEqual([1_798_000, 2_400_000, 3_660_000, 3_780_000]);
     // cost accounting: every window bills the whole file's audio; the receipt prices exactly what was used
     expect(t.usage).toMatchObject({ kind: "gemini", audioTokens: 3000, textTokens: 300, outputTokens: 150 });
-    const r = finalize({ sonioxDurationsMs: [33 * 60_000], hosted: false, gemini: { audioTokens: 3000, textTokens: 300, outputTokens: 150 }, claude: [] } as never, 10_000_000);
+    const r = finalize({ sonioxDurationsMs: [63 * 60_000], hosted: false, gemini: { audioTokens: 3000, textTokens: 300, outputTokens: 150 }, claude: [] } as never, 10_000_000);
     const line = r.lines.find((l) => l.item === "gemini")!;
     expect(line.amountMicros).toBe(Math.round(3000 * DEFAULT_RATES.geminiAudioPerToken + 300 * DEFAULT_RATES.geminiTextPerToken + 150 * DEFAULT_RATES.geminiOutputPerToken));
   });
@@ -159,7 +162,7 @@ describe("GeminiProvider", () => {
   it("quotes the secondary engine per window (whole-file audio on each call)", () => {
     const one = geminiCostMicros(10 * 60_000, DEFAULT_RATES, 0);
     const audio68 = Math.ceil(68 * 60 * DEFAULT_RATES.geminiAudioTokensPerSecond) * DEFAULT_RATES.geminiAudioPerToken;
-    expect(geminiCostMicros(68 * 60_000, DEFAULT_RATES, 0)).toBe(Math.round(5 * (audio68 + 600 * DEFAULT_RATES.geminiTextPerToken)));
+    expect(geminiCostMicros(68 * 60_000, DEFAULT_RATES, 0)).toBe(Math.round(3 * (audio68 + 600 * DEFAULT_RATES.geminiTextPerToken)));
     expect(one).toBeGreaterThan(0);
   });
 

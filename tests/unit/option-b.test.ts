@@ -192,8 +192,9 @@ describe("Phase 25: Option B pricing", () => {
     for (const craftLevel of ["clean", "crafted"] as const) {
       const now = quote({ ...base, craftLevel }).estimateMicros;
       const before = quote({ ...base, craftLevel, ...phase24 }).estimateMicros;
-      // Phase 26 lowered the section-render estimate (same for both routes), which narrows the ratio slightly
-      expect(now / before, craftLevel).toBeLessThan(0.81);
+      // Phase 26 lowered the section-render estimate and moved the cross-check to Gemini 4 Hydrogen (same
+      // for both routes), which narrows the ratio slightly
+      expect(now / before, craftLevel).toBeLessThan(0.83);
     }
   });
 

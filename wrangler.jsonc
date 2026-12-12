@@ -64,7 +64,7 @@
     //   "WRITER_PROVIDER": "claude", "BLUEPRINT_MODEL": "global.anthropic.claude-sonnet-5-5",
     //   "DESIGN_MODEL": "global.anthropic.claude-sonnet-5-5"
     // to bill the blueprint, the prose and the design system to Bedrock credits (see PROGRESS.md Phase 26).
-    "GEMINI_MODEL": "gemini-3.5-flash-lite",
+    "GEMINI_MODEL": "gemini-4-hydrogen",
     "DEEPGRAM_MODEL": "nova-3",
     "SONIOX_MODEL": "stt-async-v6",
     "USD_TWD_RATE": "32.0",

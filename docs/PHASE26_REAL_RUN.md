@@ -162,3 +162,29 @@ misses names its blueprint does not flag.
 Other problem seen in this round (already in production): the Gemini cross-check transcript stops early: it
 covered 0:00–6:28 of 75 minutes here and 0:00–2:04 of the Naval podcast. It still produced 5 high-severity
 discrepancies, but the rest of the recording is never cross-checked.
+
+## 5. Gemini cross-check transcript: why it stopped early, and the fix (2026-12-12)
+
+The cross-check "covering only 0:00–6:28" in §1–4 was partly the bench script: it passed no duration, and
+`geminiWindows()` makes one window when the length is unknown. Production reads the length from the upload
+(75:09 for this file), so it does get every window. But with the length supplied, Flash-Lite still failed:
+
+| Ryo Lu, 75 min, Gemini cross-check | windows | agreement with Soniox | output tokens | cost |
+|---|---|---|---|---|
+| gemini-3.5-flash-lite, 15-min windows | 6 | 0.092 | 7.6k | ≈ US$0.07 |
+| gemini-4-hydrogen, 15-min windows | 6 | 0.921 | 45.7k | ≈ US$1.65 |
+| **gemini-4-hydrogen, 30-min windows** | 3 | **0.918** | 38.3k | **≈ US$0.94** |
+
+Flash-Lite cannot find a time range inside a long file: asked for 0:30:00–0:32:00 it re-transcribes the
+opening minutes and stamps them 0:30:00 (with thinking "minimal" or "low"). 4 Hydrogen and 4 Neon start at
+the right place and match Soniox word for word. The API rejects `video_metadata` clipping for audio, so the
+whole file is attached to every window and billed each time; that is why fewer, longer windows are cheaper.
+
+Changes (this commit):
+- `GEMINI_MODEL` → `gemini-4-hydrogen` (also the default in `config()`); the quote and receipt price the
+  cross-check at `GEMINI_MODEL`'s own rates instead of fixed Flash-Lite rates.
+- `GEMINI_WINDOW_MINUTES` 15 → 30, and a last window under 3 minutes joins the one before it.
+- The secondary engine gets the primary transcript's duration when the upload's container gave none, so it
+  can never fall back to a single window again.
+- Public 1-hour price examples (`src/content/legal.ts`) follow the quote engine: transcript NT$25–30
+  (was 15), clean NT$60–70 (was 50–65), crafted NT$90–105 (was 85–100), about NT$10 more per hour.

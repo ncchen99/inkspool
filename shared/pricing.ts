@@ -34,17 +34,20 @@ export interface ClaudeRate {
 }
 
 /**
- * Gemini secondary STT window (Phase 18): 15 minutes. A 120-minute window stopped around 0:02 on a
- * 68-minute recording because one JSON response hit the model's output limit.
+ * Gemini secondary STT window. Phase 18 chose 15 minutes after a 120-minute window stopped around 0:02
+ * on a 68-minute recording. With 4 Hydrogen (Phase 26), 30-minute windows matched 15-minute ones on a
+ * 75-minute lecture (agreement with Soniox 0.918 vs 0.921, even coverage) at about 60% of the cost:
+ * every window bills the whole file's audio. 30 minutes of speech is ~15k output tokens, well under 65k.
  */
-export const GEMINI_WINDOW_MINUTES = 15;
+export const GEMINI_WINDOW_MINUTES = 30;
 
 export interface Rates {
   /** Soniox async STT: USD 0.10 / hour (soniox.com/pricing, checked 2026-11). */
   sonioxPerMinute: number;
   /**
-   * Secondary-STT model (default gemini-3.5-flash-lite): audio and text input USD 0.30 / 1M tokens,
-   * output 2.50 / 1M; audio = 32 tokens/s (aistudio.google.com/docs/pricing, checked 2026-11-30).
+   * Secondary-STT model rates. These defaults are gemini-4-hydrogen's (USD 1.50 / 1M input, 7.50 / 1M
+   * output); config() replaces them with GEMINI_MODEL's rates. Audio is 32 tokens/s on the 4-series
+   * (aistudio.google.com/docs/pricing, checked 2026-11-30).
    * gemini-2.5-flash is no longer offered to new projects.
    */
   geminiAudioPerToken: number;
@@ -67,9 +70,9 @@ export interface Rates {
 
 export const DEFAULT_RATES: Rates = {
   sonioxPerMinute: (0.1 / 60) * MICROS_PER_USD,
-  geminiAudioPerToken: 0.3,
-  geminiTextPerToken: 0.3,
-  geminiOutputPerToken: 2.5,
+  geminiAudioPerToken: 1.5,
+  geminiTextPerToken: 1.5,
+  geminiOutputPerToken: 7.5,
   geminiAudioTokensPerSecond: 32,
   // one Gemini call per window; every call bills the whole file's audio (audio can't be clipped), so cost ≈ windows × audio
   geminiWindowMinutes: GEMINI_WINDOW_MINUTES,

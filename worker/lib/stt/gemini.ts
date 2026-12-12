@@ -52,11 +52,20 @@ export function chunkReader(src: AudioSource): (offset: number, length: number) 
 /** Windows transcribed at once: fast enough for a 4-hour file, gentle on per-key rate limits. */
 export const GEMINI_WINDOW_CONCURRENCY = 3;
 
+/** A last window shorter than this is merged into the previous one. */
+export const GEMINI_TAIL_MERGE_MS = 3 * 60 * 1000;
+
 /** [start, end) windows covering the recording; one open-ended window when the duration is unknown. */
 export function geminiWindows(durationMs: number, windowMs = GEMINI_WINDOW_MS): [number, number][] {
   if (durationMs <= 0) return [[0, windowMs]];
   const out: [number, number][] = [];
   for (let s = 0; s < durationMs; s += windowMs) out.push([s, Math.min(durationMs, s + windowMs)]);
+  // Every call bills the whole file's audio, so a short tail joins the window before it.
+  const last = out[out.length - 1]!;
+  if (out.length > 1 && last[1] - last[0] < GEMINI_TAIL_MERGE_MS) {
+    out.pop();
+    out[out.length - 1]![1] = last[1];
+  }
   return out;
 }
 

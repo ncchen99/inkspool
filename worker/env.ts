@@ -1,6 +1,6 @@
 import { DEFAULT_BEDROCK_CLAUDE_MODEL, DEFAULT_BEDROCK_SECTION_MODEL, type BedrockConfig } from "./lib/generation/bedrock";
 import type { SecondaryEngine } from "../shared/pricing";
-import { DEFAULT_RATES, GEMINI_BLUEPRINT, PRO_WRITER_MODELS, isClaudeModel, isGeminiModel, type BlueprintProvider, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
+import { DEFAULT_RATES, GEMINI_BLUEPRINT, geminiRate, PRO_WRITER_MODELS, isClaudeModel, isGeminiModel, type BlueprintProvider, WRITER_MODELS, ratesFromEnv, type PaymentProvider, type Rates, type WriterEngine } from "../shared/pricing";
 import { MOCK_NEWEBPAY_KEYS, NEWEBPAY_GATEWAY, type NewebpayEnv, type NewebpayKeys, type NewebpayMethods } from "./lib/billing/newebpay";
 
 /** Bindings + vars + secrets. Secrets are optional at the type level; `config()` enforces them. */
@@ -194,6 +194,10 @@ export function config(env: Env): Config {
   if (!mock && secondary === "gemini" && !env.GEMINI_API_KEY) secondary = env.DEEPGRAM_API_KEY ? "deepgram" : "none";
   if (!mock && secondary === "deepgram" && !env.DEEPGRAM_API_KEY) secondary = env.GEMINI_API_KEY ? "gemini" : "none";
   const rate = Number(env.USD_TWD_RATE ?? "32");
+  // Cross-check STT. Flash-Lite cannot find a time range inside a long file (it re-transcribed the opening
+  // minutes for every window and stamped them with the window's time), so the default is 4 Hydrogen.
+  const sttModel = env.GEMINI_MODEL || "gemini-4-hydrogen";
+  const sttRate = geminiRate(sttModel);
   const paymentProvider: PaymentProvider = (env.PAYMENT_PROVIDER ?? "newebpay").toLowerCase() === "stripe" ? "stripe" : "newebpay";
   const nwpEnv: NewebpayEnv = env.NEWEBPAY_ENV === "production" ? "production" : "sandbox";
   const nwpKeys: NewebpayKeys | null = env.NEWEBPAY_MERCHANT_ID && env.NEWEBPAY_HASH_KEY && env.NEWEBPAY_HASH_IV ? { merchantId: env.NEWEBPAY_MERCHANT_ID, hashKey: env.NEWEBPAY_HASH_KEY, hashIv: env.NEWEBPAY_HASH_IV } : mock ? MOCK_NEWEBPAY_KEYS : null;
@@ -252,11 +256,12 @@ export function config(env: Env): Config {
             : claudeModel,
     claudeProvider: bedrock ? "bedrock" : "anthropic",
     bedrock,
-    geminiModel: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    geminiModel: sttModel,
     deepgramModel: env.DEEPGRAM_MODEL || "nova-3",
     sonioxModel: env.SONIOX_MODEL || "stt-async-v6",
     usdTwdRate: Number.isFinite(rate) && rate > 0 ? rate : 32,
-    rates: { ...DEFAULT_RATES, ...ratesFromEnv(env as unknown as Record<string, unknown>) },
+    // the cross-check is billed at its own model's rates
+    rates: { ...DEFAULT_RATES, ...ratesFromEnv(env as unknown as Record<string, unknown>), geminiAudioPerToken: sttRate.audio, geminiTextPerToken: sttRate.input, geminiOutputPerToken: sttRate.output },
     emailFrom: env.EMAIL_FROM || "Inkspool <noreply@inkspool.app>",
     stripeEnabled: mock || (paymentProvider === "newebpay" ? !!newebpay : !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET)),
     paymentProvider,

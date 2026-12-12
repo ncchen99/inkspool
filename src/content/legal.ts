@@ -23,13 +23,15 @@ export const SUPPORT_EMAIL = "support@inkspool.app";
 export const BILLING_EMAIL = "billing@inkspool.app";
 export const TOPUP_PACKS_TWD = [100, 300, 500] as const;
 // 1-hour examples below = quote-engine estimates (2026-12-04, Phase 25 Option B: Gemini 4 Neon blueprint, Opus design system,
-// Sonnet sections and clean single pass): clean ≈ NT$55, crafted ≈ NT$92 (before: NT$74 / NT$118)
+// Sonnet sections and clean single pass): clean ≈ NT$55, crafted ≈ NT$92 (before: NT$74 / NT$118).
+// 2026-12-12: the cross-check moved to Gemini 4 Hydrogen (Flash-Lite could not find its window in a long
+// file), about NT$10 more per hour: transcript ≈ NT$28, clean ≈ NT$65, crafted ≈ NT$97.
 
 const PRICING: Record<Locale, LegalDoc> = {
   "zh-TW": {
     title: "收費標準（新台幣）",
     lede: "用多少付多少。每次開始前先列出預估和上限，收費不會超過上限。",
-    updated: "2026 年 12 月 4 日更新",
+    updated: "2026 年 12 月 12 日更新",
     sections: [
       {
         heading: "單次付款",
@@ -41,9 +43,9 @@ const PRICING: Record<Locale, LegalDoc> = {
         table: {
           head: ["版型", "約略金額"],
           rows: [
-            ["完整逐字稿", "約 NT$15"],
-            ["圖文紀錄・樸素", "約 NT$50–65"],
-            ["圖文紀錄・精緻", "約 NT$85–100"],
+            ["完整逐字稿", "約 NT$25–30"],
+            ["圖文紀錄・樸素", "約 NT$60–70"],
+            ["圖文紀錄・精緻", "約 NT$90–105"],
           ],
         },
       },
@@ -57,7 +59,7 @@ const PRICING: Record<Locale, LegalDoc> = {
   en: {
     title: "Pricing (New Taiwan dollars)",
     lede: "Pay for what you use. Each run shows an estimate and a cap first; you are never charged above the cap.",
-    updated: "Updated 4 December 2026",
+    updated: "Updated 12 December 2026",
     sections: [
       {
         heading: "One-off payment",
@@ -69,9 +71,9 @@ const PRICING: Record<Locale, LegalDoc> = {
         table: {
           head: ["Edition", "Approximate price"],
           rows: [
-            ["Full transcript", "about NT$15"],
-            ["Illustrated record, clean", "about NT$50–65"],
-            ["Illustrated record, crafted", "about NT$85–100"],
+            ["Full transcript", "about NT$25–30"],
+            ["Illustrated record, clean", "about NT$60–70"],
+            ["Illustrated record, crafted", "about NT$90–105"],
           ],
         },
       },
