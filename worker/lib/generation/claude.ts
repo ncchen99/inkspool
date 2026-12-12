@@ -14,9 +14,9 @@ import { outputLanguage } from "./prompt";
 import { anthropicClientOptions, type ClaudeClientOptions } from "./bedrock";
 import { BLUEPRINT_SYSTEM, BlueprintFormatError, blueprintBlock, buildBlueprintUserText, parseBlueprint } from "./blueprint";
 import { DESIGN_SYSTEM_PROMPT, SYSTEM_PROMPT, TRANSCRIPT_INDEX_SYSTEM, buildUserText, modeInstruction, type PromptOptions } from "./prompt";
-import { buildDesignUserText, craftInstruction } from "./hybrid";
+import { WRITER_SCRATCH_SYSTEM, WRITER_SYSTEM, buildDesignUserText, buildWriterUserText, craftInstruction } from "./hybrid";
 import { GenerationError, type EditorialOutput, type GenerationInput, type HtmlGenerator, type IndexOutput, type ModelUsage } from "./types";
-import type { BlueprintOutput } from "./types";
+import type { BlueprintOutput, ManuscriptOutput } from "./types";
 import { BLUEPRINT_REDUCE_SYSTEM, BLUEPRINT_WINDOW_SYSTEM, WindowFormatError, buildReduceUserText, parseBlueprintReduce, parseBlueprintWindow, windowUserNote, type WindowNotes } from "./blueprintMap";
 import { buildDesignSystemContent, buildSectionContent, parseDesignSystem, parseSection, type DesignSystemOutput, type DesignSystemTask, type SectionOutput, type SectionTask } from "./sections";
 
@@ -163,6 +163,18 @@ export class ClaudeGenerator implements HtmlGenerator {
       if (err instanceof BlueprintFormatError) throw new GenerationError(`編輯藍圖不完整：${err.message}`, "format", false, usage);
       throw err;
     }
+  }
+
+  /**
+   * Phase 26: the prose manuscript on Claude — the Gemini writer's prompts unchanged (WRITER_SYSTEM to
+   * expand a blueprint, WRITER_SCRATCH_SYSTEM without one). Effort low to expand (the blueprint already
+   * holds the plan, as Gemini's thinkingLevel low), medium from scratch. The caller checks the length.
+   */
+  async manuscript(input: GenerationInput, maxTokens: number, feedback?: string): Promise<ManuscriptOutput> {
+    const user = buildWriterUserText(input) + (feedback ? `\n\n# 上一版太短\n${feedback}。請照逐字稿把漏掉的例子、數字、對話補回來，整份重交。` : "");
+    const { final, usage, text } = await this.run(input.model, maxTokens, input.blueprint ? WRITER_SYSTEM : WRITER_SCRATCH_SYSTEM, [{ type: "text", text: user }], input.blueprint ? "low" : "medium");
+    if (final.stop_reason === "refusal") throw new GenerationError("Claude 拒絕處理這段內容", "refusal", false, usage);
+    return { text, usage, stopReason: final.stop_reason ?? "end_turn" };
   }
 
   async editorial(input: GenerationInput): Promise<EditorialOutput> {

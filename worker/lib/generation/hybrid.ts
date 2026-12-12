@@ -2,7 +2,7 @@ import { reportToMarkdown } from "../crossref/reconcile";
 import { outputLanguage } from "./prompt";
 import { countMockCall } from "./mock";
 import { compactLines, formatTimestamp, speakerName } from "../stt/segments";
-import type { GenerationInput } from "./types";
+import { GenerationError, type GenerationInput, type HtmlGenerator, type ModelUsage } from "./types";
 import { GENRE_GUIDE, genreHintLine, guessGenre } from "./genre";
 import { PHOTO_CAPTION_RULES, SPEAKER_MAP_RULES, rosterLines } from "./roster";
 import { blueprintBlock } from "./blueprint";
@@ -20,8 +20,32 @@ import { PRO_WRITER_MODELS, WRITER_MODELS, formatMinutes, isProseModel, type Wri
 
 export interface WriterUsage {
   model: string;
+  /** the whole prompt (for Claude this includes the cached tokens below) */
   inputTokens: number;
   outputTokens: number;
+  /** Phase 26 (Claude writer): prompt-cache writes and reads inside inputTokens, billed at cache rates */
+  cacheCreationTokens?: number;
+  cacheReadTokens?: number;
+}
+
+/** Phase 26: add two writer usages (sections, or a short draft and its retry); the first model names the line */
+export function addWriterUsage(a: WriterUsage | undefined, b: WriterUsage): WriterUsage {
+  if (!a) return { ...b };
+  const cc = (a.cacheCreationTokens ?? 0) + (b.cacheCreationTokens ?? 0);
+  const cr = (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0);
+  return { model: a.model, inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, ...(cc ? { cacheCreationTokens: cc } : {}), ...(cr ? { cacheReadTokens: cr } : {}) };
+}
+
+/** Phase 26: Claude usage (possibly several models with refusal fallbacks) as one writer usage */
+export function writerUsageFromClaude(model: string, usage: ModelUsage[]): WriterUsage {
+  let out: WriterUsage | undefined;
+  for (const u of usage) {
+    const cc = u.usage.cache_creation_input_tokens ?? 0;
+    const cr = u.usage.cache_read_input_tokens ?? 0;
+    out = addWriterUsage(out, { model: u.model, inputTokens: u.usage.input_tokens + cc + cr, outputTokens: u.usage.output_tokens, ...(cc ? { cacheCreationTokens: cc } : {}), ...(cr ? { cacheReadTokens: cr } : {}) });
+  }
+  // bill under the writer's own model: a refusal fallback's tokens are folded into the same line
+  return out ? { ...out, model } : { model, inputTokens: 0, outputTokens: 0 };
 }
 
 export interface Manuscript {
@@ -354,6 +378,57 @@ export class GeminiManuscriptWriter implements ManuscriptWriter {
     const text = stripInventory((cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join(""));
     if (!text) throw new WriterError("Gemini 沒有回傳紀錄稿", usage);
     if (cand?.finishReason === "MAX_TOKENS") throw new WriterError("Gemini 紀錄稿超過長度上限", usage);
+    if (input.options.language !== "en") {
+      const want = targetChars(input);
+      const got = text.split("<design_notes>")[0]!.replace(/\s+/g, "").length;
+      if (got < want * SHORT_DRAFT_RATIO) throw new ShortDraftError(`你交了約 ${got} 字，目標是 ${want} 字以上`, usage, feedback != null);
+    }
+    return { text, usage };
+  }
+}
+
+/**
+ * Phase 26: the prose writer on Claude (Sonnet 5.5 by default) with the Gemini writer's prompts and
+ * checks: the <inventory> checklist is stripped, a cut-off draft is rejected, and a draft under 70% of
+ * the target length is retried once with feedback (both calls are billed). Any failure leaves the
+ * pipeline's existing fallback in charge (the designer writes the prose, the writer line is not billed).
+ */
+export class ClaudeManuscriptWriter implements ManuscriptWriter {
+  readonly name: string;
+  constructor(
+    private readonly gen: HtmlGenerator,
+    readonly model: string,
+  ) {
+    this.name = `${gen.name}-writer`;
+  }
+
+  async write(input: GenerationInput, maxOutputTokens: number): Promise<Manuscript> {
+    try {
+      return await this.writeOnce(input, maxOutputTokens);
+    } catch (err) {
+      if (!(err instanceof ShortDraftError) || err.retried) throw err;
+      const again = await this.writeOnce(input, maxOutputTokens, err.message);
+      return { text: again.text, usage: err.usage ? addWriterUsage(err.usage, again.usage) : again.usage };
+    }
+  }
+
+  private async writeOnce(input: GenerationInput, maxOutputTokens: number, feedback?: string): Promise<Manuscript> {
+    if (!this.gen.manuscript) throw new WriterError("這個生成器不支援撰稿");
+    let out;
+    try {
+      out = await this.gen.manuscript({ ...input, model: this.model }, maxOutputTokens, feedback);
+    } catch (err) {
+      if (err instanceof GenerationError) {
+        const e = new WriterError(err.message, err.usage?.length ? writerUsageFromClaude(this.model, err.usage) : null, err.retryable);
+        e.model = this.model;
+        throw e;
+      }
+      throw err;
+    }
+    const usage = writerUsageFromClaude(this.model, out.usage);
+    const text = stripInventory(out.text);
+    if (out.stopReason === "max_tokens") throw new WriterError("Claude 紀錄稿超過長度上限", usage);
+    if (!text) throw new WriterError("Claude 沒有回傳紀錄稿", usage, true);
     if (input.options.language !== "en") {
       const want = targetChars(input);
       const got = text.split("<design_notes>")[0]!.replace(/\s+/g, "").length;

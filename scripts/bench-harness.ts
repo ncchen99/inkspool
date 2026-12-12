@@ -1,4 +1,6 @@
 // Phase 24D: real-provider benchmark of the sectioned harness on an existing transcript.
+// Phase 26: providers are picked by the Worker's config(env) (wrangler.jsonc vars + environment), so the
+// same script measures production routing or the all-Claude switch (WRITER_PROVIDER, BLUEPRINT_MODEL, DESIGN_MODEL).
 // Runs the production modules step by step (no D1/R2): blueprint → verify-entities → plan →
 // write-sections (Gemini) → design-system (Claude) → render-sections (warm-then-fan-out, cached
 // prefix) → per-section QA → ≤ 2 repairs → standalone HTML, timing every step and keeping every
@@ -13,9 +15,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { reconcile } from "../worker/lib/crossref/reconcile";
-import { ClaudeGenerator } from "../worker/lib/generation/claude";
-import { GeminiManuscriptWriter } from "../worker/lib/generation/hybrid";
+import type { ClaudeGenerator } from "../worker/lib/generation/claude";
+import { addWriterUsage } from "../worker/lib/generation/hybrid";
+import { architect, generator, manuscriptWriter } from "../worker/lib/providers";
+import { config, type Env } from "../worker/env";
 import { parseUncertainEntities, spellingBlock, verifyEntities } from "../worker/lib/generation/verifyEntities";
+import { normalizeChapterClocks } from "../worker/lib/generation/blueprint";
 import { designSystemBlueprint, planSections, sectionBlueprint, sectionWriterNote, sliceReport, sliceTranscript } from "../worker/lib/generation/plan";
 import { sharedSectionBlock, type DesignSystemOutput } from "../worker/lib/generation/sections";
 import { qaSections, repairTargets, sectionTask, type SectionRender } from "../worker/lib/generation/harness";
@@ -27,6 +32,7 @@ import { compactLines } from "../worker/lib/stt/segments";
 import { GeminiProvider, GEMINI_UPLOAD_CHUNK } from "../worker/lib/stt/gemini";
 import {
   blueprintTokens,
+  designModels,
   DESIGN_SYSTEM_MAX_TOKENS,
   finalize,
   maxTokensFor,
@@ -35,7 +41,7 @@ import {
   SECTION_CONCURRENCY,
   SECTION_REPAIR_CAP,
   sectionWriterMaxTokens,
-  writerChain,
+  usesProWriter,
   writerTokens,
   type ActualUsage,
   type QuoteInput,
@@ -110,6 +116,12 @@ async function boundedAll<T>(items: T[], limit: number, fn: (x: T) => Promise<vo
   }));
 }
 
+// Phase 26: providers come from the Worker's own config(env): wrangler.jsonc vars, then the process
+// environment on top (keys, and WRITER_PROVIDER / BLUEPRINT_MODEL / DESIGN_MODEL for the all-Claude run).
+// APP_URL is localhost so no SESSION_SECRET is needed; nothing here touches D1, R2 or payments.
+const wranglerVars = JSON.parse(readFileSync("wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "")).vars as Record<string, string>;
+const env = { ...wranglerVars, ...process.env, APP_URL: "http://localhost:5173", INKSPOOL_MOCK_EXTERNAL: "0" } as unknown as Env;
+const cfg = config(env);
 const tr = JSON.parse(readFileSync(arg("transcript")!, "utf8")) as { primary: Transcript; secondary: Transcript | null };
 const { primary, secondary } = tr;
 const names = new Map<string, string>();
@@ -134,9 +146,12 @@ if (photoDir) {
 }
 const photos = images.map((i) => ({ id: i.id, label: i.label }));
 
-const q: QuoteInput = { audioDurationsMs: [primary.durationMs], mode: "editorial", byoai: false, depth: options.depth, chartDensity: options.chartDensity, useSlides: false, slidePages: 0, slideImages: 0, photoCount: images.length, secondary: secondary ? "gemini" : "none", host: false, writer: "gemini", craftLevel: craft, architect: true, sectioned: true };
+// priced exactly as worker/routes/jobs.ts computeQuote
+const q: QuoteInput = { audioDurationsMs: [primary.durationMs], mode: "editorial", byoai: false, depth: options.depth, chartDensity: options.chartDensity, useSlides: false, slidePages: 0, slideImages: 0, photoCount: images.length, secondary: secondary ? "gemini" : "none", host: false, model: cfg.claudeModel, sectionModel: cfg.sectionModel, blueprintProvider: cfg.blueprintProvider, blueprintModel: cfg.blueprintModel, craftLevel: craft, writer: cfg.writer, architect: true, sectioned: true, writerModel: usesProWriter("expand", craft) ? cfg.proWriterModel : cfg.writerModel, claudeWriterModel: cfg.claudeWriterModel, designModel: cfg.designModel };
+const dm = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, designModel: cfg.designModel, craftLevel: craft });
+log(`routing: blueprint ${cfg.blueprintProvider}/${cfg.blueprintModel} · writer ${cfg.writer}/${cfg.writer === "claude" ? cfg.claudeWriterModel : q.writerModel} · design system ${dm.designSystem} · sections ${dm.section} · claude via ${env.CLAUDE_PROVIDER}`);
 const qt = quote(q);
-const plan0 = planGeneration({ mode: "editorial", depth: options.depth, chartDensity: options.chartDensity, craftLevel: craft, minutes, writer: "gemini", byoai: false });
+const plan0 = planGeneration({ mode: "editorial", depth: options.depth, chartDensity: options.chartDensity, craftLevel: craft, minutes, writer: cfg.writer, byoai: false });
 log(`plan: ${plan0.path} (${plan0.sections} sections est., design ${plan0.designOutputEstimate} tok); quote est US$${(qt.estimateMicros / 1e6).toFixed(2)} cap US$${(qt.capMicros / 1e6).toFixed(2)}`);
 
 const input: GenerationInput = {
@@ -149,14 +164,21 @@ const input: GenerationInput = {
   speakerNames: names,
   slidesText: null,
   images: [],
-  model: process.env.CLAUDE_MODEL || "claude-opus-5-5",
+  model: dm.section,
   maxTokens: maxTokensFor("editorial", options.depth, options.chartDensity, craft, minutes),
 };
-const claude = new ClaudeGenerator(need("ANTHROPIC_API_KEY"));
+const claude = generator(env) as ClaudeGenerator;
+const blueprinter = architect(env, (stage, err) => log(`  blueprint fallback (${stage}): ${String(err).slice(0, 160)}`));
 const total0 = Date.now();
 
 // 1. blueprint (single call at 68 min: below the 24C window threshold)
-const bp = await step("blueprint", async () => claude.blueprint({ ...input, images }, blueprintTokens(q, minutes).outMax));
+const bp = await step("blueprint", async () => blueprinter.blueprint({ ...input, images }, blueprintTokens(q, minutes).outMax));
+// same repair as the pipeline (Phase 26): `0:02–0:06` read as h:mm when that is the only reading that fits
+const clocks = normalizeChapterClocks(bp.text, endMs);
+if (clocks.rewritten) {
+  log(`blueprint clocks: rewrote ${clocks.rewritten} chapter ranges as H:MM:SS`);
+  bp.text = clocks.text;
+}
 writeFileSync(path.join(out, "blueprint.md"), bp.text);
 input.blueprint = bp.text;
 
@@ -174,10 +196,10 @@ log(`sections: ${sections.length} → ${sections.map((s) => `${s.chapters.length
 if (sections.length < 2) throw new Error("plan produced fewer than 2 sections");
 
 // 4. write-sections (≤ 3 in flight)
-const chain = writerChain(undefined, "expand", craft);
-const writer = new GeminiManuscriptWriter(need("GEMINI_API_KEY"), chain);
+const writer = manuscriptWriter(env, "expand", craft);
+if (!writer) throw new Error("no prose writer configured");
 const secMax = sectionWriterMaxTokens(writerTokens(q, minutes, "expand").outMax, sections.length);
-const writes = await step("write-sections", async () => {
+const writesP = step("write-sections", async () => {
   const res: { index: number; text: string; usage: WriterUsage | null; ms: number; error?: string }[] = [];
   await boundedAll(sections, SECTION_CONCURRENCY, async (sec) => {
     const s = Date.now();
@@ -192,12 +214,13 @@ const writes = await step("write-sections", async () => {
   });
   return res.sort((a, b) => a.index - b.index);
 });
+// 5. design-system, in parallel with the writer (pipeline.ts runs stageWriteSections ‖ stageDesignSystem)
+const dsP = step("design-system", async () => claude.designSystem!({ ...input, model: dm.designSystem, blueprint: designSystemBlueprint(bp.text, sections) }, { sections, photos, maxTokens: DESIGN_SYSTEM_MAX_TOKENS }));
+const [writes, ds] = await Promise.all([writesP, dsP]);
 const manuscripts = writes.map((w) => w.text || null);
 mkdirSync(path.join(out, "manuscript"), { recursive: true });
 writes.forEach((w) => writeFileSync(path.join(out, "manuscript", `s${w.index}.md`), w.text));
 
-// 5. design-system
-const ds = await step("design-system", async () => claude.designSystem!({ ...input, blueprint: designSystemBlueprint(bp.text, sections) }, { sections, photos, maxTokens: DESIGN_SYSTEM_MAX_TOKENS }));
 const layout = ds.layout ?? {};
 const shared = sharedSectionBlock({ style: ds.style, layout }, sections);
 
@@ -265,7 +288,7 @@ const mergeByModel = (list: ModelUsage[]) => {
   return [...by.values()];
 };
 const designUsage = [...ds.usage, ...renders.sections.flatMap((r) => r.usage), ...repairs.flatMap((r) => r.usage)];
-const writerUsage = writes.filter((w) => w.usage).reduce<WriterUsage | undefined>((a, w) => (a ? { model: a.model, inputTokens: a.inputTokens + w.usage!.inputTokens, outputTokens: a.outputTokens + w.usage!.outputTokens } : { ...w.usage! }), undefined);
+const writerUsage = writes.filter((w) => w.usage).reduce<WriterUsage | undefined>((a, w) => addWriterUsage(a, w.usage!), undefined);
 const actual: ActualUsage = { sonioxDurationsMs: [primary.durationMs], hosted: false, claude: mergeByModel(designUsage), architect: mergeByModel(bp.usage), ...(writerUsage ? { writer: writerUsage } : {}), ...(ver.usage ? { verify: ver.usage } : {}) };
 const receipt = finalize(actual, qt.capMicros);
 const line = (r: { lines: { item: string; estimateMicros?: number; capMicros?: number; amountMicros?: number }[] }, item: string, k: "estimateMicros" | "capMicros" | "amountMicros") => r.lines.filter((l) => l.item === item).reduce((a, l) => a + (l[k] ?? 0), 0) / 1e6;

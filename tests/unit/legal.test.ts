@@ -22,15 +22,18 @@ describe("public pricing, refund and privacy pages (NewebPay store review)", () 
   it("the published 1-hour examples match the quote engine (within the stated ranges)", () => {
     const base = { audioDurationsMs: [3_600_000], byoai: false, depth: "standard" as const, chartDensity: "balanced" as const, useSlides: false, slidePages: 0, slideImages: 0, photoCount: 0, secondary: "gemini" as const, host: false, writer: "gemini" as const };
     const twd = (m: number) => (m / 1e6) * 32;
-    expect(twd(quote({ ...base, mode: "transcript" }).estimateMicros)).toBeLessThanOrEqual(20);
+    // 2026-12-12: Gemini 4 Hydrogen cross-check (was Flash-Lite, ≤ NT$20)
+    const transcript = twd(quote({ ...base, mode: "transcript" }).estimateMicros);
+    expect(transcript).toBeGreaterThanOrEqual(25);
+    expect(transcript).toBeLessThanOrEqual(30);
     const clean = twd(quote({ ...base, mode: "editorial", craftLevel: "clean" }).estimateMicros);
     // Phase 25 Option B: Gemini 4 Neon blueprint + Sonnet clean single pass (was NT$65–80)
-    expect(clean).toBeGreaterThanOrEqual(50);
-    expect(clean).toBeLessThanOrEqual(65);
+    expect(clean).toBeGreaterThanOrEqual(60);
+    expect(clean).toBeLessThanOrEqual(70);
     const crafted = twd(quote({ ...base, mode: "editorial", craftLevel: "crafted" }).estimateMicros);
     // Phase 25 Option B: Neon blueprint, Opus design system, Sonnet sections (was NT$105–125, Phase 24D)
-    expect(crafted).toBeGreaterThanOrEqual(85);
-    expect(crafted).toBeLessThanOrEqual(100);
+    expect(crafted).toBeGreaterThanOrEqual(90);
+    expect(crafted).toBeLessThanOrEqual(105);
   });
 
   it("terms cover failed-job refunds, cap refunds, the CPA Art. 19 exception, the 7-day / 3–5 day window and wallet refunds", () => {

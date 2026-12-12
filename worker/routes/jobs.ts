@@ -288,6 +288,9 @@ async function computeQuote(env: Env, job: JobRow): Promise<{ quote: Quote; dura
       architect: cfg.architect,
       sectioned: cfg.sectioned,
       writerModel: usesProWriter(cfg.architect ? "expand" : "scratch", options.craftLevel) ? cfg.proWriterModel : cfg.writerModel,
+      // Phase 26: Claude writer and a movable design system (priced exactly as the pipeline routes)
+      claudeWriterModel: cfg.claudeWriterModel,
+      designModel: cfg.designModel,
     },
     cfg.rates,
   );

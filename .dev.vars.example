@@ -37,6 +37,14 @@ NEWEBPAY_ENABLE_ATM=
 
 # Hybrid pipeline: "0" turns off the Gemini manuscript stage (Claude-only)
 HYBRID_WRITER=
+# Phase 26 all-Claude switch (bills Anthropic / Bedrock credits instead of Gemini; leave empty for the Gemini defaults)
+#   WRITER_PROVIDER=claude        prose manuscript on Claude (CLAUDE_WRITER_MODEL, default the section model, Sonnet 5.5)
+#   BLUEPRINT_MODEL=<claude id>   blueprint on that Claude model, e.g. global.anthropic.claude-sonnet-5-5 on Bedrock
+#   DESIGN_MODEL=<claude id>      design system + crafted single pass off Opus, e.g. global.anthropic.claude-sonnet-5-5
+WRITER_PROVIDER=
+CLAUDE_WRITER_MODEL=
+BLUEPRINT_MODEL=
+DESIGN_MODEL=
 # Extra sign-in email domains, comma-separated (e.g. a company domain)
 EMAIL_ALLOWLIST_EXTRA=
 

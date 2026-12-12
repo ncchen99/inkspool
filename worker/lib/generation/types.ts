@@ -36,7 +36,7 @@ export interface GenerationInput {
   references?: string | null;
   /** Phase 18: verified proper-noun spellings (spellingBlock) from the grounded check, for writer and designer */
   spellings?: string | null;
-  /** stage-2 prose from the Gemini writer; when present Claude designs instead of writing */
+  /** stage-2 prose from the writer (Gemini, or Claude in Phase 26); when present Claude designs instead of writing */
   manuscript?: string | null;
 }
 
@@ -59,6 +59,13 @@ export interface IndexOutput {
   usage: ModelUsage[];
 }
 
+/** Phase 26: a raw prose manuscript from a Claude writer call (the writer strips and checks it) */
+export interface ManuscriptOutput {
+  text: string;
+  usage: ModelUsage[];
+  stopReason: string;
+}
+
 export interface BlueprintOutput {
   text: string;
   usage: ModelUsage[];
@@ -76,6 +83,8 @@ export interface HtmlGenerator {
   renderSection?(input: GenerationInput, task: SectionTask): Promise<SectionOutput>;
   /** Phase 24C: blueprint notes for one 30-minute window (input.primary is the window's slice) */
   blueprintWindow?(input: GenerationInput, w: { index: number; total: number; startMs: number; endMs: number }, maxTokens: number): Promise<BlueprintOutput>;
+  /** Phase 26: the prose manuscript (the writer stage) on Claude */
+  manuscript?(input: GenerationInput, maxTokens: number, feedback?: string): Promise<ManuscriptOutput>;
   /** Phase 24C: the global blocks (speaker map, title, 30-second version, …) over every window's notes */
   blueprintReduce?(input: GenerationInput, windows: WindowNotes[], maxTokens: number): Promise<BlueprintOutput>;
 }

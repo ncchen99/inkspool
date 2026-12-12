@@ -1,4 +1,4 @@
-import { blueprintTailGap } from "../generation/blueprint";
+import { blueprintTailGap, normalizeChapterClocks } from "../generation/blueprint";
 import { config, ConfigError, type Env } from "../../env";
 import { finalize, maxTokensFor, type LineItem, usesWriter, writerTokens, type ActualUsage, type Mode, type Quote, blueprintTokens, type QuoteInput, type WriterTask, MAX_OUTPUT_TOKENS, planGeneration, sectionWriterMaxTokens, SECTION_CONCURRENCY, DESIGN_SYSTEM_MAX_TOKENS, SECTION_REPAIR_CAP, blueprintWindows, blueprintWindowTokens, BLUEPRINT_REDUCE_BUDGET, designModels, isGeminiModel } from "../../../shared/pricing";
 import type { JobContext, JobOptions, JobStatus, UploadKind } from "../../../shared/types";
@@ -6,7 +6,7 @@ import { all, auditStmt, first, now, parseJson } from "../db";
 import { reconcile, type DiscrepancyReport } from "../crossref/reconcile";
 import { architect, generator, manuscriptWriter, primaryProvider, secondaryProvider } from "../providers";
 import type { BlueprintStage } from "../generation/architect";
-import type { WriterUsage } from "../generation/hybrid";
+import { addWriterUsage, type WriterUsage } from "../generation/hybrid";
 import { compactLines, mergeTranscripts, parseSpeakerMap, parseTerms } from "../stt/segments";
 import { autoTerms } from "../stt/autoTerms";
 import { ProviderError, type AudioSource, type ProviderHandle, type STTProvider, type TranscribeOptions, type Transcript } from "../stt/types";
@@ -149,13 +149,22 @@ function transcribeOptions(ctx: JobContext): TranscribeOptions {
 }
 
 /** Run one engine over every audio file through submit → poll (durable sleeps) → collect → cleanup. */
-async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "primary" | "secondary", provider: STTProvider, audio: UploadRow[], opts: TranscribeOptions): Promise<number> {
+/**
+ * Runs one engine over every file and returns each file's transcribed duration. `knownDurationsMs`
+ * (the primary engine's durations) fills in a length the upload's container did not give: Gemini splits
+ * the recording into 15-minute windows by that length and, without it, transcribed only the first one.
+ */
+async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "primary" | "secondary", provider: STTProvider, audio: UploadRow[], opts: TranscribeOptions, knownDurationsMs: number[] = []): Promise<number[]> {
   const mock = config(env).mock;
   const handles: ProviderHandle[] = [];
   for (let n = 0; n < audio.length; n++) {
     handles[n] = await step.do(`${role}-submit-${n}`, async () => provider.submit(await audioSource(env, audio[n]!), opts));
   }
-  let total = 0;
+  const durations: number[] = [];
+  const source = async (n: number) => {
+    const src = await audioSource(env, audio[n]!);
+    return src.durationMs || !knownDurationsMs[n] ? src : { ...src, durationMs: knownDurationsMs[n]! };
+  };
   for (let n = 0; n < audio.length; n++) {
     const h = handles[n]!;
     for (let i = 0; ; i++) {
@@ -165,8 +174,8 @@ async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "p
       if (r.state === "error") throw new PipelineError(r.message, `${role}_stt_error`, r.retryable);
       await step.sleep(`${role}-wait-${n}-${i}`, pollDelay(i, mock));
     }
-    total += await step.do(`${role}-collect-${n}`, async () => {
-      const t = await provider.collect(h, await audioSource(env, audio[n]!), opts);
+    durations[n] = await step.do(`${role}-collect-${n}`, async () => {
+      const t = await provider.collect(h, await source(n), opts);
       await putJson(env, work(jobId, `${role}-${n}.json`), t);
       return t.durationMs;
     });
@@ -176,7 +185,7 @@ async function transcribeAll(env: Env, step: StepRunner, jobId: string, role: "p
     });
     if (role === "primary") await progress(env.DB, jobId, 15 + (25 * (n + 1)) / audio.length, `主轉錄完成 ${n + 1}/${audio.length}`);
   }
-  return total;
+  return durations;
 }
 
 async function loadMerged(env: Env, jobId: string, role: "primary" | "secondary", count: number): Promise<Transcript | null> {
@@ -397,7 +406,8 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     opts.terms = await step.do("auto-terms", async () => autoTerms({ userTerms: opts.terms, slidesText: await slidesTextForTerms(env, uploads), filenames: uploads.map((u) => u.filename) }));
 
     const primary = primaryProvider(env);
-    const transcribedMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
+    const primaryDurationsMs = await transcribeAll(env, step, jobId, "primary", primary, audio, opts);
+    const transcribedMs = primaryDurationsMs.reduce((a, b) => a + b, 0);
     // The quote came from container metadata. If the real audio is much longer (forged or broken
     // headers), stop before the secondary engine and Claude: the job fails and is fully refunded.
     if (exceedsQuotedDuration(transcribedMs, job.audio_duration_ms)) throw new PipelineError(`audio ${transcribedMs} ms vs quoted ${job.audio_duration_ms} ms`, "duration_mismatch", false);
@@ -405,7 +415,7 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
     let secondaryOk = false;
     if (secondary) {
       try {
-        await transcribeAll(env, step, jobId, "secondary", secondary, audio, opts);
+        await transcribeAll(env, step, jobId, "secondary", secondary, audio, opts, primaryDurationsMs);
         secondaryOk = true;
       } catch (err) {
         log("warn", "secondary.failed", { jobId, error: String(err) });
@@ -902,9 +912,11 @@ async function stageBlueprintReduce(g: GenCtx): Promise<boolean> {
     await audit(env, g.jobId, "harness.blueprint_reduce_fallback", { ...providerDiagnostic("design", "claude", err) });
   }
   const bp = assembleBlueprint(windows, reduce, cleanText(g.context.title, 120));
-  const gap = blueprintTailGap(bp.text, src.primary.durationMs);
-  await audit(env, g.jobId, "harness.blueprint", { windows: windows.length, failedWindows: windows.filter((w) => !w.text).map((w) => w.index), chapters: bp.chapters.length, uncoveredWindows: bp.uncoveredWindows, reduced: !!reduce, tailGapSeconds: gap });
-  await putJson(env, work(g.jobId, "blueprint.md.json"), { text: bp.text, usage } satisfies SavedBlueprint);
+  // Phase 26: repair `0:02–0:06` (h:mm) chapter ranges before anything plans sections from them
+  const clocks = normalizeChapterClocks(bp.text, src.primary.durationMs);
+  const gap = blueprintTailGap(clocks.text, src.primary.durationMs);
+  await audit(env, g.jobId, "harness.blueprint", { windows: windows.length, failedWindows: windows.filter((w) => !w.text).map((w) => w.index), chapters: bp.chapters.length, uncoveredWindows: bp.uncoveredWindows, reduced: !!reduce, tailGapSeconds: gap, clocksRewritten: clocks.rewritten });
+  await putJson(env, work(g.jobId, "blueprint.md.json"), { text: clocks.text, usage } satisfies SavedBlueprint);
   await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
   return true;
 }
@@ -928,9 +940,12 @@ async function stageBlueprint(g: GenCtx): Promise<boolean> {
     await jobEvent(env.DB, g.jobId, "generating", "整理編輯藍圖：核對講者、章節和每一個數字。");
     const minutes = src.primary.durationMs / 60_000;
     const b = await architect(env, blueprintFallbackNote(g)).blueprint(input, blueprintTokens(quoteInputFor(g, src.job, src.primary), minutes).outMax);
-    const gap = blueprintTailGap(b.text, src.primary.durationMs);
+    // Phase 26: repair `0:02–0:06` (h:mm) chapter ranges before anything plans sections from them
+    const clocks = normalizeChapterClocks(b.text, src.primary.durationMs);
+    if (clocks.rewritten) await audit(env, g.jobId, "harness.blueprint_clocks", { rewritten: clocks.rewritten });
+    const gap = blueprintTailGap(clocks.text, src.primary.durationMs);
     if (gap > Math.max(180, src.primary.durationMs / 1000 / 10)) log("warn", "architect.tail_gap", { jobId: g.jobId, uncoveredSeconds: gap });
-    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: b.text, usage: b.usage } satisfies SavedBlueprint);
+    await putJson(env, work(g.jobId, "blueprint.md.json"), { text: clocks.text, usage: b.usage } satisfies SavedBlueprint);
     await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
     return true;
   } catch (err) {
@@ -978,7 +993,7 @@ async function stageWrite(g: GenCtx): Promise<boolean> {
     return true;
   } catch (err) {
     log("warn", "writer.failed", { jobId: g.jobId, task, error: String(err) });
-    await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", "gemini", err), task } })]);
+    await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", config(env).writer, err), task } })]);
     await putJson(env, work(g.jobId, "manuscript.md.json"), { text: "", task, failed: true } satisfies SavedManuscript);
     await jobEvent(env.DB, g.jobId, "generating", bp?.text ? "撰稿引擎沒有完成，改由 Claude 依藍圖直接撰寫與排版（撰稿不收費）。" : "撰稿引擎沒有完成，改由 Claude 直接撰寫與排版（撰稿不收費）。");
     return false;
@@ -1007,7 +1022,7 @@ async function stageDesign(g: GenCtx, pass: DesignPass): Promise<boolean> {
   }
   // Phase 25: crafted keeps Opus, clean runs on Sonnet; the single repair stays on the model that designed it
   const cfg = config(env);
-  input.model = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, craftLevel: g.options.craftLevel }).single;
+  input.model = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, designModel: cfg.designModel, craftLevel: g.options.craftLevel }).single;
   if (pass === "design") {
     await progress(env.DB, g.jobId, 80, "排版設計");
     const out = await gen.editorial(input);
@@ -1221,7 +1236,7 @@ async function stageWriteSections(g: GenCtx): Promise<number> {
           return;
         }
         log("warn", "writer.section_failed", { jobId: g.jobId, section: i, error: String(err) });
-        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", "gemini", err), task: "expand", section: i } })]);
+        await env.DB.batch([auditStmt(env.DB, { actorType: "system", action: "provider.failed", targetType: "job", targetId: g.jobId, meta: { ...providerDiagnostic("writer", config(env).writer, err), task: "expand", section: i } })]);
         await putJson(env, secKey(g.jobId, "manuscript", i), { text: "", task: "expand", failed: true } satisfies SavedManuscript);
         await jobEvent(env.DB, g.jobId, "generating", `第 ${i + 1} 段撰稿沒有完成，這一段改由 Claude 依藍圖直接撰寫（不另外收費）。`);
       }
@@ -1236,7 +1251,7 @@ async function stageWriteSections(g: GenCtx): Promise<number> {
   for (const sec of plan.sections) {
     const m = await getJson<SavedManuscript>(env, secKey(g.jobId, "manuscript", sec.index));
     if (m?.text) parts.push(m.text);
-    if (m?.usage) usage = usage ? { model: usage.model, inputTokens: usage.inputTokens + m.usage.inputTokens, outputTokens: usage.outputTokens + m.usage.outputTokens } : { ...m.usage };
+    if (m?.usage) usage = addWriterUsage(usage, m.usage);
   }
   await putJson(env, joinedKey, parts.length ? ({ text: parts.join("\n\n"), task: "expand", ...(usage ? { usage } : {}) } satisfies SavedManuscript) : ({ text: "", task: "expand", failed: true } satisfies SavedManuscript));
   await progress(env.DB, g.jobId, 78, "文字完成");
@@ -1263,7 +1278,10 @@ async function stageDesignSystem(g: GenCtx): Promise<boolean> {
   await jobEvent(env.DB, g.jobId, "generating", "建立版面系統：整份共用的字體、色彩、元件、刊頭和三十秒版本。");
   try {
     const bpText = (await getJson<SavedBlueprint>(env, work(g.jobId, "blueprint.md.json")))?.text ?? "";
-    const ds = await generator(env).designSystem!({ ...input, blueprint: designSystemBlueprint(bpText, plan.sections) }, { sections: plan.sections, photos: photoList(g, src.assets), maxTokens: DESIGN_SYSTEM_MAX_TOKENS });
+    // Phase 26: Opus by default; DESIGN_MODEL moves it (designModels is what the quote priced)
+    const cfg = config(env);
+    const dsModel = designModels({ model: cfg.claudeModel, sectionModel: cfg.sectionModel, designModel: cfg.designModel, craftLevel: g.options.craftLevel }).designSystem;
+    const ds = await generator(env).designSystem!({ ...input, model: dsModel, blueprint: designSystemBlueprint(bpText, plan.sections) }, { sections: plan.sections, photos: photoList(g, src.assets), maxTokens: DESIGN_SYSTEM_MAX_TOKENS });
     await putJson(env, key, ds satisfies SavedDesignSystem);
     return true;
   } catch (err) {
