@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { choosePayNow, createRecord, wavFile } from "./helpers";
 
-test("home: four whole documents drift in columns, never the same record twice on screen; any document opens its record", async ({ page }) => {
+test("home: five whole documents drift in columns, never the same record twice on screen; any document opens its record", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inkspool 墨軸");
   await expect(page.getByTestId("drop-pill")).toBeVisible();
   const cols = await page.locator(".wall-col").evaluateAll((els) => els.map((c) => [...new Set([...c.querySelectorAll<HTMLElement>(".wall-doc")].map((d) => d.dataset.slug))]));
-  expect(cols).toEqual([["naval"], ["ai-capital", "inner-wealth"], ["threshold-happiness"]]);
-  await expect(page.getByTestId("wall-doc")).toHaveCount(4);
+  expect(cols).toEqual([["naval"], ["ryo-lu", "ai-capital"], ["threshold-happiness", "inner-wealth"]]);
+  await expect(page.getByTestId("wall-doc")).toHaveCount(5);
   // the visible tiles of the first screen are loaded, the rest wait until they drift close
   await expect.poll(() => page.locator(".wall-doc img[src]").count()).toBeGreaterThan(3);
   expect(await page.locator(".wall-doc img:not([src])").count()).toBeGreaterThan(10);
@@ -17,7 +17,7 @@ test("home: four whole documents drift in columns, never the same record twice o
   await page.locator(".wall-col").nth(1).hover();
   await expect.poll(rate).toBe(0);
   await page.locator(".wall-col").nth(1).click();
-  await page.waitForURL(/\/showcase\/(ai-capital|inner-wealth)\/$/);
+  await page.waitForURL(/\/showcase\/(ryo-lu|ai-capital)\/$/);
   await expect(page.locator("article.ink-record h1")).toBeVisible();
   await expect(page.locator(".ink-showcase-bar")).toContainText("做一份自己的");
 });

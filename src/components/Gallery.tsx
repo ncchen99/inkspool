@@ -11,10 +11,10 @@ import { useI18n } from "../lib/i18n";
  * motion: the same columns, still.
  */
 type Slug = keyof typeof STRIPS;
-const WIDE: Slug[][] = [["naval"], ["ai-capital", "inner-wealth"], ["threshold-happiness"]];
+const WIDE: Slug[][] = [["naval"], ["ryo-lu", "ai-capital"], ["threshold-happiness", "inner-wealth"]];
 const NARROW: Slug[][] = [
-  ["naval", "inner-wealth"],
-  ["ai-capital", "threshold-happiness"],
+  ["ryo-lu", "inner-wealth", "ai-capital"],
+  ["naval", "threshold-happiness"],
 ];
 
 const wideQuery = () => window.matchMedia("(min-width: 900px)");

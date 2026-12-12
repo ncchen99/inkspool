@@ -1,5 +1,5 @@
 /**
- * Phase 17 §2.2: four real Inkspool records from public talks, rendered once with the production
+ * Phase 17 §2.2 (Ryo Lu added in Phase 26): five real Inkspool records from public talks, rendered once with the production
  * pipeline and served as static, sandboxed files from public/showcase/<slug>/ (zero API cost per
  * visit). The home wall shows each one whole, as a strip (scripts/showcase-strips.mjs), so visitors see the
  * real art direction. Titles are the records' own.
@@ -47,6 +47,14 @@ export const SHOWCASES: Showcase[] = [
     duration: "19:28",
     paper: "#F6F7F3",
     source: "https://youtu.be/OcKl98ZQbMQ",
+  },
+  {
+    slug: "ryo-lu",
+    title: { "zh-TW": "前 Cursor 設計主管 Ryo Lu 搬來臺北，重思工具與創造", en: "Former Cursor design lead Ryo Lu moves to Taipei and rethinks tools and making" },
+    genre: { "zh-TW": "Podcast・中文・三人對談", en: "Podcast · Mandarin · three-way conversation" },
+    duration: "1:15:09",
+    paper: "#FAF7F2",
+    source: "https://www.youtube.com/watch?v=L-bVNuS1x2k",
   },
 ];
 

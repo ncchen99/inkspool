@@ -4,9 +4,9 @@ import { createRecord, noHorizontalOverflow } from "./helpers";
 test("375 px: every screen fits without horizontal scrolling", async ({ page }) => {
   await page.goto("/");
   const cols = await page.locator(".wall-col").evaluateAll((els) => els.map((c) => [...new Set([...c.querySelectorAll<HTMLElement>(".wall-doc")].map((d) => d.dataset.slug))]));
-  expect(cols).toEqual(page.viewportSize()!.width < 900 ? [["naval", "inner-wealth"], ["ai-capital", "threshold-happiness"]] : [["naval"], ["ai-capital", "inner-wealth"], ["threshold-happiness"]]);
+  expect(cols).toEqual(page.viewportSize()!.width < 900 ? [["ryo-lu", "inner-wealth", "ai-capital"], ["naval", "threshold-happiness"]] : [["naval"], ["ryo-lu", "ai-capital"], ["threshold-happiness", "inner-wealth"]]);
   await noHorizontalOverflow(page);
-  for (const slug of ["naval", "threshold-happiness", "inner-wealth", "ai-capital"]) {
+  for (const slug of ["naval", "threshold-happiness", "inner-wealth", "ai-capital", "ryo-lu"]) {
     await page.goto(`/showcase/${slug}/`);
     await expect(page.locator("article.ink-record h1")).toBeVisible();
     await noHorizontalOverflow(page);

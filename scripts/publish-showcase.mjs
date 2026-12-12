@@ -17,6 +17,8 @@ const META = {
   "threshold-happiness": { date: "2025-09-27", source: "https://www.youtube.com/watch?v=islq4j6ijeo" },
   "inner-wealth": { date: "2024-01-27", source: "https://www.youtube.com/watch?v=I0yK93XlfVU" },
   "ai-capital": { date: "2026-07-01", source: "https://youtu.be/OcKl98ZQbMQ" },
+  // uploaded 2026-12-06 20:45 PT; the episode never states when it was recorded
+  "ryo-lu": { date: "2026-12-07", source: "https://www.youtube.com/watch?v=L-bVNuS1x2k" },
 };
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "showcase-"));
@@ -35,6 +37,7 @@ for (const slug of process.argv.slice(2)) {
   let html = readFileSync(`benchmarks/showcase/${slug}/record.html`, "utf8");
   html = html
     .replace(/日期：（?未提供）?/g, `日期：${meta.date}`)
+    .replace(/錄製日期未載明/g, `上架日期 ${meta.date}`)
     .replace(/(<meta property="article:published_time" content=")[^"]*/, `$1${meta.date}`)
     .replace("</body>", `${bar(meta.source)}\n</body>`);
   const imgs = [...html.matchAll(/data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)/g)];

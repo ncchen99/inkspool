@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 
-const SLUGS = ["naval", "threshold-happiness", "inner-wealth", "ai-capital"];
+const SLUGS = ["naval", "threshold-happiness", "inner-wealth", "ai-capital", "ryo-lu"];
 const CSS_W = 820; // prose 760 + breathing room: the record's own desktop rhythm, no side TOC
 const TILE_CSS = 1640; // an even number of output pixels per tile
 const OUT_W = 576; // ≈ 1.7× a 346px desktop column, 3.4× a 170px phone column
