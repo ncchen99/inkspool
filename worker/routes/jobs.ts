@@ -484,7 +484,9 @@ async function startFree(c: Context<AppEnv>, job: JobRow, capMicros: number, tur
   const ipHash = c.get("identity").ipHash;
   const owner = { type: job.owner_type, id: job.owner_id };
   const expected = { action: "free_start", hostname: cfg.appUrl.hostname }; // matches src/lib/turnstile.ts
-  if (limits.turnstile && !(await verifyTurnstile(limits.turnstile.secretKey, turnstileToken, c.req.header("cf-connecting-ip"), fetch, expected))) {
+  // Omit optional remoteip: Turnstile pre-renders while audio uploads, and mobile devices often
+  // switch IPv4/IPv6 or Wi-Fi/cellular (CGNAT) before Start is tapped; action + hostname still bind the token.
+  if (limits.turnstile && !(await verifyTurnstile(limits.turnstile.secretKey, turnstileToken, null, fetch, expected))) {
     throw new HttpError(403, "turnstile_failed", "請先完成真人驗證再開始整理");
   }
   const ipKey = ipHash ? `free-ip:${ipHash}` : null;
