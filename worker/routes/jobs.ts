@@ -4,11 +4,11 @@ import type { AppEnv } from "../app";
 import { config, type Env } from "../env";
 import { consumePreviewAllowance, previewBlockedReason } from "../lib/records/paywall";
 import { payAdvice, quote, usesProWriter, type Quote, type Receipt } from "../../shared/pricing";
-import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type JobStatus, type UploadDTO, type UploadKind } from "../../shared/types";
+import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type DraftResponse, type JobContext, type JobDTO, type JobOptions, type JobStatus, type UploadDTO, type UploadKind, type UploadPartDTO } from "../../shared/types";
 import { KIND_RULES, MAX_TOTAL_AUDIO_BYTES, MAX_TOTAL_AUDIO_MS, PART_SIZE, extensionOf, safeFilename } from "../../shared/files";
 import { all, auditStmt, first, now, parseJson } from "../lib/db";
 import { HttpError, badRequest, conflict, forbidden, notFound, readJson, tooLarge, unavailable } from "../lib/http";
-import { ensureGuest, requireOwner, type Owner } from "../lib/auth/identity";
+import { ensureGuest, ownerOf, requireOwner, type Owner } from "../lib/auth/identity";
 import { validateKind, type DetectedType } from "../lib/assets/magic";
 import { MAX_IMAGES, extractUrls } from "../lib/assets/urlFetch";
 import { audioDurationDetail, durationUpperBoundFromSize } from "../lib/assets/audioDuration";
@@ -50,6 +50,7 @@ export interface JobRow {
   preview?: number;
   audio_deleted_at: number | null;
   created_at: number;
+  updated_at: number;
   completed_at: number | null;
 }
 
@@ -65,6 +66,7 @@ interface UploadRow {
   part_count: number;
   r2_key: string;
   r2_upload_id: string | null;
+  parts_json?: string;
   duration_ms: number | null;
   position: number;
   status: UploadDTO["status"];
@@ -152,8 +154,39 @@ function buildJobDto(env: Env, job: JobRow, uploads: UploadRow[], events: EventR
     events: events.map((e) => ({ stage: e.stage, message: e.message, createdAt: e.created_at })),
     secondary: config(env).secondary,
     createdAt: job.created_at,
+    updatedAt: job.updated_at ?? job.created_at,
     completedAt: job.completed_at,
   };
+}
+
+function parsePartsJson(raw: string | undefined, partCount: number): UploadPartDTO[] {
+  if (!raw) return [];
+  const parsed = parseJson<unknown>(raw, null);
+  const out = new Map<number, string>();
+  if (Array.isArray(parsed)) {
+    for (const p of parsed) {
+      if (p && typeof p === "object" && Number.isInteger((p as UploadPartDTO).n) && typeof (p as UploadPartDTO).etag === "string" && (p as UploadPartDTO).etag) {
+        const n = (p as UploadPartDTO).n;
+        if (n >= 1 && n <= partCount) out.set(n, (p as UploadPartDTO).etag);
+      }
+    }
+  } else if (parsed && typeof parsed === "object") {
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const n = Number(k);
+      if (Number.isInteger(n) && n >= 1 && n <= partCount && typeof v === "string" && v) out.set(n, v);
+    }
+  }
+  return [...out.entries()].sort((a, b) => a[0] - b[0]).map(([n, etag]) => ({ n, etag }));
+}
+
+function recordPartStmt(db: D1Database, uploadId: string, n: number, etag: string): D1PreparedStatement {
+  return db
+    .prepare("UPDATE uploads SET parts_json = json_set(CASE WHEN json_valid(parts_json) AND json_type(parts_json) = 'object' THEN parts_json ELSE '{}' END, ?, ?) WHERE id = ?")
+    .bind(`$."${n}"`, etag, uploadId);
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 // ───────────────────────────── jobs ─────────────────────────────
@@ -212,6 +245,7 @@ jobs.post("/api/jobs", async (c) => {
     record_id: null,
     audio_deleted_at: null,
     created_at: t,
+    updated_at: t,
     completed_at: null,
   };
   return c.json(await jobDto(c.env, row, { uploads: [], events: [], tips: undefined }), 201);
@@ -230,6 +264,57 @@ jobs.patch("/api/jobs/:id", async (c) => {
     .bind(body.mode ?? job.mode, body.byoai === undefined ? job.byoai : body.byoai ? 1 : 0, JSON.stringify(options), JSON.stringify(context), now(), job.id)
     .first<JobRow>();
   return c.json(await jobDto(c.env, updated ?? (await first<JobRow>(c.env.DB, "SELECT * FROM jobs WHERE id = ?", job.id))!));
+});
+
+/** Latest restorable draft for the current caller (user or guest), including quote and 6h audio sweep state. */
+jobs.get("/api/jobs/draft", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const owner = ownerOf(c.get("identity"));
+  if (!owner) return c.json<DraftResponse>({ draft: null, quote: null, audioExpired: false });
+  const candidates = await all<JobRow>(
+    c.env.DB,
+    "SELECT * FROM jobs WHERE owner_type = ? AND owner_id = ? AND status = 'draft' ORDER BY updated_at DESC LIMIT 5",
+    owner.type,
+    owner.id,
+  );
+  if (!candidates.length) return c.json<DraftResponse>({ draft: null, quote: null, audioExpired: false });
+  const ids = candidates.map((r) => r.id);
+  const marks = ids.map(() => "?").join(",");
+  const [uploads, sweptRows] = await Promise.all([
+    all<UploadRow>(c.env.DB, `SELECT * FROM uploads WHERE job_id IN (${marks}) AND status != 'aborted' ORDER BY kind, position, created_at`, ...ids),
+    all<{ target_id: string }>(c.env.DB, `SELECT DISTINCT target_id FROM audit_logs WHERE action = 'audio.swept' AND target_type = 'job' AND target_id IN (${marks})`, ...ids),
+  ]);
+  const swept = new Set(sweptRows.map((r) => r.target_id));
+  const byJob = new Map<string, UploadRow[]>();
+  for (const u of uploads) (byJob.get(u.job_id) ?? byJob.set(u.job_id, []).get(u.job_id)!).push(u);
+
+  const hasContext = (j: JobRow): boolean => {
+    const ctx = parseJson<Partial<JobContext>>(j.context_json, {});
+    return !!((ctx.notes ?? "").trim() || (ctx.title ?? "").trim() || (ctx.speakers ?? "").trim() || (ctx.terms ?? "").trim());
+  };
+
+  let chosen: JobRow | null = null;
+  let chosenUploads: UploadRow[] = [];
+  let audioExpired = false;
+  for (const j of candidates) {
+    const ups = byJob.get(j.id) ?? [];
+    const hasActiveUpload = ups.some((u) => (u.status === "complete" || u.status === "uploading" || u.status === "pending") && u.kind !== "slide_image");
+    const expired = swept.has(j.id) && ups.some((u) => u.kind === "audio" && u.status === "deleted");
+    if (hasActiveUpload || expired || hasContext(j)) {
+      chosen = j;
+      chosenUploads = ups;
+      audioExpired = expired;
+      break;
+    }
+  }
+  if (!chosen) return c.json<DraftResponse>({ draft: null, quote: null, audioExpired: false });
+  const completeUploads = chosenUploads.filter((u) => u.status === "complete");
+  const hasCompleteAudio = completeUploads.some((u) => u.kind === "audio");
+  const [dto, quoted] = await Promise.all([
+    jobDto(c.env, chosen, { uploads: chosenUploads, events: [], tips: undefined }),
+    hasCompleteAudio ? computeQuote(c.env, chosen, completeUploads) : Promise.resolve(null),
+  ]);
+  return c.json<DraftResponse>({ draft: dto, quote: quoted?.quote ?? null, audioExpired });
 });
 
 jobs.get("/api/jobs/:id", async (c) => {
@@ -594,11 +679,12 @@ jobs.post("/api/jobs/:id/uploads", async (c) => {
   const r2UploadId = s3 ? await s3CreateMultipart(s3, r2Key, sniff.type) : (await c.env.STORAGE.createMultipartUpload(r2Key, { httpMetadata: { contentType: sniff.type } })).uploadId;
   const position = existing.filter((u) => u.kind === body.kind).length;
   const t = now();
-  await c.env.DB.prepare(
-    "INSERT INTO uploads (id, job_id, kind, filename, content_type, detected_type, size_bytes, part_size, part_count, r2_key, r2_upload_id, position, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?)",
-  )
-    .bind(id, job.id, body.kind, filename, sniff.type, sniff.type, body.size, partSize, partCount, r2Key, r2UploadId, position, t)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO uploads (id, job_id, kind, filename, content_type, detected_type, size_bytes, part_size, part_count, r2_key, r2_upload_id, position, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?)",
+    ).bind(id, job.id, body.kind, filename, sniff.type, sniff.type, body.size, partSize, partCount, r2Key, r2UploadId, position, t),
+    c.env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ? AND status = 'draft'").bind(t, job.id),
+  ]);
   // every part signed in parallel; order is kept by index (audit P2)
   const parts = await Promise.all(
     Array.from({ length: partCount }, async (_, i) => {
@@ -629,7 +715,66 @@ jobs.put("/api/uploads/:uploadId/parts/:n", async (c) => {
   if (len !== expected) throw badRequest(`分段大小不符（預期 ${expected} bytes）`, "bad_part_size");
   if (!c.req.raw.body) throw badRequest("沒有內容");
   const part = await c.env.STORAGE.resumeMultipartUpload(upload.r2_key, upload.r2_upload_id).uploadPart(n, c.req.raw.body);
+  const t = now();
+  await c.env.DB.batch([
+    recordPartStmt(c.env.DB, upload.id, n, part.etag),
+    c.env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ? AND status = 'draft'").bind(t, job.id),
+  ]);
   return c.json({ n, etag: part.etag });
+});
+
+const PartsCheckpointBody = z.object({ parts: z.array(z.object({ n: z.number().int().positive(), etag: z.string().min(1).max(200) })).min(1).max(1000) });
+
+/** Checkpoint completed multipart ETags for direct-to-R2 uploads so interrupted uploads can resume. */
+jobs.post("/api/uploads/:uploadId/parts", async (c) => {
+  const { upload, job } = await ownedUpload(c, c.req.param("uploadId"));
+  if (upload.status !== "uploading" || job.status !== "draft" || !upload.r2_upload_id) throw conflict("這個上傳已經結束");
+  const { parts } = await readJson(c, PartsCheckpointBody, 256 * 1024);
+  const valid = parts.filter((p) => p.n >= 1 && p.n <= upload.part_count);
+  if (valid.length) {
+    const t = now();
+    await c.env.DB.batch([
+      ...valid.map((p) => recordPartStmt(c.env.DB, upload.id, p.n, p.etag)),
+      c.env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ? AND status = 'draft'").bind(t, job.id),
+    ]);
+  }
+  const fresh = await first<{ parts_json: string }>(c.env.DB, "SELECT parts_json FROM uploads WHERE id = ?", upload.id);
+  return c.json({ parts: parsePartsJson(fresh?.parts_json, upload.part_count) });
+});
+
+const ResumeUploadBody = z.object({ completedParts: z.array(z.object({ n: z.number().int().positive(), etag: z.string().min(1).max(200) })).max(1000).optional() });
+
+/** Re-sign only the remaining multipart upload URLs for an interrupted draft upload. */
+jobs.post("/api/uploads/:uploadId/resume", async (c) => {
+  const { upload, job } = await ownedUpload(c, c.req.param("uploadId"));
+  if (upload.status !== "uploading" || !upload.r2_upload_id) throw conflict("這個上傳已經結束");
+  if (job.status !== "draft") throw conflict("這份工作已經開始，不能再續傳檔案", "job_started");
+  const body = await readJson(c, ResumeUploadBody, 256 * 1024).catch(() => ({ completedParts: undefined }));
+  const serverParts = parsePartsJson(upload.parts_json, upload.part_count);
+  const mergedMap = new Map<number, string>(serverParts.map((p) => [p.n, p.etag]));
+  const extra: UploadPartDTO[] = [];
+  for (const p of body.completedParts ?? []) {
+    if (p.n >= 1 && p.n <= upload.part_count && !mergedMap.has(p.n)) {
+      mergedMap.set(p.n, p.etag);
+      extra.push(p);
+    }
+  }
+  if (extra.length) {
+    await c.env.DB.batch(extra.map((p) => recordPartStmt(c.env.DB, upload.id, p.n, p.etag)));
+  }
+  const completedParts = [...mergedMap.entries()].sort((a, b) => a[0] - b[0]).map(([n, etag]) => ({ n, etag }));
+  const s3 = s3Config(c.env);
+  const remainingNums: number[] = [];
+  for (let n = 1; n <= upload.part_count; n++) if (!mergedMap.has(n)) remainingNums.push(n);
+  const parts = await Promise.all(
+    remainingNums.map(async (n) => {
+      const url = s3
+        ? await s3PresignPart(s3, upload.r2_key, upload.r2_upload_id!, n)
+        : `/api/uploads/${upload.id}/parts/${n}?t=${encodeURIComponent(await partToken(c.env, upload.id, n))}`;
+      return { n, url, size: n < upload.part_count ? upload.part_size : upload.size_bytes - upload.part_size * (upload.part_count - 1) };
+    }),
+  );
+  return c.json({ uploadId: upload.id, partSize: upload.part_size, partCount: upload.part_count, direct: !!s3, completedParts, parts });
 });
 
 const CompleteBody = z.object({ parts: z.array(z.object({ n: z.number().int().positive(), etag: z.string().min(1).max(200) })).min(1).max(1000) });
@@ -669,8 +814,10 @@ jobs.post("/api/uploads/:uploadId/complete", async (c) => {
     const dim = imageSize(sniff.type as DetectedType, first4k);
     if (dim && (dim.width > MAX_IMAGE_EDGE || dim.height > MAX_IMAGE_EDGE)) return reject(`圖片邊長超過 ${MAX_IMAGE_EDGE}px`, "image_too_large");
   }
+  const completedAt = now();
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE uploads SET status = 'complete', duration_ms = ?, completed_at = ? WHERE id = ?").bind(durationMs, now(), upload.id),
+    c.env.DB.prepare("UPDATE uploads SET status = 'complete', duration_ms = ?, completed_at = ? WHERE id = ?").bind(durationMs, completedAt, upload.id),
+    c.env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ? AND status = 'draft'").bind(completedAt, job.id),
     auditStmt(c.env.DB, { actorType: job.owner_type, actorId: job.owner_id, action: "upload.completed", targetType: "upload", targetId: upload.id, meta: { kind: upload.kind, size: upload.size_bytes, durationMs } }),
   ]);
   return c.json({ upload: uploadDto({ ...upload, status: "complete", duration_ms: durationMs }) });
@@ -679,12 +826,26 @@ jobs.post("/api/uploads/:uploadId/complete", async (c) => {
 jobs.delete("/api/uploads/:uploadId", async (c) => {
   const { upload, job } = await ownedUpload(c, c.req.param("uploadId"));
   if (job.status !== "draft") throw conflict("工作已經開始，不能移除檔案");
-  if (upload.status === "uploading" && upload.r2_upload_id) {
-    const s3 = s3Config(c.env);
-    if (s3) await s3AbortMultipart(s3, upload.r2_key, upload.r2_upload_id).catch(() => undefined);
-    else await c.env.STORAGE.resumeMultipartUpload(upload.r2_key, upload.r2_upload_id).abort().catch(() => undefined);
+  const targets: UploadRow[] = [upload];
+  // Removing a PDF also cleans up its rendered slide_image pages so they don't linger in storage or quotes.
+  if (upload.kind === "slides" && /\.pdf$/i.test(upload.filename)) {
+    const base = upload.filename.replace(/\.pdf$/i, "");
+    const re = new RegExp(`^${escapeRegex(base)}-p\\d+\\.(webp|jpg|jpeg|png)$`, "i");
+    const siblings = await all<UploadRow>(c.env.DB, "SELECT * FROM uploads WHERE job_id = ? AND kind = 'slide_image' AND status != 'deleted'", job.id);
+    for (const s of siblings) if (re.test(s.filename)) targets.push(s);
   }
-  await c.env.STORAGE.delete(upload.r2_key);
-  await c.env.DB.prepare("UPDATE uploads SET status = 'deleted', deleted_at = ? WHERE id = ?").bind(now(), upload.id).run();
-  return c.json({ ok: true });
+  const s3 = s3Config(c.env);
+  for (const u of targets) {
+    if (u.status === "uploading" && u.r2_upload_id) {
+      if (s3) await s3AbortMultipart(s3, u.r2_key, u.r2_upload_id).catch(() => undefined);
+      else await c.env.STORAGE.resumeMultipartUpload(u.r2_key, u.r2_upload_id).abort().catch(() => undefined);
+    }
+  }
+  if (targets.length) await c.env.STORAGE.delete(targets.map((u) => u.r2_key));
+  const t = now();
+  await c.env.DB.batch([
+    ...targets.map((u) => c.env.DB.prepare("UPDATE uploads SET status = 'deleted', deleted_at = ? WHERE id = ?").bind(t, u.id)),
+    c.env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ? AND status = 'draft'").bind(t, job.id),
+  ]);
+  return c.json({ ok: true, deletedIds: targets.map((u) => u.id) });
 });

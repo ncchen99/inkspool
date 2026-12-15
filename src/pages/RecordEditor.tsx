@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { RecordDTO } from "../../shared/types";
 import { formatTwd, formatUsd } from "../../shared/pricing";
 import { api, ApiError, errorText, getCsrf } from "../lib/api";
+import { clearAiDraft, readAiDraft, writeAiDraft } from "../lib/draftStore";
 import { dateFormatter, useI18n } from "../lib/i18n";
 import { resizeImage } from "../lib/upload";
 import { useSession } from "../lib/session";
@@ -160,11 +161,25 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
         case "dirty":
           setStatus((s) => (s === "saving" ? s : "pending"));
           break;
-        case "content":
+        case "content": {
           setHeadings((m.headings as Heading[]) ?? []);
-          queue.current = { html: String(m.html), checkpoint: !!m.checkpoint || !!queue.current?.checkpoint };
+          const html = String(m.html);
+          const checkpoint = !!m.checkpoint || !!queue.current?.checkpoint;
+          if (m.keepalive && !inflight.current) {
+            const payload = JSON.stringify({ article: html, title, baseRev: revRef.current, checkpoint });
+            // Browsers cap fetch({ keepalive: true }) at 64 KiB; use keepalive when within budget, else normal pump.
+            if (new Blob([payload]).size <= 60_000) {
+              const headers: Record<string, string> = { "Content-Type": "application/json" };
+              const csrf = getCsrf();
+              if (csrf) headers["X-Inkspool-CSRF"] = csrf;
+              void fetch(`/api/records/${record.id}/content`, { method: "PUT", headers, body: payload, credentials: "same-origin", keepalive: true }).catch(() => undefined);
+              break;
+            }
+          }
+          queue.current = { html, checkpoint };
           void pump();
           break;
+        }
         case "selection":
           if (m.collapsed) setSel(null);
           else {
@@ -192,7 +207,24 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [send, pump, wide, target]);
+  }, [send, pump, wide, target, record.id, title]);
+
+  // Flush unsaved title / editor changes when the page hides or unloads.
+  useEffect(() => {
+    if (mode !== "edit") return;
+    const flush = () => {
+      if (status === "pending" || title !== record.title) send({ type: "flush", keepalive: true });
+    };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [mode, status, title, record.title, send]);
 
   const exec = (cmd: string, value?: string) => send({ type: "exec", cmd, value });
 
@@ -541,7 +573,7 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
   const toast = useToast();
   const { t } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(() => readAiDraft(recordId));
   const [busy, setBusy] = useState(false);
   const [estimate, setEstimate] = useState<{ estimateMicros: number; cachedEstimateMicros: number; capMicros: number } | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -563,6 +595,7 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
     if (!instruction || busy) return;
     setBusy(true);
     setInput("");
+    clearAiDraft(recordId);
     setMessages((m) => [...(m ?? []), { id: `tmp-${Date.now()}`, role: "user", scope, content: instruction, version: null, costMicros: 0, status: "ok", selectedText: target?.text, createdAt: Date.now() }]);
     try {
       const r = await api<{ message: ChatMessage }>(`/api/records/${recordId}/chat`, { json: { scope, instruction, targetBlockId: target?.blockId ?? null, selectedText: target?.text ?? null } });
@@ -668,7 +701,10 @@ function AiPanel({ recordId, target, clearTarget, onApplied, onClose, rate, stat
             placeholder={target ? t("ai.phBlock") : t("ai.phDoc")}
             value={input}
             maxLength={2000}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              writeAiDraft(recordId, e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(input);
             }}

@@ -121,7 +121,18 @@
     },
     "noteHint": "e.g. speakers are Fang and Nien, focus on the budget, or paste a reference web page link",
     "needsConvert": "This browser can't convert CAF recordings. Try Safari, or save it as m4a first",
-    "needsConvertPhoto": "This browser can't convert HEIC photos. Save it as JPEG first"
+    "needsConvertPhoto": "This browser can't convert HEIC photos. Save it as JPEG first",
+    "draftRestored": "Restored your last draft",
+    "discardDraft": "Start over",
+    "discardTitle": "Discard this draft?",
+    "discardBody": "This deletes the uploaded temporary files and notes from this draft and cannot be undone.",
+    "discardConfirm": "Discard draft",
+    "discarded": "Draft discarded",
+    "audioExpired": "Audio files in this draft were automatically deleted after 6 hours. Your notes and settings are still here; please add the recording again.",
+    "uploadInterrupted": "Upload was interrupted. Remove it or pick the file again",
+    "interruptedAlert": "Some files didn’t finish uploading last time. Remove or re-add them before starting.",
+    "clearInterrupted": "Remove incomplete",
+    "resumingUpload": "Resuming upload"
   },
   "modes": {
     "editorial": {

@@ -41,6 +41,7 @@ export function bridgeScript(appOrigin: string): string {
   if (!art) return;
   var lastRange = null;
   var saveTimer = null;
+  var dirty = false;
   var bar = null;
 
   function post(msg) { msg.source = "inkspool-editor"; window.parent.postMessage(msg, APP); }
@@ -72,10 +73,20 @@ export function bridgeScript(appOrigin: string): string {
     return clone.outerHTML;
   }
 
+  function flushContent(extra) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    dirty = false;
+    var msg = { type: "content", html: serialize(), headings: headings() };
+    if (extra) for (var k in extra) msg[k] = extra[k];
+    post(msg);
+  }
+
   function changed(immediate) {
     clearTimeout(saveTimer);
+    dirty = true;
     post({ type: "dirty" });
-    saveTimer = setTimeout(function () { post({ type: "content", html: serialize(), headings: headings() }); }, immediate ? 0 : 900);
+    saveTimer = setTimeout(function () { flushContent(); }, immediate ? 0 : 900);
   }
 
   function topBlock(node) {
@@ -154,7 +165,7 @@ export function bridgeScript(appOrigin: string): string {
         art.querySelectorAll("[data-ink-selected]").forEach(function (n) { n.removeAttribute("data-ink-selected"); });
         if (m.id) { var b = art.querySelector('[data-block-id="' + CSS.escape(m.id) + '"]'); if (b) { b.setAttribute("data-ink-selected", ""); b.scrollIntoView({ behavior: "smooth", block: "center" }); } }
         break;
-      case "flush": clearTimeout(saveTimer); post({ type: "content", html: serialize(), headings: headings(), flush: true }); break;
+      case "flush": flushContent({ flush: true, keepalive: !!m.keepalive }); break;
     }
   });
 
@@ -196,10 +207,13 @@ export function bridgeScript(appOrigin: string): string {
   art.addEventListener("drop", function (e) { e.preventDefault(); });
   document.addEventListener("keydown", function (e) {
     var mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); clearTimeout(saveTimer); post({ type: "content", html: serialize(), headings: headings(), checkpoint: true }); }
+    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); flushContent({ checkpoint: true }); }
     if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); post({ type: "request-link" }); }
   });
   document.addEventListener("click", function (e) { var a = e.target.closest && e.target.closest("a[href]"); if (a && art.contains(a) && !(e.metaKey || e.ctrlKey)) e.preventDefault(); });
+
+  window.addEventListener("pagehide", function () { if (dirty) flushContent({ flush: true, keepalive: true }); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden" && dirty) flushContent({ flush: true, keepalive: true }); });
 
   markAtomic();
   post({ type: "ready", headings: headings() });
