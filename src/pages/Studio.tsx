@@ -530,7 +530,12 @@ export function Studio() {
   const remove = async (item: Item) => {
     pdfAborted.current.add(item.key);
     aborters.current.get(item.key)?.abort();
-    setItems((all) => all.filter((i) => i.key !== item.key));
+    const remaining = itemsRef.current.filter((i) => i.key !== item.key);
+    setItems(remaining);
+    if (remaining.length === 0 && !restoredDraft) {
+      setVerifying(false);
+      setTurnstileState("loading");
+    }
     void deletePendingFile(item.key);
     if (item.uploadId) {
       await api(`/api/uploads/${item.uploadId}`, { method: "DELETE" }).catch(() => undefined);
@@ -681,8 +686,6 @@ export function Studio() {
       turnstileMountRef.current = null;
       turnstileRef.current?.destroy();
       turnstileRef.current = null;
-      setVerifying(false);
-      setTurnstileState("loading");
       return;
     }
     const host = turnstileHostRef.current;

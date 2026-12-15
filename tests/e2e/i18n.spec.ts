@@ -61,16 +61,20 @@ test.describe("header controls (Phase 21)", () => {
     await expect(page.getByRole("menu")).toHaveCount(0);
 
     // drop a file in 繁中, switch to English before starting: the draft job follows
-    const patches: string[] = [];
+    const jobLangs: string[] = [];
     page.on("request", (r) => {
-      if (r.method() === "PATCH" && /\/api\/jobs\//.test(r.url())) patches.push(JSON.parse(r.postData() ?? "{}").options?.language);
+      const path = new URL(r.url()).pathname;
+      if ((r.method() === "POST" && path === "/api/jobs") || (r.method() === "PATCH" && /^\/api\/jobs\/[^/]+$/.test(path))) {
+        const lang = JSON.parse(r.postData() ?? "{}").options?.language;
+        if (lang) jobLangs.push(lang);
+      }
     });
     await page.setInputFiles('[data-testid="file-input"]', wavFile(2));
     await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
-    await expect.poll(() => patches.at(-1)).toBe("zh-TW");
+    await expect.poll(() => jobLangs.at(-1)).toBe("zh-TW");
     await globe.click();
     await page.getByRole("menuitemradio", { name: "English" }).click();
-    await expect.poll(() => patches.at(-1)).toBe("en");
+    await expect.poll(() => jobLangs.at(-1)).toBe("en");
   });
 
   test("the sun/moon follows an OS colour-scheme switch while the page is open", async ({ page }) => {
