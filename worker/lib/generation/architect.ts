@@ -17,6 +17,7 @@ import { BLUEPRINT_SYSTEM, BlueprintFormatError, buildBlueprintUserText, parseBl
 import { BLUEPRINT_REDUCE_SYSTEM, BLUEPRINT_WINDOW_SYSTEM, WindowFormatError, buildReduceUserText, parseBlueprintReduce, parseBlueprintWindow, windowUserNote, type WindowNotes } from "./blueprintMap";
 import { countMockCall } from "./mock";
 import { outputLanguage } from "./prompt";
+import { apiErrorDetail } from "../jobs/diagnostics";
 import { GenerationError, type BlueprintOutput, type GenerationInput, type HtmlGenerator, type ModelUsage } from "./types";
 
 export interface BlueprintWindow {
@@ -99,8 +100,11 @@ export class GeminiBlueprintGenerator implements Blueprinter {
       throw new GenerationError(name === "TimeoutError" || name === "AbortError" ? `Gemini ${what}逾時（${this.model}）` : `Gemini ${what}請求失敗（${this.model}：${name}）`, "api", true);
     }
     if (!res.ok) {
-      await res.body?.cancel();
-      throw new GenerationError(`Gemini ${what}失敗（${this.model} ${res.status}）`, "api", res.status === 429 || res.status >= 500);
+      const detail = await apiErrorDetail(res);
+      const err = new GenerationError(`Gemini ${what}失敗（${this.model} ${res.status}）${detail ? `：${detail}` : ""}`, "api", res.status === 429 || res.status >= 500);
+      err.model = this.model;
+      err.status = res.status;
+      throw err;
     }
     const out = (await res.json()) as {
       promptFeedback?: { blockReason?: string };

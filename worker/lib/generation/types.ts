@@ -90,6 +90,8 @@ export interface HtmlGenerator {
 }
 
 export class GenerationError extends Error {
+  model?: string;
+  status?: number;
   constructor(
     message: string,
     readonly code: "refusal" | "truncated" | "format" | "api",

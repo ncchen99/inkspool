@@ -28,7 +28,7 @@ import { insertFallbacks, qaAuditMeta, repairNotes, runQa, type QaResult } from 
 import { designSystemBlueprint, planSections, sectionBlueprint, sectionWriterNote, sliceReport, sliceTranscript, type SectionPlan } from "../generation/plan";
 import { sharedSectionBlock, type DesignSystemOutput } from "../generation/sections";
 import type { GenerationMeta } from "../generation/parse";
-import { providerDiagnostic } from "./diagnostics";
+import { decodeStepError, providerDiagnostic } from "./diagnostics";
 import { extractUrls, fetchReferences, referenceBlock } from "../assets/urlFetch";
 import { parseUncertainEntities, spellingBlock, verifyEntities, type VerifiedSpelling, type VerifyUsage } from "../generation/verifyEntities";
 import { ensureInitialRevision } from "../editor/revisions";
@@ -361,7 +361,7 @@ async function imagesForClaude(env: Env, manifest: AssetManifest, useSlides: boo
   return out;
 }
 
-function userMessage(err: unknown): { code: string; message: string } {
+export function userMessage(err: unknown): { code: string; message: string } {
   if (err instanceof GenerationError) {
     if (err.code === "refusal") return { code: "generation_refused", message: "Claude 拒絕處理這段內容。這次不收費。" };
     if (err.code === "truncated") return { code: "generation_truncated", message: "內容太長，排版沒有完成。試試把「篇幅」調成簡要，這次不收費。" };
@@ -370,6 +370,17 @@ function userMessage(err: unknown): { code: string; message: string } {
   if (err instanceof ProviderError) return { code: `${err.engine}_failed`, message: "轉錄服務沒有回應或無法處理這個音檔。這次不收費。" };
   if (err instanceof ConfigError) return { code: "config", message: "服務設定不完整，請聯絡管理員。這次不收費。" };
   if (err instanceof PipelineError) return { code: err.code, message: err.code === "audio_missing" ? "找不到上傳的音檔，請重新上傳。這次不收費。" : err.code === "duration_mismatch" ? "音檔實際長度和檔案標頭不符，已停止處理。這次不收費。" : "處理過程出錯，這次不收費。" };
+  const decoded = decodeStepError(err);
+  if (decoded) {
+    if (decoded.kind === "GenerationError") {
+      if (decoded.code === "refusal") return { code: "generation_refused", message: "Claude 拒絕處理這段內容。這次不收費。" };
+      if (decoded.code === "truncated") return { code: "generation_truncated", message: "內容太長，排版沒有完成。試試把「篇幅」調成簡要，這次不收費。" };
+      return { code: "generation_failed", message: "排版服務暫時出錯。這次不收費，可以再試一次。" };
+    }
+    if (decoded.kind === "ProviderError") return { code: `${decoded.code}_failed`, message: "轉錄服務沒有回應或無法處理這個音檔。這次不收費。" };
+    if (decoded.kind === "ConfigError") return { code: "config", message: "服務設定不完整，請聯絡管理員。這次不收費。" };
+    if (decoded.kind === "PipelineError") return { code: decoded.code, message: decoded.code === "audio_missing" ? "找不到上傳的音檔，請重新上傳。這次不收費。" : decoded.code === "duration_mismatch" ? "音檔實際長度和檔案標頭不符，已停止處理。這次不收費。" : "處理過程出錯，這次不收費。" };
+  }
   return { code: "internal", message: "處理過程出錯，這次不收費。" };
 }
 
@@ -594,7 +605,9 @@ export async function runPipeline(env: Env, jobId: string, step: StepRunner): Pr
   } catch (err) {
     log("error", "pipeline.failed", { jobId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
     const { code, message } = userMessage(err);
+    const diag = providerDiagnostic("pipeline", "pipeline", err);
     await step.do("fail", async () => {
+      await audit(env, jobId, "job.failed", { code, ...diag });
       await failJob(env, jobId, code, message);
       return true;
     });
@@ -952,7 +965,9 @@ async function stageBlueprint(g: GenCtx): Promise<boolean> {
     await progress(env.DB, g.jobId, 65, "編輯藍圖完成");
     return true;
   } catch (err) {
+    const cfg = config(env);
     log("warn", "architect.failed", { jobId: g.jobId, error: String(err) });
+    await audit(env, g.jobId, "harness.blueprint_failed", { ...providerDiagnostic("blueprint", "claude", err, cfg.blueprintProvider === "gemini" ? cfg.sectionModel : cfg.blueprintModel) });
     await putJson(env, work(g.jobId, "blueprint.md.json"), { text: "", failed: true } satisfies SavedBlueprint);
     await jobEvent(env.DB, g.jobId, "generating", "編輯藍圖沒有完成，改由 Gemini 4 Neon 從逐字稿撰寫全文（藍圖這一步不收費）。");
     return false;

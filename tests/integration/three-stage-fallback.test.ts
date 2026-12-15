@@ -14,7 +14,13 @@ async function runJob(notes: string) {
   expect(done.status, done.errorMessage ?? "").toBe("completed");
   const job = await b.json<{ receipt: { totalMicros: number; capMicros: number; lines: { item: string; meta?: { model?: string } }[] }; events: { message: string | null }[] }>(`/api/jobs/${jobId}`);
   const costs = await env.DB.prepare("SELECT item FROM cost_events WHERE job_id = ? ORDER BY rowid").bind(jobId).all<{ item: string }>();
-  return { receipt: job.body.receipt, events: job.body.events.map((e) => e.message ?? ""), costs: costs.results.map((r) => r.item) };
+  const audits = await env.DB.prepare("SELECT action, meta_json FROM audit_logs WHERE target_id = ? ORDER BY rowid").bind(jobId).all<{ action: string; meta_json: string }>();
+  return {
+    receipt: job.body.receipt,
+    events: job.body.events.map((e) => e.message ?? ""),
+    costs: costs.results.map((r) => r.item),
+    audits: audits.results.map((a) => ({ action: a.action, meta: JSON.parse(a.meta_json) as Record<string, unknown> })),
+  };
 }
 
 describe("three-stage pipeline fallbacks (mock providers, real D1/R2/KV)", () => {
@@ -25,6 +31,7 @@ describe("three-stage pipeline fallbacks (mock providers, real D1/R2/KV)", () =>
     expect(r.costs).toEqual(expect.arrayContaining(["gemini_writing", "claude_design"]));
     expect(r.costs).not.toContain("claude_blueprint");
     expect(r.events.some((m) => m.includes("改由 Gemini 4 Neon 從逐字稿撰寫全文"))).toBe(true);
+    expect(r.audits.find((a) => a.action === "harness.blueprint_failed")?.meta).toMatchObject({ stage: "blueprint", provider: "claude" });
     expect(r.receipt.totalMicros).toBeLessThanOrEqual(r.receipt.capMicros);
   });
 

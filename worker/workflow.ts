@@ -1,15 +1,11 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "./env";
+import { wrapWorkflowStepError } from "./lib/jobs/diagnostics";
 import { runPipeline, type StepRunner } from "./lib/jobs/pipeline";
 
 export interface JobParams {
   jobId: string;
-}
-
-function isRetryable(err: unknown): boolean {
-  const r = (err as { retryable?: unknown } | null)?.retryable;
-  return r !== false;
 }
 
 /**
@@ -25,8 +21,7 @@ export class JobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
           try {
             return (await fn()) as never;
           } catch (err) {
-            if (!isRetryable(err)) throw new NonRetryableError(err instanceof Error ? err.message : String(err), (err as Error)?.name);
-            throw err;
+            throw wrapWorkflowStepError(err, (message) => new NonRetryableError(message));
           }
         }) as Promise<T>,
       sleep: (name, ms) => step.sleep(name, Math.max(1000, ms)),

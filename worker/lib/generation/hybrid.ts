@@ -2,6 +2,7 @@ import { reportToMarkdown } from "../crossref/reconcile";
 import { outputLanguage } from "./prompt";
 import { countMockCall } from "./mock";
 import { compactLines, formatTimestamp, speakerName } from "../stt/segments";
+import { apiErrorDetail } from "../jobs/diagnostics";
 import { GenerationError, type GenerationInput, type HtmlGenerator, type ModelUsage } from "./types";
 import { GENRE_GUIDE, genreHintLine, guessGenre } from "./genre";
 import { PHOTO_CAPTION_RULES, SPEAKER_MAP_RULES, rosterLines } from "./roster";
@@ -361,11 +362,11 @@ export class GeminiManuscriptWriter implements ManuscriptWriter {
       throw err;
     }
     if (!res.ok) {
-      const err = new WriterError(`Gemini 撰稿失敗（${model} ${res.status}）`, null, res.status === 404 || res.status === 429 || res.status >= 500);
+      const detail = await apiErrorDetail(res);
+      const err = new WriterError(`Gemini 撰稿失敗（${model} ${res.status}）${detail ? `：${detail}` : ""}`, null, res.status === 404 || res.status === 429 || res.status >= 500);
       err.overloaded = res.status === 429 || res.status === 503;
       err.model = model;
       err.status = res.status;
-      await res.body?.cancel();
       throw err;
     }
     const body = (await res.json()) as {

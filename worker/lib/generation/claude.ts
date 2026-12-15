@@ -139,11 +139,20 @@ export class ClaudeGenerator implements HtmlGenerator {
     } catch (err) {
       if (err instanceof GenerationError) throw err;
       const { default: A } = await loadAnthropic();
-      if (err instanceof A.RateLimitError) throw new GenerationError("Claude 目前忙碌（rate limit）", "api", true);
-      if (err instanceof A.AuthenticationError || err instanceof A.PermissionDeniedError) throw new GenerationError("Claude API 金鑰無效或沒有權限", "api", false);
-      if (err instanceof A.BadRequestError) throw new GenerationError(`Claude 拒絕了請求：${err.message.slice(0, 200)}`, "api", false);
-      if (err instanceof A.InternalServerError || err instanceof A.APIConnectionError) throw new GenerationError("Claude 暫時無法連線", "api", true);
-      if (err instanceof A.APIError) throw new GenerationError(`Claude API 錯誤（${err.status ?? "?"}）`, "api", (err.status ?? 500) >= 500);
+      const tag = (g: GenerationError, status?: number) => {
+        g.model = model;
+        if (typeof status === "number") g.status = status;
+        return g;
+      };
+      if (err instanceof A.RateLimitError) throw tag(new GenerationError("Claude 目前忙碌（rate limit）", "api", true), err.status);
+      if (err instanceof A.AuthenticationError || err instanceof A.PermissionDeniedError) throw tag(new GenerationError("Claude API 金鑰無效或沒有權限", "api", false), err.status);
+      if (err instanceof A.BadRequestError) {
+        const nested = (err.error as { error?: { message?: unknown }; message?: unknown } | undefined);
+        const detail = typeof nested?.error?.message === "string" ? nested.error.message : typeof nested?.message === "string" ? nested.message : err.message;
+        throw tag(new GenerationError(`Claude 拒絕了請求（${err.status ?? 400}）：${detail.slice(0, 300)}`, "api", false), err.status ?? 400);
+      }
+      if (err instanceof A.InternalServerError || err instanceof A.APIConnectionError) throw tag(new GenerationError("Claude 暫時無法連線", "api", true), err instanceof A.APIError ? err.status : undefined);
+      if (err instanceof A.APIError) throw tag(new GenerationError(`Claude API 錯誤（${err.status ?? "?"}）`, "api", (err.status ?? 500) >= 500), err.status);
       throw err;
     }
   }
