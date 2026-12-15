@@ -25,6 +25,11 @@ import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDuration, PICKER_ACCEPT } from "../../shared/files";
 import { formatPayAmount, type Mode, type Quote } from "../../shared/pricing";
 import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type DraftResponse, type JobContext, type JobDTO, type JobOptions, type UploadDTO, type UploadKind, type UploadPartDTO } from "../../shared/types";
+import type { TurnstileError, TurnstileState, TurnstileWidget } from "../lib/turnstile";
+
+function isTurnstileError(e: unknown): e is TurnstileError {
+  return e instanceof Error && e.name === "TurnstileError" && "kind" in e;
+}
 
 type ItemState = "preparing" | "uploading" | "done" | "error";
 
@@ -110,9 +115,15 @@ export function Studio() {
   const [audioExpiredNotice, setAudioExpiredNotice] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [turnstileState, setTurnstileState] = useState<TurnstileState>("loading");
   /** bumps when uploads that are not file rows (PDF page images) finish or server uploads are deleted, so the quote refreshes */
   const [assetRev, setAssetRev] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const turnstileSlotRef = useRef<HTMLDivElement>(null);
+  const turnstileHostRef = useRef<HTMLDivElement>(null);
+  const turnstileRef = useRef<TurnstileWidget | null>(null);
+  const turnstileMountRef = useRef<Promise<TurnstileWidget | null> | null>(null);
   const enhanceRef = useRef(true);
   useEffect(() => {
     enhanceRef.current = options.enhanceAudio;
@@ -551,6 +562,11 @@ export function Studio() {
       }
       clearStudioDraftMeta();
       await clearAllPendingFiles();
+      turnstileMountRef.current = null;
+      turnstileRef.current?.destroy();
+      turnstileRef.current = null;
+      setVerifying(false);
+      setTurnstileState("loading");
       jobRef.current = null;
       dirtyDraftRef.current = false;
       setJob(null);
@@ -657,22 +673,112 @@ export function Studio() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [busy]);
 
+  const siteKey = me?.features.turnstileSiteKey;
+
+  // Preload and mount Turnstile inline once files are added (or a draft is restored) so the token is usually ready before Start.
+  useEffect(() => {
+    if (!working || !siteKey) {
+      turnstileMountRef.current = null;
+      turnstileRef.current?.destroy();
+      turnstileRef.current = null;
+      setVerifying(false);
+      setTurnstileState("loading");
+      return;
+    }
+    const host = turnstileHostRef.current;
+    if (!host) return;
+    let active = true;
+    const mounted = import("../lib/turnstile")
+      .then(({ mountTurnstile }) => {
+        if (!active) return null;
+        setTurnstileState("loading");
+        const widget = mountTurnstile(host, {
+          siteKey,
+          lang: locale,
+          onState: (next) => {
+            if (!active) return;
+            setTurnstileState(next);
+            if (next === "interactive") {
+              turnstileSlotRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+            }
+          },
+        });
+        turnstileRef.current = widget;
+        return widget;
+      })
+      .catch(() => null);
+    turnstileMountRef.current = mounted;
+    return () => {
+      active = false;
+      turnstileMountRef.current = null;
+      turnstileRef.current?.destroy();
+      turnstileRef.current = null;
+    };
+  }, [working, siteKey, locale]);
+
   const start = async () => {
     if (!job || hasInterrupted) return;
     setStarting(true);
+    let tokenConsumed = false;
     try {
       await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
       dirtyDraftRef.current = false;
-      // human check only when the server asks for one (Turnstile keys configured); loaded on demand
-      const siteKey = me?.features.turnstileSiteKey;
-      const turnstileToken = siteKey ? await import("../lib/turnstile").then((m) => m.turnstileToken(siteKey, locale)).catch(() => undefined) : undefined;
+      // human check only when the server asks for one (Turnstile keys configured)
+      let turnstileToken: string | undefined;
+      if (siteKey) {
+        setVerifying(true);
+        if (turnstileState === "interactive") {
+          turnstileSlotRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        }
+        let widget = turnstileRef.current ?? (await turnstileMountRef.current);
+        if (!widget && turnstileHostRef.current) {
+          const host = turnstileHostRef.current;
+          widget = await import("../lib/turnstile")
+            .then(({ mountTurnstile }) => {
+              if (turnstileHostRef.current !== host) return null;
+              setTurnstileState("loading");
+              const mounted = mountTurnstile(host, {
+                siteKey,
+                lang: locale,
+                onState: (next) => {
+                  if (turnstileHostRef.current !== host) return;
+                  setTurnstileState(next);
+                  if (next === "interactive") {
+                    turnstileSlotRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+                  }
+                },
+              });
+              turnstileRef.current = mounted;
+              return mounted;
+            })
+            .catch(() => null);
+        }
+        if (!widget) {
+          toast({ tone: "error", text: t("errors.turnstile_load_failed") });
+          setVerifying(false);
+          setStarting(false);
+          return;
+        }
+        turnstileToken = await widget.getToken();
+        tokenConsumed = true;
+        setVerifying(false);
+      }
       await api<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "free", ...(turnstileToken ? { turnstileToken } : {}) } });
       clearStudioDraftMeta();
       void clearAllPendingFiles();
       void refresh();
       navigate(`/jobs/${job.id}`);
     } catch (e) {
-      toast({ tone: "error", text: errorText(e, t) });
+      setVerifying(false);
+      if (tokenConsumed) turnstileRef.current?.reset();
+      const text = isTurnstileError(e)
+        ? e.kind === "load_failed"
+          ? t("errors.turnstile_load_failed")
+          : e.kind === "timeout"
+            ? t("errors.turnstile_timeout")
+            : t("errors.turnstile_failed")
+        : errorText(e, t);
+      toast({ tone: "error", text });
       setStarting(false);
     }
   };
@@ -928,10 +1034,21 @@ export function Studio() {
             <div className="side-card">
               <h2 className="section-title">{t("studio.costTitle")}</h2>
               {quote && audioDone ? <QuoteLedger quote={quote} rate={me?.usdTwdRate ?? 32} transcriptMode={mode === "transcript" && !byoai} free /> : <p className="muted">{t("studio.costPending")}</p>}
+              {siteKey && (
+                <div ref={turnstileSlotRef} className={`turnstile-slot${turnstileState === "interactive" ? " is-interactive" : ""}`}>
+                  {turnstileState === "interactive" && (
+                    <p className="turnstile-hint" role="status" aria-live="polite" data-testid="turnstile-hint">
+                      <IconShield size={15} aria-hidden="true" />
+                      <span>{t("studio.turnstileInteractive")}</span>
+                    </p>
+                  )}
+                  <div ref={turnstileHostRef} className="turnstile-host" data-testid="turnstile" />
+                </div>
+              )}
               {quote && audioDone && (
                 <div className="pay">
                   <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy || hasInterrupted} onClick={() => void start()} data-testid="start-job">
-                    {busy ? t("studio.waitUploads") : t("studio.startFree")}
+                    {busy ? t("studio.waitUploads") : verifying ? t("studio.verifying") : t("studio.startFree")}
                   </Button>
                   <p className="start-note">
                     <IconShield size={15} /> {t("studio.trustLine")}

@@ -82,16 +82,29 @@ export async function verifyTurnstile(
   fetchImpl: typeof fetch = fetch,
   expected?: { action: string; hostname: string },
 ): Promise<boolean> {
-  if (!token || token.length > 2048) return false;
+  if (!token || token.length > 2048) {
+    log("warn", "turnstile.missing_token", { reason: !token ? "missing" : "too_long", length: token?.length ?? 0 });
+    return false;
+  }
   const body = new FormData();
   body.append("secret", secret);
   body.append("response", token);
   if (ip) body.append("remoteip", ip);
   try {
-    const res = await fetchImpl("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { success?: boolean; action?: string; hostname?: string };
-    if (data.success !== true) return false;
+    const res = await fetchImpl("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      log("warn", "turnstile.siteverify_http", { status: res.status });
+      return false;
+    }
+    const data = (await res.json()) as { success?: boolean; action?: string; hostname?: string; "error-codes"?: string[] };
+    if (data.success !== true) {
+      log("warn", "turnstile.rejected", { errorCodes: Array.isArray(data["error-codes"]) ? data["error-codes"] : [] });
+      return false;
+    }
     // a token minted for another action or on another site (same widget) is not accepted here
     if (expected && (data.action !== expected.action || data.hostname !== expected.hostname)) {
       log("warn", "turnstile.mismatch", { action: data.action, hostname: data.hostname });
