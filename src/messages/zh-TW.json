@@ -121,7 +121,18 @@
     },
     "noteHint": "例：講者是方方和念誠、重點放在預算，也可以貼參考網頁網址",
     "needsConvert": "這個瀏覽器無法轉換 CAF 錄音，請改用 Safari，或先存成 m4a",
-    "needsConvertPhoto": "這個瀏覽器無法轉換 HEIC 照片，請先存成 JPEG"
+    "needsConvertPhoto": "這個瀏覽器無法轉換 HEIC 照片，請先存成 JPEG",
+    "draftRestored": "已恢復上次草稿",
+    "discardDraft": "清除重來",
+    "discardTitle": "清除這份草稿？",
+    "discardBody": "會一併刪除已上傳的暫存檔案與備註，之後無法復原。",
+    "discardConfirm": "清除重來",
+    "discarded": "已清除草稿",
+    "audioExpired": "草稿中的錄音檔已超過 6 小時自動刪除，你的備註與設定已保留，請重新選擇錄音檔。",
+    "uploadInterrupted": "上次上傳中斷，請移除或重新選擇此檔案",
+    "interruptedAlert": "有檔案上次尚未上傳完成，請先移除或重新選擇後再開始整理。",
+    "clearInterrupted": "移除未完成項目",
+    "resumingUpload": "續傳中"
   },
   "modes": {
     "editorial": {

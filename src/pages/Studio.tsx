@@ -3,17 +3,28 @@ import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { Shell } from "../components/Shell";
 import { Gallery } from "../components/Gallery";
 import { QuoteLedger } from "../components/CostLedger";
-import { Button, useToast } from "../components/ui";
-import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage, IconPlus, IconShield, IconSlides, IconUpload } from "../components/icons";
-import { api, ApiError, errorText } from "../lib/api";
-import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob, withExtension } from "../lib/upload";
+import { Button, Confirm, useToast } from "../components/ui";
+import { IconAlert, IconAudio, IconCheck, IconChevronDown, IconClose, IconImage, IconInfo, IconPlus, IconShield, IconSlides, IconTrash, IconUpload } from "../components/icons";
+import { api, ApiError, errorText, getCsrf } from "../lib/api";
+import { classify, previewDuration, renderPdfPages, resizeImage, uploadBlob, withExtension, type UploadBlobOptions } from "../lib/upload";
 import { enhanceAudioFile, type HealthMsg } from "../lib/audioEnhance";
+import {
+  clearAllPendingFiles,
+  clearStudioDraftMeta,
+  deletePendingFile,
+  listPendingFiles,
+  readStudioDraftMeta,
+  savePendingFile,
+  updatePendingFile,
+  writeStudioDraftMeta,
+  type PendingFileRecord,
+} from "../lib/draftStore";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDuration, PICKER_ACCEPT } from "../../shared/files";
 import { formatPayAmount, type Mode, type Quote } from "../../shared/pricing";
-import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type JobContext, type JobDTO, type JobOptions, type UploadKind } from "../../shared/types";
+import { DEFAULT_JOB_OPTIONS, EMPTY_CONTEXT, type DraftResponse, type JobContext, type JobDTO, type JobOptions, type UploadDTO, type UploadKind, type UploadPartDTO } from "../../shared/types";
 
 type ItemState = "preparing" | "uploading" | "done" | "error";
 
@@ -30,8 +41,10 @@ interface Item {
   durationMs: number | null;
   detail: Msg | null;
   uploadId: string | null;
-  file?: File;
+  file?: Blob;
   error?: string;
+  /** True when restored from an incomplete server upload whose local file bytes are unavailable. */
+  interrupted?: boolean;
   /** Audio Health badge */
   health?: { tone: "sage" | "amber" | "ink"; msg: Msg };
 }
@@ -44,6 +57,20 @@ const ACCEPT = PICKER_ACCEPT;
 
 const KIND_ICON = { audio: IconAudio, slides: IconSlides, photo: IconImage, slide_image: IconSlides } as const;
 const KIND_LABEL = { audio: "studio.kindAudio", slides: "studio.kindSlides", photo: "studio.kindPhoto", slide_image: "studio.kindSlides" } as const;
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function pdfSlideImageCount(pdfName: string, uploads: UploadDTO[]): number {
+  const base = pdfName.replace(/\.pdf$/i, "");
+  const re = new RegExp(`^${escapeRegex(base)}-p\\d+\\.(webp|jpg|jpeg|png)$`, "i");
+  return uploads.filter((u) => u.kind === "slide_image" && u.status === "complete" && re.test(u.filename)).length;
+}
+
+function blobAsFile(blob: Blob, name: string): File {
+  return blob instanceof File ? blob : new File([blob], name, { type: blob.type || "application/octet-stream" });
+}
 
 export function Studio() {
   const { me, refresh } = useSession();
@@ -58,9 +85,14 @@ export function Studio() {
       navigate("/", { replace: true });
     }
   }, [search, navigate, toast, t, me?.features.paymentProvider]);
+
   const [job, setJob] = useState<JobDTO | null>(null);
   const jobRef = useRef<Promise<JobDTO> | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const itemsRef = useRef<Item[]>([]);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   const [mode, setMode] = useState<Mode>("editorial");
   const [byoai, setByoai] = useState(false);
   // everything except the craft tier is inferred: slides and photos are used when present, audio is
@@ -74,7 +106,11 @@ export function Studio() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [dragging, setDragging] = useState(false);
   const [starting, setStarting] = useState(false);
-  /** bumps when uploads that are not file rows (PDF page images) finish, so the quote refreshes */
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [audioExpiredNotice, setAudioExpiredNotice] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  /** bumps when uploads that are not file rows (PDF page images) finish or server uploads are deleted, so the quote refreshes */
   const [assetRev, setAssetRev] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const enhanceRef = useRef(true);
@@ -82,44 +118,189 @@ export function Studio() {
     enhanceRef.current = options.enhanceAudio;
   }, [options.enhanceAudio]);
   const aborters = useRef(new Map<string, AbortController>());
+  const pdfAborted = useRef(new Set<string>());
+  const hydratedRef = useRef(false);
+  const dirtyDraftRef = useRef(false);
   const tRef = useRef(t);
   useEffect(() => {
     tRef.current = t;
   }, [t]);
 
-  const patch = (key: string, p: Partial<Item>) => setItems((all) => all.map((i) => (i.key === key ? { ...i, ...p } : i)));
+  const draftSnapshotRef = useRef({ job, mode, byoai, options, context });
+  useEffect(() => {
+    draftSnapshotRef.current = { job, mode, byoai, options, context };
+  }, [job, mode, byoai, options, context]);
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current !== locale) {
+      prevLocaleRef.current = locale;
+      if (draftSnapshotRef.current.job) dirtyDraftRef.current = true;
+    }
+  }, [locale]);
+
+  const patch = useCallback((key: string, p: Partial<Item>) => {
+    setItems((all) => all.map((i) => (i.key === key ? { ...i, ...p } : i)));
+  }, []);
 
   const ensureJob = useCallback(async (): Promise<JobDTO> => {
-    if (job) return job;
+    if (draftSnapshotRef.current.job) return draftSnapshotRef.current.job;
     if (!jobRef.current) {
-      jobRef.current = api<JobDTO>("/api/jobs", { json: { mode, byoai, options, context } }).then((j) => {
+      const snap = draftSnapshotRef.current;
+      jobRef.current = api<JobDTO>("/api/jobs", {
+        json: { mode: snap.mode, byoai: snap.byoai, options: snap.options, context: snap.context },
+      }).then((j) => {
         setJob(j);
         return j;
       });
       jobRef.current.catch(() => (jobRef.current = null));
     }
     return jobRef.current;
-  }, [job, mode, byoai, options, context]);
+  }, []);
+
+  const renderAndUploadPdfPages = useCallback(
+    async (key: string, name: string, blob: Blob) => {
+      if (pdfAborted.current.has(key)) return;
+      try {
+        patch(key, { detail: { key: "studio.pdfPagesStart" } });
+        const pages = await renderPdfPages(blobAsFile(blob, name), 40, 1400, (n, total) => {
+          if (!pdfAborted.current.has(key)) patch(key, { detail: { key: "studio.pdfPages", vars: { n, total } } });
+        });
+        if (pdfAborted.current.has(key)) return;
+        const j = await ensureJob();
+        const base = name.replace(/\.pdf$/i, "");
+        for (let i = 0; i < pages.length; i++) {
+          if (pdfAborted.current.has(key)) return;
+          await uploadBlob(j.id, "slide_image", `${base}-p${String(i + 1).padStart(2, "0")}.webp`, pages[i]!, () => undefined);
+        }
+        if (!pdfAborted.current.has(key)) {
+          patch(key, { detail: { key: "studio.pdfPagesDone", vars: { n: pages.length } } });
+          setAssetRev((n) => n + 1);
+        }
+      } catch {
+        if (!pdfAborted.current.has(key)) patch(key, { detail: { key: "studio.pdfTextOnly" } });
+      } finally {
+        void deletePendingFile(key);
+      }
+    },
+    [ensureJob, patch],
+  );
 
   const uploadOne = useCallback(
-    async (key: string, kind: UploadKind, name: string, blob: Blob) => {
+    async (key: string, kind: UploadKind, name: string, blob: Blob, resumeOpts?: Pick<UploadBlobOptions, "resumeUploadId" | "completedParts">) => {
       const j = await ensureJob();
       const ac = new AbortController();
       aborters.current.set(key, ac);
-      patch(key, { state: "uploading", progress: 0, error: undefined });
+      patch(key, {
+        state: "uploading",
+        progress: 0,
+        error: undefined,
+        interrupted: false,
+        detail: resumeOpts?.resumeUploadId ? { key: "studio.resumingUpload" } : null,
+      });
       try {
-        const up = await uploadBlob(j.id, kind, name, blob, (p) => patch(key, { progress: p.total ? p.loaded / p.total : 0 }), ac.signal);
-        patch(key, { state: "done", progress: 1, uploadId: up.id, durationMs: up.durationMs ?? null });
+        const up = await uploadBlob(
+          j.id,
+          kind,
+          name,
+          blob,
+          (p) => patch(key, { progress: p.total ? p.loaded / p.total : 0 }),
+          ac.signal,
+          {
+            resumeUploadId: resumeOpts?.resumeUploadId,
+            completedParts: resumeOpts?.completedParts,
+            onCreated: (uploadId) => {
+              patch(key, { uploadId });
+              void updatePendingFile(key, { jobId: j.id, uploadId });
+            },
+            onPartDone: (_part, allParts) => {
+              void updatePendingFile(key, { parts: allParts });
+            },
+          },
+        );
+        patch(key, { state: "done", progress: 1, uploadId: up.id, durationMs: up.durationMs ?? null, detail: null, interrupted: false });
+        if (kind === "audio") setAudioExpiredNotice(false);
+        const isPdf = kind === "slides" && /\.pdf$/i.test(name);
+        if (!isPdf) void deletePendingFile(key);
         return up;
       } catch (e) {
         if ((e as Error).name === "AbortError") return null;
-        patch(key, { state: "error", error: errorText(e, tRef.current) });
+        patch(key, { state: "error", detail: null, error: errorText(e, tRef.current) });
         return null;
       } finally {
         aborters.current.delete(key);
       }
     },
-    [ensureJob],
+    [ensureJob, patch],
+  );
+
+  const runFilePipeline = useCallback(
+    async (
+      key: string,
+      kind: UploadKind,
+      name: string,
+      blob: Blob,
+      opts: { mustConvert?: boolean; preprocessed?: boolean; resumeUploadId?: string; completedParts?: UploadPartDTO[] } = {},
+    ) => {
+      const isPdf = kind === "slides" && /\.pdf$/i.test(name);
+      if (opts.resumeUploadId || opts.preprocessed) {
+        const up = await uploadOne(key, kind, name, blob, { resumeUploadId: opts.resumeUploadId, completedParts: opts.completedParts });
+        if (up && isPdf) void renderAndUploadPdfPages(key, name, blob);
+        return;
+      }
+      const file = blobAsFile(blob, name);
+      if (kind === "audio") {
+        const preview = await previewDuration(file);
+        if (preview) {
+          patch(key, { durationMs: preview });
+          void updatePendingFile(key, { durationMs: preview });
+        }
+        if (!enhanceRef.current && !opts.mustConvert) {
+          void updatePendingFile(key, { preprocessed: true });
+          void uploadOne(key, kind, name, file);
+        } else {
+          patch(key, { detail: { key: "studio.analyzing" } });
+          void enhanceAudioFile(file, preview).then((r) => {
+            if (pdfAborted.current.has(key)) return;
+            if (r.kind === "enhanced") {
+              patch(key, { name: r.filename, size: r.blob.size, durationMs: r.durationMs, detail: null, file: r.blob, health: { tone: r.before.health === "ok" ? "sage" : "amber", msg: r.note } });
+              void updatePendingFile(key, { name: r.filename, size: r.blob.size, durationMs: r.durationMs, blob: r.blob, preprocessed: true });
+              void uploadOne(key, kind, r.filename, r.blob);
+            } else if (opts.mustConvert) {
+              // CAF: the speech engines can't read it, so without a browser conversion there is nothing to send
+              patch(key, { state: "error", detail: null, error: tRef.current("studio.needsConvert") });
+              void deletePendingFile(key);
+            } else {
+              patch(key, { detail: null, health: { tone: "ink", msg: r.reason } });
+              void updatePendingFile(key, { preprocessed: true });
+              void uploadOne(key, kind, name, file);
+            }
+          });
+        }
+      } else if (kind === "photo") {
+        patch(key, { detail: { key: "studio.compressing" } });
+        try {
+          const { blob: resized, ext } = await resizeImage(file);
+          if (pdfAborted.current.has(key)) return;
+          const nextName = `${name.replace(/\.[^.]+$/, "")}.${ext}`;
+          patch(key, { name: nextName, size: resized.size, file: resized, detail: { key: "studio.compressed", vars: { size: formatBytes(file.size) } } });
+          void updatePendingFile(key, { name: nextName, size: resized.size, blob: resized, preprocessed: true });
+          void uploadOne(key, kind, nextName, resized);
+        } catch {
+          if (opts.mustConvert) {
+            patch(key, { state: "error", detail: null, error: tRef.current("studio.needsConvertPhoto") });
+            void deletePendingFile(key);
+          } else {
+            void updatePendingFile(key, { preprocessed: true });
+            void uploadOne(key, kind, name, file);
+          }
+        }
+      } else {
+        void uploadOne(key, kind, name, file).then((up) => {
+          if (up && isPdf) void renderAndUploadPdfPages(key, name, file);
+        });
+      }
+    },
+    [patch, uploadOne, renderAndUploadPdfPages],
   );
 
   const addFiles = useCallback(
@@ -136,71 +317,288 @@ export function Studio() {
         const kind = c.kind;
         const name = withExtension(file.name, c.ext);
         setItems((all) => [...all, { key, name, kind, size: file.size, state: "preparing", progress: 0, durationMs: null, detail: null, uploadId: null, file }]);
-        if (kind === "audio") {
-          const preview = await previewDuration(file);
-          if (preview) patch(key, { durationMs: preview });
-          if (!enhanceRef.current && !c.mustConvert) {
-            void uploadOne(key, kind, name, file);
-          } else {
-            patch(key, { detail: { key: "studio.analyzing" } });
-            void enhanceAudioFile(file, preview).then((r) => {
-              if (r.kind === "enhanced") {
-                patch(key, { name: r.filename, size: r.blob.size, durationMs: r.durationMs, detail: null, health: { tone: r.before.health === "ok" ? "sage" : "amber", msg: r.note } });
-                void uploadOne(key, kind, r.filename, r.blob);
-              } else if (c.mustConvert) {
-                // CAF: the speech engines can't read it, so without a browser conversion there is nothing to send
-                patch(key, { state: "error", detail: null, error: tRef.current("studio.needsConvert") });
-              } else {
-                patch(key, { detail: null, health: { tone: "ink", msg: r.reason } });
-                void uploadOne(key, kind, name, file);
-              }
-            });
-          }
-        } else if (kind === "photo") {
-          patch(key, { detail: { key: "studio.compressing" } });
-          try {
-            const { blob, ext } = await resizeImage(file);
-            patch(key, { size: blob.size, detail: { key: "studio.compressed", vars: { size: formatBytes(file.size) } } });
-            void uploadOne(key, kind, `${name.replace(/\.[^.]+$/, "")}.${ext}`, blob);
-          } catch {
-            if (c.mustConvert) patch(key, { state: "error", detail: null, error: tRef.current("studio.needsConvertPhoto") });
-            else void uploadOne(key, kind, name, file);
-          }
-        } else {
-          void uploadOne(key, kind, name, file).then(async (up) => {
-            if (!up || !/\.pdf$/i.test(name)) return;
-            try {
-              patch(key, { detail: { key: "studio.pdfPagesStart" } });
-              const pages = await renderPdfPages(file, 40, 1400, (n, total) => patch(key, { detail: { key: "studio.pdfPages", vars: { n, total } } }));
-              const j = await ensureJob();
-              for (let i = 0; i < pages.length; i++) await uploadBlob(j.id, "slide_image", `${file.name.replace(/\.pdf$/i, "")}-p${String(i + 1).padStart(2, "0")}.webp`, pages[i]!, () => undefined);
-              patch(key, { detail: { key: "studio.pdfPagesDone", vars: { n: pages.length } } });
-              setAssetRev((n) => n + 1);
-            } catch {
-              patch(key, { detail: { key: "studio.pdfTextOnly" } });
-            }
-          });
-        }
+        const nowMs = Date.now();
+        void savePendingFile({
+          key,
+          jobId: draftSnapshotRef.current.job?.id ?? null,
+          uploadId: null,
+          name,
+          kind,
+          size: file.size,
+          durationMs: null,
+          parts: [],
+          preprocessed: false,
+          needsPdfPages: kind === "slides" && /\.pdf$/i.test(name),
+          blob: file,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        });
+        void runFilePipeline(key, kind, name, file, { mustConvert: c.mustConvert });
       }
     },
-    [toast, uploadOne, ensureJob],
+    [toast, runFilePipeline],
   );
 
+  // Restore server-side draft + localStorage notes/options + IndexedDB pending uploads on mount.
+  useEffect(() => {
+    if (!me || hydratedRef.current) return;
+    let alive = true;
+    void (async () => {
+      const [serverRes, pendingFiles] = await Promise.all([
+        api<DraftResponse>("/api/jobs/draft").catch<DraftResponse>(() => ({ draft: null, quote: null, audioExpired: false })),
+        listPendingFiles(),
+      ]);
+      if (!alive || itemsRef.current.length > 0) return;
+      hydratedRef.current = true;
+      const localMeta = readStudioDraftMeta();
+      const draft = serverRes.draft;
+
+      if (draft) {
+        jobRef.current = Promise.resolve(draft);
+        setJob(draft);
+        setQuote(serverRes.quote);
+
+        // Prefer newer localStorage notes/options if user closed the page within the 350ms PATCH debounce window.
+        const useLocalMeta = !!localMeta && (!localMeta.jobId || localMeta.jobId === draft.id) && localMeta.updatedAt > draft.updatedAt;
+        if (useLocalMeta) {
+          setMode(localMeta.mode);
+          setByoai(localMeta.byoai);
+          setOptions({ ...draft.options, craftLevel: localMeta.craftLevel });
+          setContext({ ...draft.context, notes: localMeta.notes });
+          dirtyDraftRef.current = true;
+        } else {
+          setMode(draft.mode);
+          setByoai(draft.byoai);
+          setOptions({ ...DEFAULT_JOB_OPTIONS, ...draft.options });
+          setContext({ ...EMPTY_CONTEXT, ...draft.context });
+          dirtyDraftRef.current = false;
+        }
+
+        const pendingByKey = new Map<string, PendingFileRecord>(pendingFiles.map((p) => [p.key, p]));
+        const consumedPendingKeys = new Set<string>();
+        const restoredItems: Item[] = [];
+        const resumeTasks: { key: string; rec: PendingFileRecord; uploadId?: string }[] = [];
+
+        // Visible uploads exclude hidden PDF slide_image pages and deleted/aborted rows.
+        const visibleUploads = draft.uploads.filter((u) => u.kind !== "slide_image" && u.status !== "deleted" && u.status !== "aborted");
+        for (const u of visibleUploads) {
+          if (u.status === "complete") {
+            // If IDB still holds a file whose upload actually finished on the server, clean up IDB right away.
+            const matchingDone = pendingFiles.find((p) => p.uploadId === u.id);
+            if (matchingDone) {
+              consumedPendingKeys.add(matchingDone.key);
+              if (u.kind === "slides" && /\.pdf$/i.test(u.filename) && matchingDone.needsPdfPages && pdfSlideImageCount(u.filename, draft.uploads) === 0) {
+                // Main PDF finished uploading before close, but slide page images hadn't rendered yet.
+                void renderAndUploadPdfPages(u.id, u.filename, matchingDone.blob);
+              } else {
+                void deletePendingFile(matchingDone.key);
+              }
+            }
+            const pageCount = u.kind === "slides" && /\.pdf$/i.test(u.filename) ? pdfSlideImageCount(u.filename, draft.uploads) : 0;
+            restoredItems.push({
+              key: u.id,
+              name: u.filename,
+              kind: u.kind,
+              size: u.sizeBytes,
+              state: "done",
+              progress: 1,
+              durationMs: u.durationMs,
+              detail: pageCount > 0 ? { key: "studio.pdfPagesDone", vars: { n: pageCount } } : null,
+              uploadId: u.id,
+            });
+          } else if (u.status === "uploading" || u.status === "pending") {
+            const match =
+              pendingFiles.find((p) => !consumedPendingKeys.has(p.key) && p.uploadId === u.id) ??
+              pendingFiles.find(
+                (p) => !consumedPendingKeys.has(p.key) && !p.uploadId && (!p.jobId || p.jobId === draft.id) && p.name === u.filename && p.size === u.sizeBytes,
+              );
+            if (match) {
+              consumedPendingKeys.add(match.key);
+              restoredItems.push({
+                key: match.key,
+                name: match.name,
+                kind: match.kind,
+                size: match.size,
+                state: "uploading",
+                progress: 0,
+                durationMs: match.durationMs ?? u.durationMs,
+                detail: { key: "studio.resumingUpload" },
+                uploadId: u.id,
+                file: match.blob,
+              });
+              resumeTasks.push({ key: match.key, rec: match, uploadId: u.id });
+            } else {
+              restoredItems.push({
+                key: u.id,
+                name: u.filename,
+                kind: u.kind,
+                size: u.sizeBytes,
+                state: "error",
+                progress: 0,
+                durationMs: u.durationMs,
+                detail: null,
+                uploadId: u.id,
+                interrupted: true,
+                error: tRef.current("studio.uploadInterrupted"),
+              });
+            }
+          }
+        }
+
+        // Any remaining local IDB files that were interrupted during preprocessing (before /uploads was created)
+        for (const p of pendingByKey.values()) {
+          if (consumedPendingKeys.has(p.key)) continue;
+          if (p.jobId && p.jobId !== draft.id) {
+            void deletePendingFile(p.key);
+            continue;
+          }
+          restoredItems.push({
+            key: p.key,
+            name: p.name,
+            kind: p.kind,
+            size: p.size,
+            state: "preparing",
+            progress: 0,
+            durationMs: p.durationMs,
+            detail: null,
+            uploadId: null,
+            file: p.blob,
+          });
+          resumeTasks.push({ key: p.key, rec: p });
+        }
+
+        const hasCompleteAudio = restoredItems.some((i) => i.kind === "audio" && i.state === "done");
+        setItems(restoredItems);
+        setRestoredDraft(true);
+        setAudioExpiredNotice(serverRes.audioExpired && !hasCompleteAudio);
+
+        for (const task of resumeTasks) {
+          void runFilePipeline(task.key, task.rec.kind, task.rec.name, task.rec.blob, {
+            preprocessed: task.rec.preprocessed,
+            resumeUploadId: task.uploadId,
+            completedParts: task.rec.parts,
+          });
+        }
+      } else if (pendingFiles.length > 0) {
+        // Tab closed during preprocessing before POST /api/jobs was created: restore from IDB + localStorage.
+        if (localMeta && !localMeta.jobId) {
+          setMode(localMeta.mode);
+          setByoai(localMeta.byoai);
+          setOptions((prev) => ({ ...prev, craftLevel: localMeta.craftLevel }));
+          setContext((prev) => ({ ...prev, notes: localMeta.notes }));
+          dirtyDraftRef.current = true;
+        }
+        setItems(
+          pendingFiles.map((p) => ({
+            key: p.key,
+            name: p.name,
+            kind: p.kind,
+            size: p.size,
+            state: "preparing",
+            progress: 0,
+            durationMs: p.durationMs,
+            detail: null,
+            uploadId: null,
+            file: p.blob,
+          })),
+        );
+        setRestoredDraft(true);
+        for (const p of pendingFiles) {
+          void runFilePipeline(p.key, p.kind, p.name, p.blob, { preprocessed: p.preprocessed });
+        }
+      } else if (localMeta) {
+        // Server draft is gone (expired/cancelled) and no local pending files remain: clean stale localStorage.
+        clearStudioDraftMeta();
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [me, runFilePipeline, renderAndUploadPdfPages]);
+
   const remove = async (item: Item) => {
+    pdfAborted.current.add(item.key);
     aborters.current.get(item.key)?.abort();
     setItems((all) => all.filter((i) => i.key !== item.key));
-    if (item.uploadId) await api(`/api/uploads/${item.uploadId}`, { method: "DELETE" }).catch(() => undefined);
+    void deletePendingFile(item.key);
+    if (item.uploadId) {
+      await api(`/api/uploads/${item.uploadId}`, { method: "DELETE" }).catch(() => undefined);
+      setAssetRev((n) => n + 1);
+    }
   };
 
-  // keep the server-side draft in sync and refresh the quote
+  const hasAudio = items.some((i) => i.kind === "audio" && !i.interrupted);
+  const busy = items.some((i) => i.state === "uploading" || i.state === "preparing");
+  const hasInterrupted = items.some((i) => i.interrupted);
+  const audioDone = items.some((i) => i.kind === "audio" && i.state === "done");
+  const totalAudioMs = items.filter((i) => i.kind === "audio" && !i.interrupted).reduce((a, i) => a + (i.durationMs ?? 0), 0);
+  const working = items.length > 0 || restoredDraft;
+
+  const clearInterrupted = async () => {
+    const targets = items.filter((i) => i.interrupted);
+    await Promise.all(targets.map((i) => remove(i)));
+  };
+
+  const discardDraft = async () => {
+    setDiscarding(true);
+    try {
+      for (const item of itemsRef.current) pdfAborted.current.add(item.key);
+      for (const ac of aborters.current.values()) ac.abort();
+      aborters.current.clear();
+      const currentJob = draftSnapshotRef.current.job;
+      if (currentJob) {
+        await api(`/api/jobs/${currentJob.id}/cancel`, { method: "POST", json: {} }).catch(() => undefined);
+      }
+      clearStudioDraftMeta();
+      await clearAllPendingFiles();
+      jobRef.current = null;
+      dirtyDraftRef.current = false;
+      setJob(null);
+      setItems([]);
+      setMode("editorial");
+      setByoai(false);
+      setOptions({ ...DEFAULT_JOB_OPTIONS });
+      setContext(EMPTY_CONTEXT);
+      setQuote(null);
+      setAltOpen(false);
+      setRestoredDraft(false);
+      setAudioExpiredNotice(false);
+      setConfirmDiscard(false);
+      toast({ tone: "info", text: t("studio.discarded") });
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  // Persist lightweight draft metadata to localStorage whenever working state changes.
+  useEffect(() => {
+    if (!working) return;
+    writeStudioDraftMeta({
+      jobId: job?.id ?? null,
+      mode,
+      byoai,
+      craftLevel: craftOptions.craftLevel,
+      notes: context.notes,
+      updatedAt: Date.now(),
+    });
+  }, [working, job?.id, mode, byoai, craftOptions.craftLevel, context.notes]);
+
+  // Keep the server-side draft in sync and refresh the quote.
   const uploadedCount = items.filter((i) => i.state === "done").length;
   useEffect(() => {
     if (!job) return;
     const timer = setTimeout(async () => {
       try {
-        await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
-        const q = await api<{ quote: Quote }>(`/api/jobs/${job.id}/quote`);
-        setQuote(q.quote);
+        if (dirtyDraftRef.current) {
+          await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
+          dirtyDraftRef.current = false;
+        }
+        if (uploadedCount > 0) {
+          const q = await api<{ quote: Quote }>(`/api/jobs/${job.id}/quote`);
+          setQuote(q.quote);
+        } else {
+          setQuote(null);
+        }
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) return;
         toast({ tone: "error", text: errorText(e, tRef.current) });
@@ -209,20 +607,68 @@ export function Studio() {
     return () => clearTimeout(timer);
   }, [job, mode, byoai, options, context, uploadedCount, assetRev, toast]);
 
-  const hasAudio = items.some((i) => i.kind === "audio");
-  const busy = items.some((i) => i.state === "uploading" || i.state === "preparing");
-  const audioDone = items.some((i) => i.kind === "audio" && i.state === "done");
-  const totalAudioMs = items.filter((i) => i.kind === "audio").reduce((a, i) => a + (i.durationMs ?? 0), 0);
+  // Flush unsaved notes/options with keepalive when the page is hidden or unloaded (mobile tab switch / search replace).
+  useEffect(() => {
+    const flush = () => {
+      const snap = draftSnapshotRef.current;
+      const isWorking = itemsRef.current.length > 0 || !!snap.job;
+      if (isWorking) {
+        writeStudioDraftMeta({
+          jobId: snap.job?.id ?? null,
+          mode: snap.mode,
+          byoai: snap.byoai,
+          craftLevel: snap.options.craftLevel,
+          notes: snap.context.notes,
+          updatedAt: Date.now(),
+        });
+      }
+      if (!snap.job || !dirtyDraftRef.current) return;
+      dirtyDraftRef.current = false;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const csrf = getCsrf();
+      if (csrf) headers["X-Inkspool-CSRF"] = csrf;
+      void fetch(`/api/jobs/${snap.job.id}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ mode: snap.mode, byoai: snap.byoai, options: snap.options, context: snap.context }),
+        credentials: "same-origin",
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  // Warn before closing tab while files are still preprocessing or uploading.
+  useEffect(() => {
+    if (!busy) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [busy]);
 
   const start = async () => {
-    if (!job) return;
+    if (!job || hasInterrupted) return;
     setStarting(true);
     try {
       await api(`/api/jobs/${job.id}`, { method: "PATCH", json: { mode, byoai, options, context } });
+      dirtyDraftRef.current = false;
       // human check only when the server asks for one (Turnstile keys configured); loaded on demand
       const siteKey = me?.features.turnstileSiteKey;
       const turnstileToken = siteKey ? await import("../lib/turnstile").then((m) => m.turnstileToken(siteKey, locale)).catch(() => undefined) : undefined;
       await api<{ status: string }>(`/api/jobs/${job.id}/start`, { json: { payment: "free", ...(turnstileToken ? { turnstileToken } : {}) } });
+      clearStudioDraftMeta();
+      void clearAllPendingFiles();
       void refresh();
       navigate(`/jobs/${job.id}`);
     } catch (e) {
@@ -269,6 +715,7 @@ export function Studio() {
 
   const output: Output = byoai ? "byoai" : mode === "transcript" ? "transcript" : "editorial";
   const setOutput = (o: Output) => {
+    dirtyDraftRef.current = true;
     setByoai(o === "byoai");
     setMode(o === "transcript" ? "transcript" : "editorial");
   };
@@ -285,7 +732,6 @@ export function Studio() {
     return g;
   }, [items]);
 
-  const working = items.length > 0;
   const fileInput = <input ref={inputRef} type="file" multiple accept={ACCEPT} hidden data-testid="file-input" onChange={(e) => e.target.files && (void addFiles(e.target.files), (e.target.value = ""))} />;
   const enter = reduced ? {} : { initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { type: "spring" as const, stiffness: 220, damping: 28 } };
 
@@ -317,9 +763,27 @@ export function Studio() {
         </section>
       ) : (
         <header className="studio-compact">
-          <h1 id="studio-title" className="studio-compact-title">
-            {t("studio.compactTitle")}
-          </h1>
+          {restoredDraft && (
+            <div className="draft-banner" role="status" data-testid="draft-banner">
+              <span className="draft-banner-copy">
+                <IconInfo size={16} aria-hidden="true" />
+                <span>{t("studio.draftRestored")}</span>
+              </span>
+              <Button type="button" size="sm" variant="quiet" icon={<IconTrash size={14} />} loading={discarding} onClick={() => setConfirmDiscard(true)} data-testid="discard-draft">
+                {t("studio.discardDraft")}
+              </Button>
+            </div>
+          )}
+          <div className="studio-compact-head">
+            <h1 id="studio-title" className="studio-compact-title">
+              {t("studio.compactTitle")}
+            </h1>
+            {!restoredDraft && (
+              <Button type="button" size="sm" variant="quiet" icon={<IconTrash size={14} />} loading={discarding} onClick={() => setConfirmDiscard(true)} data-testid="discard-draft">
+                {t("studio.discardDraft")}
+              </Button>
+            )}
+          </div>
           <button type="button" className="add-more" onClick={() => inputRef.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
             <IconPlus size={16} aria-hidden="true" />
             {t("drop.titleMore")}
@@ -335,7 +799,23 @@ export function Studio() {
                 {t("studio.filesTitle")}
                 {totalAudioMs > 0 && <span className="section-meta mono">{t("studio.audioTotal", { duration: formatDuration(totalAudioMs) })}</span>}
               </h2>
-              {!hasAudio && (
+              {audioExpiredNotice && (
+                <p className="alert" role="status" data-testid="audio-expired-alert">
+                  <IconAlert size={18} /> {t("studio.audioExpired")}
+                </p>
+              )}
+              {hasInterrupted && (
+                <div className="alert alert-row" role="status" data-testid="interrupted-uploads-alert">
+                  <span className="alert-copy">
+                    <IconAlert size={18} />
+                    <span>{t("studio.interruptedAlert")}</span>
+                  </span>
+                  <Button type="button" size="sm" variant="quiet" onClick={() => void clearInterrupted()} data-testid="clear-interrupted">
+                    {t("studio.clearInterrupted")}
+                  </Button>
+                </div>
+              )}
+              {!hasAudio && !audioExpiredNotice && (
                 <p className="alert" role="note">
                   <IconAlert size={18} /> {t("studio.needAudio")}
                 </p>
@@ -394,7 +874,10 @@ export function Studio() {
                   value={context.notes}
                   maxLength={600}
                   placeholder={t("studio.notePh")}
-                  onChange={(e) => setContext({ ...context, notes: e.target.value })}
+                  onChange={(e) => {
+                    dirtyDraftRef.current = true;
+                    setContext({ ...context, notes: e.target.value });
+                  }}
                   data-testid="studio-note"
                 />
                 <span className="note-hint">{t("studio.noteHint")}</span>
@@ -403,7 +886,16 @@ export function Studio() {
                 <div className="craft-options" role="radiogroup" aria-label={t("craft.aria")}>
                   {(["clean", "crafted"] as const).map((c) => (
                     <label key={c} className={`craft-option${options.craftLevel === c ? " is-on" : ""}`} data-testid={`craft-${c}`}>
-                      <input type="radio" name="craft" value={c} checked={options.craftLevel === c} onChange={() => setOptions({ ...craftOptions, craftLevel: c })} />
+                      <input
+                        type="radio"
+                        name="craft"
+                        value={c}
+                        checked={options.craftLevel === c}
+                        onChange={() => {
+                          dirtyDraftRef.current = true;
+                          setOptions({ ...craftOptions, craftLevel: c });
+                        }}
+                      />
                       <span className="craft-name">{t(`craft.${c}`)}</span>
                       <span className="craft-body">{t(`craft.${c}Body`)}</span>
                     </label>
@@ -438,7 +930,7 @@ export function Studio() {
               {quote && audioDone ? <QuoteLedger quote={quote} rate={me?.usdTwdRate ?? 32} transcriptMode={mode === "transcript" && !byoai} free /> : <p className="muted">{t("studio.costPending")}</p>}
               {quote && audioDone && (
                 <div className="pay">
-                  <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy} onClick={() => void start()} data-testid="start-job">
+                  <Button variant="primary" size="lg" className="start-btn" loading={starting} disabled={!audioDone || busy || hasInterrupted} onClick={() => void start()} data-testid="start-job">
                     {busy ? t("studio.waitUploads") : t("studio.startFree")}
                   </Button>
                   <p className="start-note">
@@ -486,6 +978,15 @@ export function Studio() {
           </details>
         </section>
       )}
+      <Confirm
+        open={confirmDiscard}
+        title={t("studio.discardTitle")}
+        body={t("studio.discardBody")}
+        confirmLabel={t("studio.discardConfirm")}
+        danger
+        onConfirm={() => void discardDraft()}
+        onCancel={() => setConfirmDiscard(false)}
+      />
     </Shell>
   );
 }

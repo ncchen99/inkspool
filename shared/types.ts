@@ -91,7 +91,20 @@ export interface JobDTO {
   events: JobEventDTO[];
   secondary: SecondaryEngine;
   createdAt: number;
+  updatedAt: number;
   completedAt: number | null;
+}
+
+export interface UploadPartDTO {
+  n: number;
+  etag: string;
+}
+
+export interface DraftResponse {
+  draft: JobDTO | null;
+  quote: Quote | null;
+  /** True when at least one audio file in this draft was auto-deleted by the 6-hour privacy sweep. */
+  audioExpired: boolean;
 }
 
 export type Visibility = "private" | "unlisted" | "public";

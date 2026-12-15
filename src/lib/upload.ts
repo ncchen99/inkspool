@@ -1,4 +1,4 @@
-import type { UploadDTO, UploadKind } from "../../shared/types";
+import type { UploadDTO, UploadKind, UploadPartDTO } from "../../shared/types";
 import { CLIENT_CONVERT_EXTENSIONS, KIND_RULES, extensionOf, kindForFilename, kindForMime } from "../../shared/files";
 import { EXTENSION_OF_TYPE, KIND_OF_TYPE, sniff } from "../../shared/magic";
 import { api, ApiError } from "./api";
@@ -133,6 +133,21 @@ interface CreateUploadResponse {
   parts: { n: number; url: string; size: number }[];
 }
 
+interface ResumeUploadResponse extends CreateUploadResponse {
+  completedParts: UploadPartDTO[];
+}
+
+export interface UploadBlobOptions {
+  /** Existing server uploadId to resume when an upload was interrupted. */
+  resumeUploadId?: string;
+  /** Locally persisted ETags from previously finished parts. */
+  completedParts?: UploadPartDTO[];
+  /** Invoked as soon as the server uploadId is known (created or resumed). */
+  onCreated?: (uploadId: string) => void;
+  /** Invoked after each multipart chunk finishes uploading. */
+  onPartDone?: (part: UploadPartDTO, allParts: UploadPartDTO[]) => void;
+}
+
 function putPart(url: string, body: Blob, direct: boolean, onProgress: (loaded: number) => void, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -177,37 +192,94 @@ export interface UploadProgress {
 }
 
 /**
- * Upload a blob to a job: create the R2 multipart upload (server sniffs the first 4 KB), PUT parts
- * three at a time with retries, then complete (server re-sniffs and reads the duration).
+ * Upload a blob to a job: create (or resume) the R2 multipart upload (server sniffs the first 4 KB),
+ * PUT remaining parts three at a time with retries, then complete (server re-sniffs and reads the duration).
  */
-export async function uploadBlob(jobId: string, kind: UploadKind, filename: string, blob: Blob, onProgress: (p: UploadProgress) => void, signal?: AbortSignal): Promise<UploadDTO> {
-  const head = await readHead(blob);
-  const created = await api<CreateUploadResponse>(`/api/jobs/${jobId}/uploads`, { json: { kind, filename, size: blob.size, head: base64url(head) }, signal });
-  const loaded = new Map<number, number>();
-  const report = () => onProgress({ loaded: [...loaded.values()].reduce((a, b) => a + b, 0), total: blob.size });
-  const etags: { n: number; etag: string }[] = [];
-  const queue = [...created.parts];
-  const worker = async () => {
-    for (;;) {
-      const part = queue.shift();
-      if (!part) return;
-      const start = (part.n - 1) * created.partSize;
-      const body = blob.slice(start, start + part.size);
-      for (let attempt = 0; ; attempt++) {
-        try {
-          const etag = await putPart(part.url, body, created.direct, (l) => (loaded.set(part.n, l), report()), signal);
-          loaded.set(part.n, part.size);
-          report();
-          etags.push({ n: part.n, etag });
-          break;
-        } catch (e) {
-          if ((e as Error).name === "AbortError" || attempt >= 3 || (e instanceof ApiError && e.status >= 400 && e.status < 500)) throw e;
-          await new Promise((r) => setTimeout(r, 800 * 2 ** attempt));
+export async function uploadBlob(
+  jobId: string,
+  kind: UploadKind,
+  filename: string,
+  blob: Blob,
+  onProgress: (p: UploadProgress) => void,
+  signal?: AbortSignal,
+  opts?: UploadBlobOptions,
+): Promise<UploadDTO> {
+  const run = async (resumeId: string | undefined, prevParts: UploadPartDTO[] | undefined): Promise<UploadDTO> => {
+    let session: CreateUploadResponse;
+    let initialParts: UploadPartDTO[] = [];
+    let resumed = false;
+    if (resumeId) {
+      try {
+        const r = await api<ResumeUploadResponse>(`/api/uploads/${resumeId}/resume`, {
+          json: prevParts?.length ? { completedParts: prevParts } : {},
+          signal,
+        });
+        session = r;
+        initialParts = r.completedParts ?? [];
+        resumed = true;
+      } catch (e) {
+        if ((e as Error).name === "AbortError") throw e;
+        // Stale or aborted server upload: remove best-effort and fall back to a fresh multipart upload.
+        await api(`/api/uploads/${resumeId}`, { method: "DELETE" }).catch(() => undefined);
+        const head = await readHead(blob);
+        session = await api<CreateUploadResponse>(`/api/jobs/${jobId}/uploads`, { json: { kind, filename, size: blob.size, head: base64url(head) }, signal });
+      }
+    } else {
+      const head = await readHead(blob);
+      session = await api<CreateUploadResponse>(`/api/jobs/${jobId}/uploads`, { json: { kind, filename, size: blob.size, head: base64url(head) }, signal });
+    }
+
+    opts?.onCreated?.(session.uploadId);
+    const loaded = new Map<number, number>();
+    for (const p of initialParts) {
+      const partBytes = p.n < session.partCount ? session.partSize : blob.size - session.partSize * (session.partCount - 1);
+      loaded.set(p.n, Math.max(0, partBytes));
+    }
+    const report = () => onProgress({ loaded: [...loaded.values()].reduce((a, b) => a + b, 0), total: blob.size });
+    if (initialParts.length) report();
+
+    const etags: UploadPartDTO[] = [...initialParts];
+    const queue = [...session.parts];
+    const worker = async () => {
+      for (;;) {
+        const part = queue.shift();
+        if (!part) return;
+        const start = (part.n - 1) * session.partSize;
+        const body = blob.slice(start, start + part.size);
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const etag = await putPart(part.url, body, session.direct, (l) => (loaded.set(part.n, l), report()), signal);
+            loaded.set(part.n, part.size);
+            report();
+            const entry = { n: part.n, etag };
+            etags.push(entry);
+            opts?.onPartDone?.(entry, [...etags]);
+            // In direct-to-R2 mode the Worker doesn't observe PUTs; checkpoint ETags best-effort for resume.
+            if (session.direct && session.partCount > 1) {
+              void api(`/api/uploads/${session.uploadId}/parts`, { json: { parts: [entry] } }).catch(() => undefined);
+            }
+            break;
+          } catch (e) {
+            if ((e as Error).name === "AbortError" || attempt >= 3 || (e instanceof ApiError && e.status >= 400 && e.status < 500)) throw e;
+            await new Promise((r) => setTimeout(r, 800 * 2 ** attempt));
+          }
         }
       }
+    };
+    if (queue.length) {
+      await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+    }
+    try {
+      const done = await api<{ upload: UploadDTO }>(`/api/uploads/${session.uploadId}/complete`, { json: { parts: etags.sort((a, b) => a.n - b.n) }, signal });
+      return done.upload;
+    } catch (e) {
+      if (resumed && (e as Error).name !== "AbortError") {
+        // R2 multipart session may have expired on the server side; clean up and retry once from scratch.
+        await api(`/api/uploads/${session.uploadId}`, { method: "DELETE" }).catch(() => undefined);
+        return run(undefined, undefined);
+      }
+      throw e;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(3, created.parts.length) }, worker));
-  const done = await api<{ upload: UploadDTO }>(`/api/uploads/${created.uploadId}/complete`, { json: { parts: etags.sort((a, b) => a.n - b.n) }, signal });
-  return done.upload;
+  return run(opts?.resumeUploadId, opts?.completedParts);
 }

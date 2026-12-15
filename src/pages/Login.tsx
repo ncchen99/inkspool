@@ -4,6 +4,7 @@ import { Moku } from "../components/mascot/Moku";
 import { Button, TextInput } from "../components/ui";
 import { IconMail } from "../components/icons";
 import { api, errorText } from "../lib/api";
+import { clearLoginOtpDraft, readLoginOtpDraft, writeLoginOtpDraft } from "../lib/draftStore";
 import { useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { hasKey, useI18n } from "../lib/i18n";
@@ -15,9 +16,13 @@ export function Login() {
   const { t } = useI18n();
   const redirect = search.get("redirect") ?? "/library";
   const errKey = `login.err.${search.get("error") ?? ""}`;
-  const [email, setEmail] = useState("");
+  const [initialOtp] = useState(() => {
+    const saved = readLoginOtpDraft();
+    return saved && saved.redirect === redirect ? saved : null;
+  });
+  const [email, setEmail] = useState(initialOtp?.email ?? "");
   const [code, setCode] = useState("");
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState(!!initialOtp);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(hasKey(errKey) ? t(errKey) : null);
 
@@ -31,6 +36,7 @@ export function Login() {
     setError(null);
     try {
       await api("/api/auth/email/start", { json: { email, redirect } });
+      writeLoginOtpDraft(email, redirect);
       setSent(true);
     } catch (err) {
       setError(errorText(err, t));
@@ -45,6 +51,7 @@ export function Login() {
     setError(null);
     try {
       const r = await api<{ redirect: string }>("/api/auth/email/otp", { json: { email, code } });
+      clearLoginOtpDraft();
       await refresh();
       navigate(r.redirect);
     } catch (err) {
@@ -87,7 +94,7 @@ export function Login() {
             <Button type="submit" variant="primary" size="lg" loading={busy} disabled={code.length !== 6} data-testid="login-submit">
               {t("login.submit")}
             </Button>
-            <Button type="button" variant="quiet" onClick={() => (setSent(false), setCode(""))}>
+            <Button type="button" variant="quiet" onClick={() => (clearLoginOtpDraft(), setSent(false), setCode(""))}>
               {t("login.changeEmail")}
             </Button>
           </form>
