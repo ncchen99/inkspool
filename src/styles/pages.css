@@ -1188,24 +1188,74 @@
 /* ───────────── wallet / login ───────────── */
 .wallet {
   display: grid;
-  gap: var(--s-7);
-  max-width: 880px;
+  gap: var(--s-6);
+  max-width: 640px;
+  min-width: 0;
 }
-.wallet-balance {
+.wallet > * {
+  min-width: 0;
+}
+.support-head {
   display: flex;
   gap: var(--s-5);
   align-items: center;
+}
+.support-head > div {
+  min-width: 0;
+}
+.usage-title {
+  font-size: var(--step-2);
+  margin-bottom: var(--s-2);
+}
+.support-lede {
+  max-width: 46ch;
+}
+/* the one number on the page: what Inkspool has paid for this person so far */
+.usage-card {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-5) var(--s-6);
+  background: var(--surface);
+  border-radius: var(--r-3);
+}
+.usage-label {
+  font-size: 0.95rem;
+  color: var(--ink-muted);
+}
+.usage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s-3);
+  font-size: 0.9rem;
+}
+.usage-how {
+  margin-top: var(--s-2);
+  font-size: 0.8rem;
+  color: var(--ink-muted);
 }
 .balance {
   font-size: var(--step-5);
   font-weight: 500;
   line-height: 1.1;
+  overflow-wrap: anywhere;
 }
-.topup-options {
-  display: flex;
-  flex-wrap: wrap;
+.wallet-tip {
+  display: grid;
   gap: var(--s-3);
-  margin-top: var(--s-4);
+}
+.wallet-tip .section-title {
+  margin-bottom: 0;
+}
+.wallet-tip .tip-card {
+  padding: var(--s-4);
+}
+.wallet-tip .tip-pill {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 0.88rem;
+}
+.wallet-tip .tip-input {
+  height: 36px;
 }
 .table-wrap {
   overflow-x: auto;
@@ -1340,9 +1390,20 @@
   .report-compare {
     grid-template-columns: 1fr;
   }
-  .wallet-balance {
-    flex-direction: column;
+  .wallet {
+    gap: var(--s-6);
+  }
+  .support-head {
     align-items: flex-start;
+    gap: var(--s-4);
+  }
+  .support-head > :first-child {
+    width: 64px;
+    height: auto;
+    flex-shrink: 0;
+  }
+  .usage-card {
+    padding: var(--s-4) var(--s-5);
   }
   .balance {
     font-size: 2.4rem;
@@ -1394,8 +1455,9 @@
     overflow-x: auto;
     gap: var(--s-2);
     padding: var(--s-2) var(--s-3) calc(var(--s-2) + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--paper) 94%, transparent);
-    backdrop-filter: blur(10px);
+    /* no backdrop-filter here: it would make this bar the containing block of the fixed menus inside it,
+       and overflow-x would then clip them, so 更多 and 下載 opened off-screen */
+    background: var(--paper);
     border-top: 1px solid var(--rule);
     scrollbar-width: none;
   }
@@ -1415,6 +1477,11 @@
   }
   .doc {
     padding-bottom: 64px;
+    overflow: hidden;
+  }
+  /* the header scrolls away with the article (see useFrameScrollShift) */
+  .doc-bar {
+    margin-top: calc(-1 * var(--doc-bar-shift, 0px));
   }
   .doc-meta .badge {
     font-size: 0.72rem;
@@ -1463,6 +1530,10 @@
 }
 
 /* unpaid preview: one slim bar with the exact amount and one action */
+.receipt-support {
+  margin-top: var(--s-4);
+  font-size: 0.9rem;
+}
 .doc-unpaid {
   position: relative;
 }

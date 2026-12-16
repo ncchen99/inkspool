@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Shell } from "../components/Shell";
 import { Moku } from "../components/mascot/Moku";
 import { ReceiptLedger } from "../components/CostLedger";
-import { TipStrip } from "../components/TipStrip";
+import { useFrameScrollShift } from "../lib/frameScroll";
 import { ShareDrawer } from "../components/ShareDrawer";
 import { ReportDrawer } from "../components/ReportDrawer";
 import { Button, Confirm, Drawer, Empty, Spinner, useToast } from "../components/ui";
@@ -101,7 +101,6 @@ export function Menu({ label, icon, children, testId, iconOnly = false }: { labe
 export interface EditorSlots {
   meta: ReactNode;
   actions: ReactNode;
-  tipBar?: ReactNode;
   openShare: () => void;
   openReport: () => void;
 }
@@ -122,21 +121,9 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   const dateFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
 
   const [rev, setRev] = useState(0);
-  const [tipDismissed, setTipDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem(`inkspool-tip-dismissed:${id}`) === "1";
-    } catch {
-      return false;
-    }
-  });
-  const dismissTip = () => {
-    setTipDismissed(true);
-    try {
-      sessionStorage.setItem(`inkspool-tip-dismissed:${id}`, "1");
-    } catch {
-      /* private mode */
-    }
-  };
+  const docRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useFrameScrollShift(frameRef, docRef);
   useEffect(() => {
     if (search.get("unlocked") === "1") {
       toast({ tone: "success", text: t("unlock.done") });
@@ -224,19 +211,6 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   );
 
   const unpaid = r.paymentStatus === "unpaid" && !!data.unlock;
-  const tipBar = !unpaid && !tipDismissed && data.receipt ? (
-    <TipStrip
-      variant="bar"
-      costMicros={data.receipt.totalMicros}
-      rate={me?.usdTwdRate ?? 32}
-      recordId={r.id}
-      jobId={r.jobId ?? undefined}
-      tippedTotal={data.tips?.total ?? 0}
-      tippedCurrency={data.tips?.currency}
-      onOpenReceipt={() => setReceipt(true)}
-      onDismiss={dismissTip}
-    />
-  ) : null;
   const actions = unpaid ? null : (
     <>
       <Menu label={t("record.download")} icon={<IconDownload size={18} />} testId="download-menu" iconOnly>
@@ -320,9 +294,9 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
           <UnlockBar recordId={r.id} unlock={data.unlock!} onUnlocked={() => setRev((n) => n + 1)} />
         </div>
       ) : editor && r.kind === "html" ? (
-        editor(r, setRecord, { meta, actions, tipBar, openShare: () => setShare(true), openReport: () => setReport(true) })
+        editor(r, setRecord, { meta, actions, openShare: () => setShare(true), openReport: () => setReport(true) })
       ) : (
-        <div className="doc">
+        <div className="doc" ref={docRef}>
           <header className="doc-bar">
             <div className="doc-bar-start">
               <h1 className="doc-title" title={r.title}>
@@ -332,9 +306,8 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
             </div>
             <div className="doc-bar-end">{actions}</div>
           </header>
-          {tipBar}
           {r.kind === "html" ? (
-            <iframe className="doc-frame" title={r.title} src={`/r/${r.id}/view`} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" data-testid="record-frame" />
+            <iframe ref={frameRef} className="doc-frame" title={r.title} src={`/r/${r.id}/view`} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" data-testid="record-frame" />
           ) : (
             <div className="pack-view">
               <Moku state="ready" size={120} decorative />
@@ -365,15 +338,11 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
         {data.receipt && (
           <div className="receipt-drawer">
             <ReceiptLedger receipt={data.receipt} rate={me?.usdTwdRate ?? 32} paidVia={data.paymentMethod} />
-            <TipStrip
-              variant="card"
-              costMicros={data.receipt.totalMicros}
-              rate={me?.usdTwdRate ?? 32}
-              recordId={r.id}
-              jobId={r.jobId ?? undefined}
-              tippedTotal={data.tips?.total ?? 0}
-              tippedCurrency={data.tips?.currency}
-            />
+            {data.paymentMethod === "free" && (
+              <p className="muted receipt-support">
+                {t("record.costCovered")} <Link to="/wallet">{t("record.supportLink")}</Link>
+              </p>
+            )}
           </div>
         )}
       </Drawer>

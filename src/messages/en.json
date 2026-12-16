@@ -25,7 +25,6 @@
     "library": "Library",
     "login": "Sign in",
     "logout": "Sign out",
-    "walletAria": "Wallet, balance {amount}",
     "skip": "Skip to main content",
     "home": "Inkspool home",
     "main": "Main navigation"
@@ -48,7 +47,8 @@
     "pricing": "Pricing",
     "terms": "Refunds & terms",
     "privacy": "Privacy",
-    "reply": "Replies within 1–2 business days"
+    "reply": "Replies within 1–2 business days",
+    "supportUs": "Support Inkspool"
   },
   "hero": {
     "title": "Turn recordings and slides into records worth sharing",
@@ -321,7 +321,7 @@
     "more": "More",
     "verify": "Cross-check report",
     "receipt": "Receipt",
-    "costAndTip": "Cost & tip",
+    "costAndTip": "AI cost of this record",
     "moveTo": "Move to folder",
     "moveOut": "Remove from folder",
     "moved": "Moved to “{name}”",
@@ -335,7 +335,9 @@
     "packDownload": "Download pack",
     "copyPrompt": "Copy prompt",
     "promptCopied": "Prompt copied",
-    "viewPrompt": "View prompt"
+    "viewPrompt": "View prompt",
+    "costCovered": "Inkspool covered this cost.",
+    "supportLink": "Support Inkspool"
   },
   "share": {
     "title": "Share",
@@ -535,36 +537,25 @@
     "untitledJob": "Untitled record"
   },
   "wallet": {
-    "title": "Wallet",
-    "loginTitle": "Sign in to use the wallet",
-    "loginBody": "Your balance is tied to your account, so clearing the browser won’t lose it.",
-    "balance": "Wallet balance",
-    "topupTitle": "Top up",
-    "topupBody": "Never expires, never auto-renews. Each record takes only its actual cost.",
-    "ledgerTitle": "Ledger",
-    "csv": "Download CSV",
-    "empty": "Nothing here yet.",
-    "colTime": "Time",
-    "colType": "Type",
-    "colDesc": "Description",
-    "colAmount": "Amount",
-    "colBalance": "Balance",
+    "title": "Support Inkspool",
+    "lede": "Inkspool doesn't charge you. Each time you make a record, Inkspool pays for the speech recognition and AI writing.",
+    "loginTitle": "Sign in to see what Inkspool has covered for you",
+    "loginBody": "Once you sign in, this page shows the AI costs Inkspool paid for your records, and you can leave a tip here.",
+    "usageLabel": "So far, Inkspool has covered",
+    "usageMeta": "AI costs for {n} records",
+    "usageMetaRevisions": "AI costs for {n} records and AI edits",
+    "usageNone": "No records yet. This starts adding up after your first one",
+    "usageHow": "This is the AI cost on each of your record receipts, added up.",
+    "tipTitle": "Leave a tip",
+    "tipBody": "If Inkspool helped, tip whatever you like.",
+    "tipBodyTwd": "If Inkspool helped, tip whatever you like. Paid once through NewebPay, never renews.",
     "topupOk": "Top-up complete",
-    "topupCancel": "Top-up wasn’t completed; nothing was charged",
-    "type": {
-      "topup": "Top-up",
-      "hold": "Hold",
-      "release": "Hold released",
-      "debit": "Charge",
-      "refund": "Refund",
-      "adjustment": "Adjustment"
-    },
-    "topupBodyTwd": "Paid through NewebPay. Balance never expires and never auto-renews"
+    "topupCancel": "Top-up wasn’t completed; nothing was charged"
   },
   "login": {
     "title": "Sign in to Inkspool",
     "sentTitle": "Check your inbox",
-    "lede": "No password needed. After you sign in, records from this browser move to your account and you can use the wallet.",
+    "lede": "No password needed. After you sign in, records from this browser move to your account.",
     "sentLede": "We sent a sign-in link and a 6-digit code to {email}. Click the link or enter the code below.",
     "email": "Email",
     "send": "Send sign-in link",

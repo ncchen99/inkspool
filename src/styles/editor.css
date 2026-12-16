@@ -417,15 +417,19 @@
   padding: 0;
   display: grid;
 }
+/* rows run edge to edge across the drawer (it pads its body by --s-5), so the current row's tint and the dividers reach both sides */
 .history li {
   display: grid;
   gap: 6px;
-  padding: var(--s-3) 0;
+  margin: 0 calc(-1 * var(--s-5));
+  padding: var(--s-3) var(--s-5);
   border-top: 1px solid var(--rule);
 }
+.history li:first-child {
+  border-top: 0;
+}
 .history li.is-current {
-  background: linear-gradient(90deg, var(--sage-wash), transparent 70%);
-  padding-left: var(--s-2);
+  background: var(--sage-wash);
 }
 .history-head {
   display: flex;

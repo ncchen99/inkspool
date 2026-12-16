@@ -29,12 +29,50 @@ billing.get("/api/wallet", async (c) => {
     user.id,
   );
   const fresh = await first<{ wallet_balance_micros: number }>(c.env.DB, "SELECT wallet_balance_micros FROM users WHERE id = ?", user.id);
+  const [usage, tips] = await Promise.all([usageFor(c.env, user.id), userTipsTotal(c.env, user.id)]);
   return c.json({
     balanceMicros: fresh?.wallet_balance_micros ?? 0,
+    usage,
+    tips,
     ...topupOptions(c.env),
     ledger: rows.map((r): LedgerEntryDTO => ({ id: r.id, type: r.type, amountMicros: r.amount_micros, balanceAfterMicros: r.balance_after_micros, description: r.description, jobId: r.job_id, createdAt: r.created_at })),
   });
 });
+
+/**
+ * What this account's free use has cost in AI APIs so far: every generation's settled cost
+ * (jobs.final_cost_micros, the same total its receipt shows) plus every AI revision turn.
+ * Shown on the wallet page next to the voluntary tip, instead of a top-up prompt.
+ */
+export async function usageFor(env: Env, userId: string): Promise<{ costMicros: number; jobs: number; revisionMicros: number }> {
+  const [jobs, revisions] = await Promise.all([
+    first<{ micros: number | null; n: number }>(
+      env.DB,
+      "SELECT COALESCE(SUM(final_cost_micros), 0) AS micros, COUNT(*) AS n FROM jobs WHERE owner_type = 'user' AND owner_id = ? AND final_cost_micros > 0",
+      userId,
+    ),
+    first<{ micros: number | null }>(
+      env.DB,
+      `SELECT COALESCE(SUM(ce.amount_micros), 0) AS micros FROM cost_events ce JOIN records r ON r.id = ce.record_id
+        WHERE ce.item = 'claude_revision' AND r.owner_type = 'user' AND r.owner_id = ?`,
+      userId,
+    ),
+  ]);
+  const revisionMicros = revisions?.micros ?? 0;
+  return { costMicros: (jobs?.micros ?? 0) + revisionMicros, jobs: jobs?.n ?? 0, revisionMicros };
+}
+
+/** Paid tips from this account, in the active provider's currency (whole TWD or USD cents). */
+export async function userTipsTotal(env: Env, userId: string): Promise<{ total: number; currency: "twd" | "usd" }> {
+  const currency: "twd" | "usd" = config(env).paymentProvider === "newebpay" ? "twd" : "usd";
+  const row = await first<{ total: number | null }>(
+    env.DB,
+    "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM payments WHERE owner_type = 'user' AND owner_id = ? AND kind = 'tip' AND status = 'paid' AND currency = ?",
+    userId,
+    currency,
+  );
+  return { total: row?.total ?? 0, currency };
+}
 
 /** Top-up tiers in the active provider's currency: NT$100 / 300 / 500 (NewebPay) or US$3 / 5 / 10 (Stripe). */
 export function topupOptions(env: Env): { topupCurrency: "twd" | "usd"; topupOptionsCents: number[] } {
@@ -89,6 +127,8 @@ const TipBody = z.object({
   amount: z.number().int().positive(),
   recordId: z.string().regex(/^rec_[a-z2-9]{20}$/).optional(),
   jobId: z.string().regex(/^job_[a-z2-9]{20}$/).optional(),
+  /** a general tip from the wallet page comes back there (no other return path is accepted) */
+  returnTo: z.literal("/wallet").optional(),
 });
 
 /** Voluntary tip (自由打賞): one click straight into NewebPay (or Stripe), works for guests and users alike. */
@@ -100,7 +140,7 @@ billing.post("/api/tips", async (c) => {
   await ensureGuest(c);
   const owner = requireOwner(c);
   if (!(await checkLimit(c, "auth", `tip:${owner.id}`))) throw new HttpError(429, "rate_limited", "操作太頻繁，請稍後再試");
-  const { amount, recordId: rawRecordId, jobId: rawJobId } = await readJson(c, TipBody);
+  const { amount, recordId: rawRecordId, jobId: rawJobId, returnTo } = await readJson(c, TipBody);
   const cfg = config(c.env);
   const twd = cfg.paymentProvider === "newebpay";
   const min = twd ? TIP_MIN_TWD : TIP_MIN_USD_CENTS;
@@ -118,7 +158,7 @@ billing.post("/api/tips", async (c) => {
     const job = await ownedJob(c.env, jobId, owner);
     if (job.record_id) recordId = job.record_id;
   }
-  const basePath = recordId ? `/records/${recordId}` : jobId ? `/jobs/${jobId}` : "/";
+  const basePath = recordId ? `/records/${recordId}` : jobId ? `/jobs/${jobId}` : (returnTo ?? "/wallet");
   const checkout = await startCheckout(c.env, {
     owner,
     kind: "tip",

@@ -2,8 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, 
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n, type Locale } from "../lib/i18n";
-import { formatUsd } from "../../shared/pricing";
-import { IconGlobe, IconMoon, IconSun, IconWallet } from "./icons";
+import { IconGlobe, IconMoon, IconSun } from "./icons";
 
 type Theme = "light" | "dark" | "system";
 
@@ -211,12 +210,7 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
           })}
         </nav>
         <div className="topbar-end">
-          {me?.user ? (
-            <Link to="/wallet" className={`wallet-chip${path.startsWith("/wallet") ? " is-active" : ""}`} aria-label={t("nav.walletAria", { amount: formatUsd(me.user.walletBalanceMicros) })}>
-              <IconWallet size={18} />
-              {me.user.walletBalanceMicros > 0 && <span className="mono">{formatUsd(me.user.walletBalanceMicros)}</span>}
-            </Link>
-          ) : (
+          {!me?.user && (
             <Link to={`/login?redirect=${encodeURIComponent(path)}`} className="topnav-link">
               {t("nav.login")}
             </Link>
@@ -252,6 +246,7 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
         </div>
         <div className="colophon-right">
           <nav className="colophon-links" aria-label={t("legal.navAria")}>
+            <Link to="/wallet" data-testid="footer-support">{t("footer.supportUs")}</Link>
             <Link to="/pricing">{t("footer.pricing")}</Link>
             <Link to="/terms">{t("footer.terms")}</Link>
             <Link to="/privacy">{t("footer.privacy")}</Link>

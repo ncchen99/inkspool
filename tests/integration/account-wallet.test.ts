@@ -173,3 +173,46 @@ describe("Stripe webhook security", () => {
     expect(u!.wallet_balance_micros).toBe(0);
   });
 });
+
+describe("usage & tips page (free mode)", () => {
+  it("GET /api/wallet reports the API cost of this account's jobs and AI revisions, and its paid tips", async () => {
+    const b = new Browser();
+    const { code } = await login(b, "usage@example.edu");
+    await b.json("/api/auth/email/otp", { json: { email: "usage@example.edu", code } });
+    const me = await b.me();
+    const uid = me.user!.id;
+    const empty = await b.json<{ usage: { costMicros: number; jobs: number; revisionMicros: number }; tips: { total: number; currency: string }; balanceMicros: number }>("/api/wallet");
+    expect(empty.body.usage).toEqual({ costMicros: 0, jobs: 0, revisionMicros: 0 });
+    expect(empty.body.tips).toEqual({ total: 0, currency: "usd" });
+    expect(empty.body.balanceMicros).toBe(0);
+
+    const t = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO jobs (id, owner_type, owner_id, mode, status, payment_method, payment_status, final_cost_micros, created_at, updated_at) VALUES ('job_usageoneaaaaaaaaaaa', 'user', ?, 'editorial', 'completed', 'free', 'waived', 1250000, ?, ?)").bind(uid, t, t),
+      env.DB.prepare("INSERT INTO jobs (id, owner_type, owner_id, mode, status, payment_method, payment_status, final_cost_micros, created_at, updated_at) VALUES ('job_usagetwoaaaaaaaaaaa', 'user', ?, 'editorial', 'completed', 'free', 'waived', 750000, ?, ?)").bind(uid, t, t),
+      // a failed (refunded) run and someone else's run do not count
+      env.DB.prepare("INSERT INTO jobs (id, owner_type, owner_id, mode, status, final_cost_micros, created_at, updated_at) VALUES ('job_usagezeroaaaaaaaaaa', 'user', ?, 'editorial', 'failed', 0, ?, ?)").bind(uid, t, t),
+      env.DB.prepare("INSERT INTO jobs (id, owner_type, owner_id, mode, status, final_cost_micros, created_at, updated_at) VALUES ('job_usageotheraaaaaaaaa', 'guest', 'g_usageotheraaaaaaaaa', 'editorial', 'completed', 9000000, ?, ?)").bind(t, t),
+      env.DB.prepare("INSERT INTO records (id, owner_type, owner_id, job_id, mode, title, created_at, updated_at) VALUES ('rec_usageoneaaaaaaaaaaa', 'user', ?, 'job_usageoneaaaaaaaaaaa', 'editorial', 'x', ?, ?)").bind(uid, t, t),
+      env.DB.prepare("INSERT INTO cost_events (id, record_id, item, quantity, unit, unit_cost_micros, amount_micros, created_at) VALUES ('ce_usagerevaaaaaaaaaaaa', 'rec_usageoneaaaaaaaaaaa', 'claude_revision', 1, 'turn', 40000, 40000, ?)").bind(t),
+      // pipeline line items are already inside final_cost_micros and must not be counted twice
+      env.DB.prepare("INSERT INTO cost_events (id, job_id, record_id, item, quantity, unit, unit_cost_micros, amount_micros, created_at) VALUES ('ce_usagepipeaaaaaaaaaaa', 'job_usageoneaaaaaaaaaaa', 'rec_usageoneaaaaaaaaaaa', 'soniox', 1, 'h', 100000, 100000, ?)").bind(t),
+      env.DB.prepare("INSERT INTO payments (id, owner_type, owner_id, kind, amount_cents, currency, status, created_at, updated_at) VALUES ('pay_usagetippaidaaaaaa', 'user', ?, 'tip', 300, 'usd', 'paid', ?, ?)").bind(uid, t, t),
+      env.DB.prepare("INSERT INTO payments (id, owner_type, owner_id, kind, amount_cents, currency, status, created_at, updated_at) VALUES ('pay_usagetippendaaaaaa', 'user', ?, 'tip', 900, 'usd', 'pending', ?, ?)").bind(uid, t, t),
+    ]);
+    const w = await b.json<{ usage: { costMicros: number; jobs: number; revisionMicros: number }; tips: { total: number; currency: string } }>("/api/wallet");
+    expect(w.body.usage).toEqual({ costMicros: 2_040_000, jobs: 2, revisionMicros: 40_000 });
+    expect(w.body.tips).toEqual({ total: 300, currency: "usd" });
+  });
+
+  it("a general tip from the usage page returns there; other return paths are refused", async () => {
+    const b = new Browser();
+    await b.me();
+    const ok = await b.json<{ checkoutUrl: string }>("/api/tips", { json: { amount: 100, returnTo: "/wallet" } });
+    expect(ok.status).toBe(200);
+    const path = new URL(ok.body.checkoutUrl).pathname;
+    const pay = await b.fetch(`${path}/pay`, { method: "POST" });
+    expect(pay.headers.get("location")).toBe("/wallet?tipped=100");
+    expect((await b.json("/api/tips", { json: { amount: 100, returnTo: "//evil.example" } })).status).toBe(400);
+  });
+});

@@ -7,6 +7,7 @@ import { buildRecordHtml, getRecordRow, loadSource } from "../lib/records/store"
 import { PREVIEW_GUARD, previewTail, truncateArticle } from "../lib/records/paywall";
 import { resolveSlug, kvKey } from "../lib/records/hosting";
 import { userHtmlHeaders } from "../lib/security/csp";
+import { withScrollReporter } from "../lib/editor/bridge";
 import { escapeHtml } from "../lib/security/escape";
 import { randomId, verifyUrlParams } from "../lib/security/crypto";
 import { signStripePayload } from "../lib/billing/stripe";
@@ -127,7 +128,8 @@ publicRoutes.get("/r/:id/view", async (c) => {
   }
   const obj = await ownedHtmlObject(c, c.req.param("id"), rec);
   if (!obj) return notFoundPage("找不到這份記錄，可能需要先登入。");
-  return new Response(obj.body, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
+  const html = withScrollReporter(await obj.text(), new URL(c.req.url).origin);
+  return new Response(html, { headers: { ...userHtmlHeaders({ frameable: true, noindex: true }), "Cache-Control": "private, no-store" } });
 });
 
 /** Print-to-PDF: same document plus the browser print dialog. */
@@ -195,7 +197,7 @@ publicRoutes.post("/dev/checkout/:session/:action", async (c) => {
   await handleStripeWebhook(c.env, c.executionCtx, raw, sig);
   let back: string;
   if (pay.kind === "tip") {
-    const base = pay.record_id ? `/records/${pay.record_id}` : pay.job_id ? `/jobs/${pay.job_id}` : "/";
+    const base = pay.record_id ? `/records/${pay.record_id}` : pay.job_id ? `/jobs/${pay.job_id}` : "/wallet";
     back = paid ? `${base}?tipped=${pay.amount_cents}` : base;
   } else {
     back = pay.job_id ? `/jobs/${pay.job_id}?${paid ? "paid=1" : "cancelled=1"}` : `/wallet?topup=${paid ? "success" : "cancelled"}`;
