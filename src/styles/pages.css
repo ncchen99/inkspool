@@ -1096,13 +1096,25 @@
   border-radius: var(--r-2);
   background: var(--surface);
 }
-.lib-head {
+/* Export everything lives under the folder list: it covers every folder, not the one that's open. */
+.lib-export {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-3);
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--s-4);
+  gap: var(--s-2);
+  padding: var(--s-4) 10px 7px;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-muted);
+  text-decoration: none;
+  font-size: 0.88rem;
+}
+.lib-export:hover {
+  color: var(--ink);
+}
+.lib-export-hint {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
 }
 .search {
   display: flex;

@@ -507,6 +507,7 @@
     "guestLogin": "Sign in",
     "guestNoteAfter": "to keep them on your account across devices.",
     "exportAll": "Export all",
+    "exportHint": "ZIP",
     "search": "Search titles, summaries, tags",
     "searchAria": "Search records",
     "noResultsTitle": "No matching records",
