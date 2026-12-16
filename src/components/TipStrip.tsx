@@ -14,6 +14,8 @@ export interface TipStripProps {
   tippedTotal?: number;
   tippedCurrency?: "twd" | "usd";
   variant?: "bar" | "card";
+  /** a general tip (no record or job) from the usage page returns there after payment */
+  returnTo?: "/wallet";
   onOpenReceipt?: () => void;
   onDismiss?: () => void;
 }
@@ -22,7 +24,7 @@ export interface TipStripProps {
  * Quiet, one-click voluntary tipping control.
  * Shows what the run actually cost in AI APIs; clicking any preset jumps straight to NewebPay.
  */
-export function TipStrip({ costMicros, rate, recordId, jobId, tippedTotal = 0, tippedCurrency, variant = "bar", onOpenReceipt, onDismiss }: TipStripProps) {
+export function TipStrip({ costMicros, rate, recordId, jobId, tippedTotal = 0, tippedCurrency, variant = "bar", returnTo, onOpenReceipt, onDismiss }: TipStripProps) {
   const { me } = useSession();
   const { t } = useI18n();
   const toast = useToast();
@@ -46,6 +48,7 @@ export function TipStrip({ costMicros, rate, recordId, jobId, tippedTotal = 0, t
           amount,
           ...(recordId ? { recordId } : {}),
           ...(jobId ? { jobId } : {}),
+          ...(returnTo ? { returnTo } : {}),
         },
       });
       window.location.assign(r.checkoutUrl);

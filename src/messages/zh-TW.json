@@ -25,7 +25,7 @@
     "library": "紀錄庫",
     "login": "登入",
     "logout": "登出",
-    "walletAria": "錢包，餘額 {amount}",
+    "walletAria": "用量與打賞",
     "skip": "跳到主要內容",
     "home": "墨軸首頁",
     "main": "主要導覽"
@@ -535,20 +535,20 @@
     "untitledJob": "未命名的紀錄"
   },
   "wallet": {
-    "title": "錢包",
-    "loginTitle": "錢包需要登入",
-    "loginBody": "餘額綁在帳號上，清掉瀏覽器資料也不會不見。",
-    "balance": "錢包餘額",
-    "topupTitle": "儲值",
-    "topupBody": "永不過期，不會自動續費。每份紀錄只扣實際金額。",
-    "ledgerTitle": "明細",
+    "title": "用量與打賞",
+    "loginTitle": "登入後可以看用量",
+    "loginBody": "登入後，這裡會顯示你免費使用墨軸時，AI 服務實際花掉的費用，也可以在這裡打賞。",
+    "usageLabel": "墨軸免費使用，你到目前為止用掉的 AI 費用",
+    "usageMeta": "共 {n} 份紀錄",
+    "usageMetaRevisions": "共 {n} 份紀錄，含 AI 修改",
+    "usageNone": "還沒有整理過紀錄",
+    "tipTitle": "自由打賞",
+    "tipBody": "不用儲值，也不會跟你收費。覺得有幫上忙，可以隨意打賞，金額由你決定。",
+    "tipBodyTwd": "不用儲值，也不會跟你收費。覺得有幫上忙，可以隨意打賞，金額由你決定。透過藍新金流一次付款，不會自動續費。",
+    "legacyTitle": "先前的儲值餘額",
+    "legacyBody": "這是墨軸改成免費之前儲值的金額，仍保留在你的帳號。",
+    "after": "餘額 {amount}",
     "csv": "下載 CSV",
-    "empty": "還沒有紀錄。",
-    "colTime": "時間",
-    "colType": "類型",
-    "colDesc": "說明",
-    "colAmount": "金額",
-    "colBalance": "餘額",
     "topupOk": "儲值完成",
     "topupCancel": "儲值沒有完成，沒有扣款",
     "type": {
@@ -558,13 +558,12 @@
       "debit": "扣款",
       "refund": "退回",
       "adjustment": "調整"
-    },
-    "topupBodyTwd": "透過藍新金流付款，餘額永不過期、不自動續費"
+    }
   },
   "login": {
     "title": "登入墨軸",
     "sentTitle": "看一下信箱",
-    "lede": "不用密碼。登入後，這個瀏覽器裡的紀錄會歸到你的帳號，也能用錢包。",
+    "lede": "不用密碼。登入後，這個瀏覽器裡的紀錄會歸到你的帳號。",
     "sentLede": "登入連結和 6 位數驗證碼已寄到 {email}。點連結，或在下面輸入驗證碼。",
     "email": "電子郵件",
     "send": "寄送登入連結",

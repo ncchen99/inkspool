@@ -1190,22 +1190,106 @@
   display: grid;
   gap: var(--s-7);
   max-width: 880px;
+  min-width: 0;
 }
-.wallet-balance {
+.wallet > * {
+  min-width: 0;
+}
+.usage-hero {
   display: flex;
   gap: var(--s-5);
   align-items: center;
+}
+.usage-copy {
+  display: grid;
+  gap: var(--s-1);
+  min-width: 0;
+}
+.usage-title {
+  font-size: var(--step-2);
+  margin-bottom: var(--s-2);
+}
+.usage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s-3);
+  font-size: 0.9rem;
 }
 .balance {
   font-size: var(--step-5);
   font-weight: 500;
   line-height: 1.1;
+  overflow-wrap: anywhere;
 }
-.topup-options {
+.wallet-tip {
+  display: grid;
+  gap: var(--s-3);
+}
+.wallet-tip .section-title {
+  margin-bottom: 0;
+}
+.wallet-tip .tip-card {
+  padding: var(--s-4);
+}
+.wallet-tip .tip-pill {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 0.88rem;
+}
+.wallet-tip .tip-input {
+  height: 36px;
+}
+.wallet-legacy {
+  display: grid;
+  gap: var(--s-3);
+}
+.legacy-balance {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-3);
-  margin-top: var(--s-4);
+  align-items: baseline;
+  gap: 2px var(--s-3);
+  font-size: var(--step-2);
+  font-weight: 500;
+}
+.legacy-balance .mono {
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+.ledger-list {
+  list-style: none;
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink);
+}
+.ledger-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.92rem;
+}
+.ledger-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ledger-desc {
+  overflow-wrap: anywhere;
+}
+.ledger-meta {
+  font-size: 0.8rem;
+}
+.ledger-nums {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ledger-after {
+  font-size: 0.8rem;
 }
 .table-wrap {
   overflow-x: auto;
@@ -1340,9 +1424,17 @@
   .report-compare {
     grid-template-columns: 1fr;
   }
-  .wallet-balance {
-    flex-direction: column;
+  .wallet {
+    gap: var(--s-6);
+  }
+  .usage-hero {
     align-items: flex-start;
+    gap: var(--s-4);
+  }
+  .usage-hero > :first-child {
+    width: 64px;
+    height: auto;
+    flex-shrink: 0;
   }
   .balance {
     font-size: 2.4rem;

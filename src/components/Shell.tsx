@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, 
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useI18n, type Locale } from "../lib/i18n";
-import { formatUsd } from "../../shared/pricing";
 import { IconGlobe, IconMoon, IconSun, IconWallet } from "./icons";
 
 type Theme = "light" | "dark" | "system";
@@ -212,9 +211,8 @@ export function Shell({ children, wide = false }: { children: ReactNode; wide?: 
         </nav>
         <div className="topbar-end">
           {me?.user ? (
-            <Link to="/wallet" className={`wallet-chip${path.startsWith("/wallet") ? " is-active" : ""}`} aria-label={t("nav.walletAria", { amount: formatUsd(me.user.walletBalanceMicros) })}>
+            <Link to="/wallet" className={`wallet-chip${path.startsWith("/wallet") ? " is-active" : ""}`} aria-label={t("nav.walletAria")} title={t("nav.walletAria")}>
               <IconWallet size={18} />
-              {me.user.walletBalanceMicros > 0 && <span className="mono">{formatUsd(me.user.walletBalanceMicros)}</span>}
             </Link>
           ) : (
             <Link to={`/login?redirect=${encodeURIComponent(path)}`} className="topnav-link">

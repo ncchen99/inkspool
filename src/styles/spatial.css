@@ -533,6 +533,10 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  /* never let the pill wrap: centred on phones it only gets half the viewport as its shrink-to-fit width */
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  white-space: nowrap;
   min-height: 44px;
   padding: 0 16px;
   border-radius: 999px;
@@ -546,6 +550,7 @@
   color: var(--ink-muted);
 }
 .job-pill-dot {
+  flex-shrink: 0;
   width: 8px;
   height: 8px;
   border-radius: 99px;

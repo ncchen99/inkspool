@@ -25,7 +25,7 @@
     "library": "Library",
     "login": "Sign in",
     "logout": "Sign out",
-    "walletAria": "Wallet, balance {amount}",
+    "walletAria": "Usage & tips",
     "skip": "Skip to main content",
     "home": "Inkspool home",
     "main": "Main navigation"
@@ -535,20 +535,20 @@
     "untitledJob": "Untitled record"
   },
   "wallet": {
-    "title": "Wallet",
-    "loginTitle": "Sign in to use the wallet",
-    "loginBody": "Your balance is tied to your account, so clearing the browser won’t lose it.",
-    "balance": "Wallet balance",
-    "topupTitle": "Top up",
-    "topupBody": "Never expires, never auto-renews. Each record takes only its actual cost.",
-    "ledgerTitle": "Ledger",
+    "title": "Usage & tips",
+    "loginTitle": "Sign in to see your usage",
+    "loginBody": "Once you sign in, this page shows what your free use of Inkspool has cost in AI services, and you can leave a tip here.",
+    "usageLabel": "Inkspool is free. AI services have cost this much for you so far",
+    "usageMeta": "Records made: {n}",
+    "usageMetaRevisions": "Records made: {n}, including AI edits",
+    "usageNone": "No records yet",
+    "tipTitle": "Leave a tip",
+    "tipBody": "No top-up and no charges. If Inkspool helped, tip whatever you like.",
+    "tipBodyTwd": "No top-up and no charges. If Inkspool helped, tip whatever you like. Paid once through NewebPay, never renews.",
+    "legacyTitle": "Earlier wallet balance",
+    "legacyBody": "Credit you added before Inkspool became free. It stays on your account.",
+    "after": "Balance {amount}",
     "csv": "Download CSV",
-    "empty": "Nothing here yet.",
-    "colTime": "Time",
-    "colType": "Type",
-    "colDesc": "Description",
-    "colAmount": "Amount",
-    "colBalance": "Balance",
     "topupOk": "Top-up complete",
     "topupCancel": "Top-up wasn’t completed; nothing was charged",
     "type": {
@@ -558,13 +558,12 @@
       "debit": "Charge",
       "refund": "Refund",
       "adjustment": "Adjustment"
-    },
-    "topupBodyTwd": "Paid through NewebPay. Balance never expires and never auto-renews"
+    }
   },
   "login": {
     "title": "Sign in to Inkspool",
     "sentTitle": "Check your inbox",
-    "lede": "No password needed. After you sign in, records from this browser move to your account and you can use the wallet.",
+    "lede": "No password needed. After you sign in, records from this browser move to your account.",
     "sentLede": "We sent a sign-in link and a 6-digit code to {email}. Click the link or enter the code below.",
     "email": "Email",
     "send": "Send sign-in link",

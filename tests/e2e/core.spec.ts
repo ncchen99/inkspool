@@ -157,7 +157,7 @@ test("library: folders, move, search, export all", async ({ page }) => {
   expect(zip.suggestedFilename()).toMatch(/^inkspool-export-.*\.zip$/);
 });
 
-test("account: OTP login claims guest work, wallet top-up, wallet-paid job", async ({ page, request }) => {
+test("account: OTP login claims guest work, usage page shows API cost and takes a tip", async ({ page, request }) => {
   await createRecord(page, { title: "登入前的記錄" });
   const email = `e2e-${Date.now()}@example.edu`;
   await page.goto("/login?redirect=/library");
@@ -172,17 +172,6 @@ test("account: OTP login claims guest work, wallet top-up, wallet-paid job", asy
   // the guest record (made with only the optional note line) is claimed into the new account
   await expect(page.getByTestId("record-row")).toHaveCount(1);
 
-  await page.goto("/wallet");
-  await page.getByTestId("topup-300").click();
-  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
-  await page.getByTestId("mock-pay").click();
-  await page.waitForURL(/\/wallet/);
-  // NT$300 at the configured rate (≈ US$9.38) plus the guest job's overpayment credited at sign-in
-  await expect(page.getByTestId("wallet-balance")).toHaveText(/^US\$\d/);
-  const balance = Number((await page.getByTestId("wallet-balance").innerText()).replace(/[^\d.]/g, ""));
-  expect(balance).toBeGreaterThanOrEqual(9.375);
-  await expect(page.locator(".ledger-table")).toContainText("儲值 NT$300");
-
   await page.goto("/");
   await page.setInputFiles('[data-testid="file-input"]', wavFile(2));
   await expect(page.locator(".file-row.is-done")).toHaveCount(1, { timeout: 60_000 });
@@ -191,4 +180,16 @@ test("account: OTP login claims guest work, wallet top-up, wallet-paid job", asy
   await page.waitForURL(/\/jobs\//);
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".receipt")).toContainText("這份紀錄免費生成");
+
+  // 用量與打賞: no top-up, the API cost of this account's free use, and a voluntary tip
+  await page.goto("/wallet");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("用量與打賞");
+  await expect(page.getByTestId("usage-cost")).toHaveText(/^(NT|US)\$\d/);
+  await expect(page.getByTestId("usage-meta")).toContainText(/共 \d+ 份紀錄/);
+  await expect(page.locator('[data-testid^="topup-"]')).toHaveCount(0);
+  await page.getByTestId("tip-strip").locator("button.tip-pill.num").first().click();
+  await page.waitForURL(/\/dev\/(checkout|newebpay)\//);
+  await page.getByTestId("mock-pay").click();
+  await page.waitForURL(/\/wallet$/);
+  await expect(page.getByTestId("tip-thanks")).toBeVisible();
 });
