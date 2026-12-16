@@ -149,6 +149,13 @@ export function Library() {
               ),
             )}
           </nav>
+          {total > 0 && (
+            <a className="lib-export" href="/api/library/export.zip" download data-testid="export-all">
+              <IconDownload size={16} />
+              <span>{t("library.exportAll")}</span>
+              <span className="lib-export-hint">{t("library.exportHint")}</span>
+            </a>
+          )}
           {!me?.user && (
             <p className="lib-guest-note">
               {t("library.guestNote")} <Link to="/login?redirect=/library">{t("library.guestLogin")}</Link> {t("library.guestNoteAfter")}
@@ -157,15 +164,10 @@ export function Library() {
         </aside>
 
         <section className="lib-main" aria-labelledby="lib-title">
-          <div className="lib-head">
-            <h1 id="lib-title" className="page-title">
-              {title}
-            </h1>
-            <a className="btn btn-secondary btn-md" href="/api/library/export.zip" download data-testid="export-all">
-              <IconDownload size={18} />
-              <span>{t("library.exportAll")}</span>
-            </a>
-          </div>
+          {/* The sidebar already shows which folder is open, so the heading is for screen readers only. */}
+          <h1 id="lib-title" className="sr-only">
+            {title}
+          </h1>
           {(me?.activeJobs?.length ?? 0) > 0 && (
             <section className="lib-running" aria-labelledby="lib-running-title" data-testid="library-running">
               <h2 id="lib-running-title" className="lib-running-title">

@@ -507,6 +507,7 @@
     "guestLogin": "登入",
     "guestNoteAfter": "後會歸到你的帳號，換裝置也看得到。",
     "exportAll": "匯出全部",
+    "exportHint": "ZIP",
     "search": "搜尋標題、摘要、標籤",
     "searchAria": "搜尋紀錄",
     "noResultsTitle": "找不到符合的紀錄",
