@@ -64,6 +64,10 @@ describe("guest end-to-end (mock providers, real D1/R2/KV)", () => {
     expect(html).toContain("data-block-id=");
     expect(html).toContain("完整逐字稿");
     expect(html).toContain("文字由 Gemini 撰寫，Claude 排版設計"); // Claude stage received the manuscript
+    // the viewer reports its scroll offset to the app (and only to the app's origin) so the phone header can slide away
+    expect(html).toContain('source: "inkspool-view", type: "scroll"');
+    expect(html).toMatch(/var APP = "https?:\/\/[^"]+";/);
+    expect(html.indexOf("inkspool-view")).toBeLessThan(html.lastIndexOf("</body>"));
 
     const dl = await b.fetch(`/api/records/${recordId}/download.html`);
     expect(dl.headers.get("content-disposition")).toContain("attachment");

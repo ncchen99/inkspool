@@ -229,3 +229,31 @@ export function withBridge(html: string, appOrigin: string): string {
   const i = html.lastIndexOf("</body>");
   return i < 0 ? html + inject : html.slice(0, i) + inject + html.slice(i);
 }
+
+/**
+ * Tiny script for the read-only viewer (/r/:id/view): tells the app how far the record has scrolled,
+ * so on a phone the app can slide its header away with the article. Posts only to the app origin
+ * and reads nothing from the app.
+ */
+export function scrollReporterScript(appOrigin: string): string {
+  return String.raw`
+(function () {
+  "use strict";
+  var APP = ${jsonForScript(appOrigin)};
+  var pending = 0;
+  function send() {
+    pending = 0;
+    var y = window.scrollY || document.documentElement.scrollTop || 0;
+    try { window.parent.postMessage({ source: "inkspool-view", type: "scroll", y: Math.max(0, Math.round(y)) }, APP); } catch (e) { /* no parent */ }
+  }
+  window.addEventListener("scroll", function () { if (!pending) pending = requestAnimationFrame(send); }, { passive: true });
+  send();
+})();
+`;
+}
+
+export function withScrollReporter(html: string, appOrigin: string): string {
+  const inject = `<script>${scrollReporterScript(appOrigin)}</script>`;
+  const i = html.lastIndexOf("</body>");
+  return i < 0 ? html + inject : html.slice(0, i) + inject + html.slice(i);
+}

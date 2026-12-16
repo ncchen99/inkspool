@@ -181,11 +181,12 @@ test("account: OTP login claims guest work, usage page shows API cost and takes 
   await expect(page.getByTestId("open-record")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".receipt")).toContainText("這份紀錄免費生成");
 
-  // 用量與打賞: no top-up, the API cost of this account's free use, and a voluntary tip
-  await page.goto("/wallet");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("用量與打賞");
+  // 支持墨軸 (footer link): no top-up, what Inkspool has paid for this account's free use, and a voluntary tip
+  await page.getByTestId("footer-support").click();
+  await page.waitForURL(/\/wallet$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("支持墨軸");
   await expect(page.getByTestId("usage-cost")).toHaveText(/^(NT|US)\$\d/);
-  await expect(page.getByTestId("usage-meta")).toContainText(/共 \d+ 份紀錄/);
+  await expect(page.getByTestId("usage-meta")).toContainText(/\d+ 份紀錄/);
   await expect(page.locator('[data-testid^="topup-"]')).toHaveCount(0);
   await page.getByTestId("tip-strip").locator("button.tip-pill.num").first().click();
   await page.waitForURL(/\/dev\/(checkout|newebpay)\//);

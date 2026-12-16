@@ -7,6 +7,7 @@ import { clearAiDraft, readAiDraft, writeAiDraft } from "../lib/draftStore";
 import { dateFormatter, useI18n } from "../lib/i18n";
 import { resizeImage } from "../lib/upload";
 import { useSession } from "../lib/session";
+import { useFrameScrollShift } from "../lib/frameScroll";
 import { Badge, Button, Drawer, Spinner, useToast } from "../components/ui";
 import {
   IconAlignCenter, IconAlignLeft, IconAlignRight, IconBold, IconChecklist, IconChevronDown, IconCode, IconEdit, IconEye, IconHighlight,
@@ -83,6 +84,8 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
   const { me, refresh } = useSession();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [mode, setMode] = useState<"view" | "edit">("view");
+  const docRef = useRef<HTMLDivElement>(null);
+  useFrameScrollShift(frameRef, docRef, mode === "view");
   const [frameKey, setFrameKey] = useState(0);
   const [state, setState] = useState<EditorState | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
@@ -281,7 +284,7 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
   const unpublished = state?.unpublished || (record.hostedSlug && status !== "saved");
 
   return (
-    <div className="doc editor">
+    <div className="doc editor" ref={docRef}>
       <header className="doc-bar">
         <div className="doc-bar-start">
           {mode === "edit" ? (
@@ -319,7 +322,6 @@ export function RecordEditor({ record, onRecordChange, slots }: { record: Record
           </button>
         </div>
       </header>
-      {slots.tipBar}
 
       {mode === "edit" && (
         <div className="format-bar" role="toolbar" aria-label={t("editor.formatAria")} title={t("editor.hint")}>
