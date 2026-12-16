@@ -48,7 +48,8 @@ async function successPath(env: Env, pay: PayRow): Promise<string> {
     }
     if (recordId) return `/records/${recordId}?tipped=${pay.amount_cents}`;
     if (pay.job_id) return `/jobs/${pay.job_id}?tipped=${pay.amount_cents}`;
-    return `/?tipped=${pay.amount_cents}`;
+    // A tip tied to no record or job comes from the usage page.
+    return `/wallet?tipped=${pay.amount_cents}`;
   }
   if (pay.kind !== "job" || !pay.job_id) return "/wallet?topup=success";
   const job = await first<{ preview: number; record_id: string | null }>(env.DB, "SELECT preview, record_id FROM jobs WHERE id = ?", pay.job_id);
@@ -58,7 +59,7 @@ function cancelPath(pay: PayRow): string {
   if (pay.kind === "tip") {
     if (pay.record_id) return `/records/${pay.record_id}`;
     if (pay.job_id) return `/jobs/${pay.job_id}`;
-    return "/";
+    return "/wallet";
   }
   return pay.kind === "job" && pay.job_id ? `/jobs/${pay.job_id}?cancelled=1` : "/wallet?topup=cancelled";
 }

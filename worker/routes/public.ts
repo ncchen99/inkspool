@@ -195,7 +195,7 @@ publicRoutes.post("/dev/checkout/:session/:action", async (c) => {
   await handleStripeWebhook(c.env, c.executionCtx, raw, sig);
   let back: string;
   if (pay.kind === "tip") {
-    const base = pay.record_id ? `/records/${pay.record_id}` : pay.job_id ? `/jobs/${pay.job_id}` : "/";
+    const base = pay.record_id ? `/records/${pay.record_id}` : pay.job_id ? `/jobs/${pay.job_id}` : "/wallet";
     back = paid ? `${base}?tipped=${pay.amount_cents}` : base;
   } else {
     back = pay.job_id ? `/jobs/${pay.job_id}?${paid ? "paid=1" : "cancelled=1"}` : `/wallet?topup=${paid ? "success" : "cancelled"}`;

@@ -158,7 +158,7 @@ billing.post("/api/tips", async (c) => {
     const job = await ownedJob(c.env, jobId, owner);
     if (job.record_id) recordId = job.record_id;
   }
-  const basePath = recordId ? `/records/${recordId}` : jobId ? `/jobs/${jobId}` : (returnTo ?? "/");
+  const basePath = recordId ? `/records/${recordId}` : jobId ? `/jobs/${jobId}` : (returnTo ?? "/wallet");
   const checkout = await startCheckout(c.env, {
     owner,
     kind: "tip",
