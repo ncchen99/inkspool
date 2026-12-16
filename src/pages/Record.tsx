@@ -119,6 +119,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
   const [folders, setFolders] = useState<FolderDTO[]>([]);
   const [prompt, setPrompt] = useState<string | null>(null);
   const dateFmt = dateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
+  const shortDateFmt = dateFormatter(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
   const [rev, setRev] = useState(0);
   const docRef = useRef<HTMLDivElement>(null);
@@ -192,9 +193,15 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
     }
   };
 
+  // Fragment, not a wrapper: the editor drops these straight into its own .doc-meta row beside the
+  // save status and version tag. A nested .doc-meta wrapped as one block on phones, so 已分享 and v1
+  // each landed on their own line.
   const meta = (
-    <div className="doc-meta">
-      <span>{dateFmt.format(r.createdAt)}</span>
+    <>
+      <time className="doc-date" dateTime={new Date(r.createdAt).toISOString()} title={dateFmt.format(r.createdAt)}>
+        <span className="doc-date-full">{dateFmt.format(r.createdAt)}</span>
+        <span className="doc-date-short">{shortDateFmt.format(r.createdAt)}</span>
+      </time>
       {data.audioDeletion && (
         <span className="meta-icon meta-sage" role="img" tabIndex={0} title={t("record.audioDeleted", { date: dateFmt.format(data.audioDeletion.at) })} aria-label={t("record.audioDeleted", { date: dateFmt.format(data.audioDeletion.at) })} data-testid="audio-deleted-indicator">
           <IconShield size={15} />
@@ -207,7 +214,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
         </button>
       )}
       {r.shortUrl && <span className="quiet-chip is-static">{r.visibility === "public" ? t("record.public") : t("record.shared")}</span>}
-    </div>
+    </>
   );
 
   const unpaid = r.paymentStatus === "unpaid" && !!data.unlock;
@@ -302,7 +309,7 @@ export function RecordPage({ id, editor }: { id: string; editor?: (r: RecordDTO,
               <h1 className="doc-title" title={r.title}>
                 {r.title}
               </h1>
-              {meta}
+              <div className="doc-meta">{meta}</div>
             </div>
             <div className="doc-bar-end">{actions}</div>
           </header>

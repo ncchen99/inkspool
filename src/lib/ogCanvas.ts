@@ -9,24 +9,35 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
 /** Render the 1200×630 share card on a canvas (brand fonts are already loaded in the app). */
 export async function renderOgCard(input: OgCardInput, canvas = document.createElement("canvas")): Promise<HTMLCanvasElement> {
   canvas.width = OG_WIDTH;
   canvas.height = OG_HEIGHT;
   const ctx = canvas.getContext("2d")!;
   await document.fonts.ready;
-  ctx.fillStyle = OG_COLORS.paper;
-  ctx.fillRect(0, 0, OG_WIDTH, OG_HEIGHT);
-  // fibre grain
-  const grain = ctx.createImageData(OG_WIDTH, OG_HEIGHT);
+  // Paper with a faint fibre grain, written as fully opaque pixels. putImageData replaces pixels
+  // rather than blending them, so a grain layer with transparent gaps used to wipe the paper fill:
+  // the card became transparent, which the JPEG encoder turns black, and the dark ink text vanished.
+  const [pr, pg, pb] = hexRgb(OG_COLORS.paper);
+  const paper = ctx.createImageData(OG_WIDTH, OG_HEIGHT);
+  const fibre = 23;
+  const a = 14 / 255;
+  const mix = (c: number) => Math.round(c * (1 - a) + fibre * a);
   let seed = 7;
-  for (let i = 0; i < grain.data.length; i += 4) {
+  for (let i = 0; i < paper.data.length; i += 4) {
     seed = (seed * 16807) % 2147483647;
-    const v = seed % 255 < 18 ? 23 : 0;
-    grain.data[i] = grain.data[i + 1] = grain.data[i + 2] = v;
-    grain.data[i + 3] = v ? 14 : 0;
+    const dot = seed % 255 < 18;
+    paper.data[i] = dot ? mix(pr) : pr;
+    paper.data[i + 1] = dot ? mix(pg) : pg;
+    paper.data[i + 2] = dot ? mix(pb) : pb;
+    paper.data[i + 3] = 255;
   }
-  ctx.putImageData(grain, 0, 0);
+  ctx.putImageData(paper, 0, 0);
   const measure = (text: string, font: string) => {
     ctx.font = font;
     return ctx.measureText(text).width;

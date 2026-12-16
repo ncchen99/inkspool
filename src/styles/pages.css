@@ -746,6 +746,15 @@
   font-size: 0.85rem;
   color: var(--ink-muted);
 }
+.doc-meta > * {
+  flex-shrink: 0;
+}
+.doc-meta .doc-date {
+  white-space: nowrap;
+}
+.doc-date-short {
+  display: none;
+}
 .badge-btn {
   cursor: pointer;
   font: inherit;
@@ -1497,6 +1506,24 @@
   }
   .doc-meta .badge {
     font-size: 0.72rem;
+  }
+  /* one quiet row on phones: short date, chips and version side by side; the date gives way first */
+  .doc-meta {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .doc-meta .doc-date {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .doc-date-full {
+    display: none;
+  }
+  .doc-date-short {
+    display: inline;
   }
 }
 
